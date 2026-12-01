@@ -368,6 +368,7 @@ describe('OverviewPage', () => {
       lastEventAt: NOW,
       endedAt: null,
       subagents: [],
+      background: null,
       signedInAs: null,
       source: 'hook',
       ...s,
@@ -584,6 +585,77 @@ describe('OverviewPage', () => {
     expect(page.text()).not.toContain('Session old');
   });
 
+  it('shows a session working in the background after its turn ended as working, saying what runs', () => {
+    store.now = NOW;
+    const st = state([account({ id: 'main', label: 'Main' })]);
+    st.sessions = [
+      session({
+        id: 'b1',
+        accountId: 'main',
+        state: 'working',
+        doing: 'Background: 1 shell, 1 subagent',
+        background: {
+          shell: 1,
+          subagent: 1,
+          monitor: 0,
+          workflow: 0,
+          teammate: 0,
+          cloudSession: 0,
+          mcpTask: 0,
+          other: 0,
+        },
+      }),
+    ];
+    store.state = st;
+    const page = mount(OverviewPage);
+    const row = sessionRows(page)[0]!;
+    expect(row.find('[role=cell]').attributes('aria-label')).toBe('Working');
+    expect(row.text()).toContain('Background: 1 shell, 1 subagent');
+    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
+      '1 working 0 waiting for you 0 idle',
+    );
+    const accountRows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
+    expect(accountRows[1]!.find('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 working');
+  });
+
+  it('shows a Doing now the column cuts short in the shared tooltip, on hover and keyboard focus', async () => {
+    store.now = NOW;
+    const st = state([account({ id: 'main', label: 'Main' })]);
+    const long = 'Background: 2 shells, 1 subagent, 1 monitor, 1 MCP task';
+    st.sessions = [
+      session({ id: 'long', accountId: 'main', state: 'working', doing: long }),
+      session({ id: 'short', accountId: 'main', state: 'working', doing: 'Editing files' }),
+    ];
+    store.state = st;
+    // Only the long one is wider than its column.
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.doing === 'claude:long' ? 400 : 0;
+      },
+    });
+    const page = mount(OverviewPage, { attachTo: document.body });
+    try {
+      await flushPromises();
+      const [longRow, shortRow] = sessionRows(page);
+      const button = longRow!.get<HTMLButtonElement>('button[data-doing]');
+      expect(button.text()).toBe(long);
+      expect(button.attributes('data-grace-area-trigger')).toBeDefined();
+      expect(button.attributes('title')).toBeUndefined();
+      button.element.focus();
+      await flushPromises();
+      expect(document.getElementById(button.attributes('aria-describedby') ?? '')?.textContent).toBe(long);
+      // One that fits is plain text: no tooltip, no focus stop.
+      expect(shortRow!.find('button[data-doing]').exists()).toBe(false);
+      expect(shortRow!.get('span[data-doing]').text()).toBe('Editing files');
+    } finally {
+      page.unmount();
+      if (own) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', own);
+      else delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    }
+  });
+
   it('shows the now chip and the sparkline per account', () => {
     const page = withSessions();
     const accountRows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
@@ -621,7 +693,7 @@ describe('OverviewPage', () => {
     expect(rows[1]!.findAll('[role=cell]')[4]!.text()).toBe('Main');
   });
 
-  it('keeps every sessions row on one line: name, doing now, project and account truncate, the full text in title', () => {
+  it('keeps every sessions row on one line: name, doing now, project and account truncate, the full text in title (Doing now: in its tooltip when cut short)', () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' }), account({ id: 'x', label: 'Second account' })]);
     st.sessions = [
@@ -646,12 +718,15 @@ describe('OverviewPage', () => {
     expect(name.attributes('title')).toBe('A long session name that would wrap in a narrow table');
     // Screen readers still hear who started it.
     expect(name.text()).toBe('A long session name that would wrap in a narrow table. Started by Overview design');
-    expect(cells[2]!.attributes('title')).toBe('Waiting for your next message');
+    const doing = cells[2]!.get('[data-doing]');
+    expect(doing.text()).toBe('Waiting for your next message');
+    expect(doing.attributes('title')).toBeUndefined();
+    expect(cells[2]!.attributes('title')).toBeUndefined();
     expect(cells[3]!.attributes('title')).toBe('a-rather-long-project-name');
     const label = cells[4]!.get('.truncate');
     expect(label.text()).toBe('Second account');
     expect(label.attributes('title')).toBe('Second account');
-    for (const el of [name, cells[2]!, cells[3]!, label]) {
+    for (const el of [name, doing, cells[3]!, label]) {
       expect(el.classes()).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
       expect(el.classes()).not.toContain('break-words');
     }

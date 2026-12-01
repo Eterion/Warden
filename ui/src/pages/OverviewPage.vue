@@ -8,10 +8,10 @@
 // in Settings › App in amber. Its filter (remembered) leaves out accounts' resets, or all but each account's
 // soonest, saying how many it hides. Each has Use: confirmed in a modal, it is sent, and once used its row turns to
 // dust and the list closes the gap (only a quick fade with reduced motion).
-import { usePreferredReducedMotion } from '@vueuse/core';
+import { usePreferredReducedMotion, useResizeObserver } from '@vueuse/core';
 import { Check, Hourglass, ListFilter } from '@lucide/vue';
 import { DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui';
-import { computed, nextTick, reactive, ref, shallowRef, useTemplateRef } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { ApiError, api, type Account, type Session, type State } from '../api';
 import AccountIcon from '../components/AccountIcon.vue';
 import ActivitySparkline from '../components/ActivitySparkline.vue';
@@ -368,6 +368,27 @@ const tableRows = computed(() =>
   }),
 );
 
+// A Doing now the column cuts short shows whole in the shared tooltip, on hover and on keyboard focus; one that fits
+// needs no tooltip and no focus stop. Measured when the table's size or its rows change.
+const sessionsTable = useTemplateRef<InstanceType<typeof WTable>>('sessionsTable');
+const clippedDoing = shallowRef(new Set<string>());
+function measureDoing(): void {
+  const root = sessionsTable.value?.$el as HTMLElement | undefined;
+  if (!root) return;
+  const next = new Set<string>();
+  for (const text of root.querySelectorAll<HTMLElement>('[data-doing]')) {
+    if (text.scrollWidth > text.clientWidth) next.add(text.dataset.doing ?? '');
+  }
+  const now = clippedDoing.value;
+  if (next.size !== now.size || [...next].some((key) => !now.has(key))) clippedDoing.value = next;
+}
+useResizeObserver(() => sessionsTable.value?.$el, measureDoing);
+watch(tableRows, measureDoing, { flush: 'post' });
+onMounted(() => {
+  measureDoing();
+  void document.fonts?.ready.then(measureDoing);
+});
+
 const points = computed(() => {
   const map = new Map<string, Point[]>();
   for (const a of accounts.value) {
@@ -640,6 +661,7 @@ function sessionAccount(s: Session): Account | undefined {
           </template>
 
           <WTable
+            ref="sessionsTable"
             bare
             on="panel"
             aria-labelledby="sessions-heading"
@@ -690,7 +712,7 @@ function sessionAccount(s: Session): Account | undefined {
               <span
                 role="cell"
                 :class="[
-                  'min-w-0 truncate',
+                  'min-w-0',
                   dim
                     ? 'text-tertiary'
                     : s.state === 'waiting'
@@ -699,9 +721,20 @@ function sessionAccount(s: Session): Account | undefined {
                         ? 'text-secondary'
                         : 'text-tertiary',
                 ]"
-                :title="s.doing"
-                >{{ s.doing }}</span
               >
+                <WTooltip v-if="clippedDoing.has(`${s.provider}:${s.id}`)" :text="s.doing" as-child>
+                  <button
+                    type="button"
+                    :data-doing="`${s.provider}:${s.id}`"
+                    class="block w-fit max-w-full min-w-0 cursor-default truncate rounded-sm text-left hov:bg-row-hover press:bg-row-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
+                  >
+                    {{ s.doing }}
+                  </button>
+                </WTooltip>
+                <span v-else :data-doing="`${s.provider}:${s.id}`" class="block w-fit max-w-full min-w-0 truncate">{{
+                  s.doing
+                }}</span>
+              </span>
               <span
                 role="cell"
                 :class="['min-w-0 truncate', dim ? 'text-tertiary' : 'text-secondary']"

@@ -10,11 +10,15 @@
 //! the core looks at it. Nothing is listening on a network port.
 //!
 //! The fields kept are the shared contract with the sessions code: the hook event's name, the session id, the working
-//! folder, the transcript path (a path only; the file is never sent), tool names, subagent ids and types, and the
-//! notification kind. Prompts, tool inputs, tool outputs and messages never leave the hook: they are
-//! skipped while `warden event` parses its input, and the core refuses a message with any other field.
+//! folder, the transcript path (a path only; the file is never sent), tool names, subagent ids and types, the
+//! notification kind, and at a Claude turn's end how many background tasks still run, by type ([`Background`]).
+//! Prompts, tool inputs, tool outputs, messages and every detail of a background task (its id, description, command,
+//! agent type, server, tool and name) never leave the hook: they are skipped while `warden event` parses its input, and
+//! the core refuses a message with any other field.
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -32,7 +36,8 @@ const MAX_NAME: usize = 200;
 /// The longest path kept (the working folder, the transcript path).
 const MAX_PATH: usize = 1024;
 
-/// A hook event as it travels to the core: only these fields, each as the CLI sent it (trimmed to a sane length).
+/// A hook event as it travels to the core: only these fields, each as the CLI sent it (trimmed to a sane length), the
+/// background tasks counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookEvent {
@@ -60,6 +65,60 @@ pub struct HookEvent {
     /// Claude's `Notification` kind (`permission_prompt`, `idle_prompt`, ...), never its message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification_type: Option<String>,
+    /// At a Claude turn's end (`Stop`): how many of its `background_tasks` still run, by type. Nothing else of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
+}
+
+/// How many background tasks of each type a Claude session has running at its turn's end: the tasks Claude Code lists
+/// as `running`, never a task's id, description, command, agent type, server, tool or name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Background {
+    #[serde(default)]
+    pub shell: u32,
+    #[serde(default)]
+    pub subagent: u32,
+    #[serde(default)]
+    pub monitor: u32,
+    #[serde(default)]
+    pub workflow: u32,
+    #[serde(default)]
+    pub teammate: u32,
+    #[serde(default)]
+    pub cloud_session: u32,
+    #[serde(default)]
+    pub mcp_task: u32,
+    /// A type of task this Warden does not know: counted, never named.
+    #[serde(default)]
+    pub other: u32,
+}
+
+impl Background {
+    /// Whether nothing runs.
+    pub fn is_empty(&self) -> bool {
+        *self == Background::default()
+    }
+
+    /// Counts one running task of Claude Code's type `kind` (`shell`, `subagent`, `cloud session`, `MCP task`, ...).
+    fn count(&mut self, kind: &str) {
+        let key: String = kind
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let n = match key.as_str() {
+            "shell" => &mut self.shell,
+            "subagent" => &mut self.subagent,
+            "monitor" => &mut self.monitor,
+            "workflow" => &mut self.workflow,
+            "teammate" => &mut self.teammate,
+            "cloudsession" => &mut self.cloud_session,
+            "mcptask" => &mut self.mcp_task,
+            _ => &mut self.other,
+        };
+        *n = n.saturating_add(1);
+    }
 }
 
 /// Only these session ids may be put in a delegation command or accepted as a parent link.
@@ -71,7 +130,7 @@ pub fn valid_session_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn parent_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+fn parent_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(d)?;
     Ok(value.and_then(|v| {
         v.as_str()
@@ -92,6 +151,209 @@ struct RawHook {
     agent_id: Option<serde_json::Value>,
     agent_type: Option<serde_json::Value>,
     notification_type: Option<serde_json::Value>,
+    #[serde(default)]
+    background_tasks: RunningTasks,
+}
+
+/// Claude's `background_tasks`, read only for each task's `type` and `status`: every other field of a task is skipped
+/// unread. Anything but a list counts nothing.
+#[derive(Default)]
+struct RunningTasks(Option<Background>);
+
+impl<'de> Deserialize<'de> for RunningTasks {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(TasksVisitor).map(RunningTasks)
+    }
+}
+
+struct TasksVisitor;
+
+impl<'de> Visitor<'de> for TasksVisitor {
+    type Value = Option<Background>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a list of background tasks")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut counts = Background::default();
+        while let Some(task) = seq.next_element::<Task>()? {
+            // A running task whose type cannot be read still runs.
+            if task.running {
+                counts.count(task.kind.as_deref().unwrap_or_default());
+            }
+        }
+        Ok(Some(counts))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        skip_map(map).map(|()| None)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+}
+
+/// One background task as far as Warden reads it: its type, and whether its status is `running`.
+#[derive(Default)]
+struct Task {
+    kind: Option<String>,
+    running: bool,
+}
+
+impl<'de> Deserialize<'de> for Task {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(TaskVisitor)
+    }
+}
+
+struct TaskVisitor;
+
+impl<'de> Visitor<'de> for TaskVisitor {
+    type Value = Task;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a background task")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Task, A::Error> {
+        let mut task = Task::default();
+        while let Some(key) = map.next_key::<Key>()? {
+            match key {
+                Key::Type => task.kind = map.next_value::<Text>()?.0,
+                Key::Status => {
+                    task.running = map.next_value::<Text>()?.0.as_deref() == Some("running")
+                }
+                Key::Other => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(task)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Task, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Task::default())
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Task, E> {
+        Ok(Task::default())
+    }
+}
+
+/// A task's field name: only `type` and `status` are read; any other is skipped with its value.
+enum Key {
+    Type,
+    Status,
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl Visitor<'_> for KeyVisitor {
+            type Value = Key;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a field name")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
+                Ok(match v {
+                    "type" => Key::Type,
+                    "status" => Key::Status,
+                    _ => Key::Other,
+                })
+            }
+        }
+        d.deserialize_identifier(KeyVisitor)
+    }
+}
+
+/// A short string value (a task's type or status), or `None` for anything else, which is skipped.
+struct Text(Option<String>);
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct TextVisitor;
+        impl<'de> Visitor<'de> for TextVisitor {
+            type Value = Text;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Text, E> {
+                Ok(Text((v.len() <= MAX_NAME).then(|| v.to_owned())))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Text, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Text(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Text, A::Error> {
+                skip_map(map).map(|()| Text(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Text, E> {
+                Ok(Text(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Text, E> {
+                Ok(Text(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Text, E> {
+                Ok(Text(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Text, E> {
+                Ok(Text(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Text, E> {
+                Ok(Text(None))
+            }
+        }
+        d.deserialize_any(TextVisitor)
+    }
+}
+
+fn skip_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
 }
 
 /// A string field, without control characters, cut to `max` characters; anything else is dropped.
@@ -112,10 +374,12 @@ impl HookEvent {
     pub fn from_hook_input(input: impl Read) -> Option<HookEvent> {
         let reader = io::BufReader::new(input.take(MAX_HOOK_INPUT));
         let raw: RawHook = serde_json::from_reader(reader).ok()?;
+        let hook_event_name = text(raw.hook_event_name, MAX_NAME);
+        // The background tasks only at a turn's end (a subagent's stop lists its parent's, with itself still running).
+        let stop = hook_event_name.as_deref() == Some("Stop");
         Some(HookEvent {
             // This field comes only from warden event's environment, never from the CLI's raw input.
             parent_session_id: None,
-            hook_event_name: text(raw.hook_event_name, MAX_NAME),
             session_id: text(raw.session_id, MAX_NAME),
             cwd: text(raw.cwd, MAX_PATH),
             transcript_path: text(raw.transcript_path, MAX_PATH),
@@ -123,6 +387,8 @@ impl HookEvent {
             agent_id: text(raw.agent_id, MAX_NAME),
             agent_type: text(raw.agent_type, MAX_NAME),
             notification_type: text(raw.notification_type, MAX_NAME),
+            background: raw.background_tasks.0.filter(|_| stop),
+            hook_event_name,
         })
     }
 }
@@ -477,6 +743,102 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn a_stops_background_tasks_are_cut_down_to_counts_of_the_running_ones() {
+        let input = serde_json::json!({
+            "session_id": "s1",
+            "hook_event_name": "Stop",
+            "background_tasks": [
+                { "id": "secret-id", "type": "shell", "status": "running", "description": "secret", "command": "secret" },
+                { "id": "secret-id", "type": "subagent", "status": "running", "description": "secret", "agent_type": "secret" },
+                { "type": "MCP task", "status": "running", "server": "secret", "tool": "secret", "name": "secret" },
+                { "type": "cloud session", "status": "running" },
+                { "type": "monitor", "status": "completed", "description": "secret" },
+                { "type": "secret type", "status": "running" },
+                { "type": { "nested": "secret" }, "status": "running" },
+                "secret string",
+                42,
+                null,
+            ],
+            "session_crons": [{ "id": "secret", "prompt": "secret" }],
+        })
+        .to_string();
+        let e = HookEvent::from_hook_input(input.as_bytes()).expect("an event");
+        assert_eq!(
+            e.background,
+            Some(Background {
+                shell: 1,
+                subagent: 1,
+                mcp_task: 1,
+                cloud_session: 1,
+                other: 2,
+                ..Background::default()
+            })
+        );
+        let sent = String::from_utf8(
+            Message {
+                account: "a1".into(),
+                event: e,
+            }
+            .to_line(),
+        )
+        .expect("utf-8");
+        assert!(!sent.contains("secret"), "{sent}");
+        // The core reads it back as sent.
+        assert!(Message::read(sent.as_bytes()).is_ok());
+
+        // Not a list: nothing counted, and the event still goes.
+        for odd in [
+            serde_json::json!("x"),
+            serde_json::json!({ "type": "shell" }),
+            serde_json::json!(3),
+        ] {
+            let input = serde_json::json!({ "session_id": "s1", "hook_event_name": "Stop", "background_tasks": odd })
+                .to_string();
+            let e = HookEvent::from_hook_input(input.as_bytes()).expect("an event");
+            assert_eq!(e.background, None);
+        }
+        // An empty list says nothing runs; none at all says nothing.
+        let empty = br#"{"session_id":"s1","hook_event_name":"Stop","background_tasks":[]}"#;
+        let e = HookEvent::from_hook_input(&empty[..]).expect("an event");
+        assert_eq!(e.background, Some(Background::default()));
+        let none = br#"{"session_id":"s1","hook_event_name":"Stop"}"#;
+        assert_eq!(
+            HookEvent::from_hook_input(&none[..])
+                .expect("an event")
+                .background,
+            None
+        );
+        // A subagent's stop lists its parent's tasks: not kept.
+        let sub = br#"{"session_id":"s1","hook_event_name":"SubagentStop","background_tasks":[{"type":"shell","status":"running"}]}"#;
+        assert_eq!(
+            HookEvent::from_hook_input(&sub[..])
+                .expect("an event")
+                .background,
+            None
+        );
+    }
+
+    #[test]
+    fn the_core_refuses_background_counts_with_any_other_field() {
+        let ok = br#"{"account":"a1","event":{"session_id":"s1","hook_event_name":"Stop","background":{"shell":2}}}"#;
+        assert_eq!(
+            Message::read(&ok[..]).expect("a message").event.background,
+            Some(Background {
+                shell: 2,
+                ..Background::default()
+            })
+        );
+        let extra = br#"{"account":"a1","event":{"session_id":"s1","background":{"shell":1,"description":"x"}}}"#;
+        assert!(Message::read(&extra[..]).is_err());
+        let named =
+            br#"{"account":"a1","event":{"session_id":"s1","background":{"shell":"npm ci"}}}"#;
+        assert!(Message::read(&named[..]).is_err());
+        // A tool call's id is not kept, and not taken.
+        let tool = br#"{"account":"a1","event":{"session_id":"s1","tool_use_id":"toolu_1"}}"#;
+        assert!(Message::read(&tool[..]).is_err());
     }
 
     #[test]

@@ -144,6 +144,7 @@ function session(s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state
     lastEventAt: 0,
     endedAt: null,
     subagents: [],
+    background: null,
     signedInAs: null,
     source: 'hook',
     ...s,
@@ -390,6 +391,26 @@ export function treeState(now: number): State {
   byId.get('s4')!.parentId = 'a-session-that-has-ended';
   s.sessions = s.sessions.filter((x) => x.id !== 's6');
   return s;
+}
+
+/**
+ * A Claude session whose turn has ended with work still running in the background, working as any other: main's idle
+ * session left a shell and a subagent running.
+ */
+export function backgroundState(state: State): void {
+  const s2 = state.sessions.find((x) => x.id === 's2')!;
+  s2.state = 'working';
+  s2.doing = 'Background: 1 shell, 1 subagent';
+  s2.background = {
+    shell: 1,
+    subagent: 1,
+    monitor: 0,
+    workflow: 0,
+    teammate: 0,
+    cloudSession: 0,
+    mcpTask: 0,
+    other: 0,
+  };
 }
 
 /**

@@ -150,6 +150,18 @@
     "use": "amber text in a waiting row"
   },
   {
+    "fg": "attn",
+    "bg": ["panel", "attn-bg", "row-hover"],
+    "min": 4.5,
+    "use": "a clipped Doing now in a waiting row, hovered (its tooltip trigger)"
+  },
+  {
+    "fg": "attn",
+    "bg": ["panel", "attn-bg", "row-press"],
+    "min": 4.5,
+    "use": "a clipped Doing now in a waiting row, pressed (its tooltip trigger)"
+  },
+  {
     "fg": "attn-icon",
     "bg": ["modal"],
     "min": 4.5,

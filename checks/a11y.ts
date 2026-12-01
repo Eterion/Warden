@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { build, preview, type Plugin } from 'vite';
 import {
+  backgroundState,
   candidates,
   desktopState,
   fiveCandidates,
@@ -51,6 +52,7 @@ type Fixture =
   | 'setupOtherAccount'
   | 'problems'
   | 'tree'
+  | 'background'
   | 'quietHidden'
   | 'healthy'
   | 'resets'
@@ -453,6 +455,25 @@ export const PAGES: {
     fixture: 'tree',
     ready: '[aria-labelledby=sessions-heading] >> text=Started by',
     steps: [{ click: 'button[role=checkbox][aria-label$="of Codex"]' }, { waitFor: 'text=Show all' }],
+  },
+  {
+    // A Claude session whose turn has ended with work still running in the background: working, with the spinner,
+    // saying what runs (a shell and a subagent), and counted with the working ones.
+    name: 'overview-sessions-background',
+    path: '/',
+    fixture: 'background',
+    ready: '[aria-labelledby=sessions-heading] >> text="Background: 1 shell, 1 subagent"',
+  },
+  {
+    // Its Doing now, cut short by the column, focused from the keyboard: the whole text in the shared tooltip.
+    name: 'overview-sessions-background-tooltip',
+    path: '/',
+    fixture: 'background',
+    ready: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]',
+    steps: [
+      { focus: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]' },
+      { waitFor: '[role=tooltip]' },
+    ],
   },
   {
     // Ended and not-known sessions hidden (the small switch off): Codex's ended session stays as the faded parent of a
@@ -1228,6 +1249,7 @@ function fakeApi(current: () => Fixture): Plugin {
         if (fixture === 'mainHooksMissing' && state.main) state.main.hooks = 'notInstalled';
         if (fixture === 'accountHooksMissing') state.accounts[0]!.hooks = 'notInstalled';
         if (fixture === 'problems') problemsState(state);
+        if (fixture === 'background') backgroundState(state);
         if (fixture === 'hooks') hooksState(state);
         if (fixture === 'workHours') {
           state.settings.workHours = { days: [1, 2, 3, 4, 5], from: 540, to: 1080 };

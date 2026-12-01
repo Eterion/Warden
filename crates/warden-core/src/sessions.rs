@@ -6,8 +6,12 @@
 //! event's prompt, tool input and every other field are skipped while it is parsed, never stored; the transcript
 //! path is used only to read the session's title. Memory is capped: at most [`MAX_SESSIONS`] sessions, finished ones
 //! dropped after [`DONE_KEPT_MS`], and [`BINS`] five-minute bins of activity per account.
+//!
+//! A Claude session whose turn ended with background work still running works on, in the background: its turn's end
+//! says how many tasks of each type still run, and it is working until a turn ends with none running.
 
 use crate::model::Provider;
+pub use crate::pipe::Background;
 use crate::pipe::HookEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -119,6 +123,8 @@ pub struct Session {
     pub last_event_at: i64,
     pub ended_at: Option<i64>,
     pub subagents: Vec<Subagent>,
+    /// While its turn has ended and work still runs in the background: how much of each type. It is working then.
+    pub background: Option<Background>,
     pub source: Source,
     /// The tool in use, for the "doing now" text only; never shown on its own.
     #[serde(skip)]
@@ -135,7 +141,7 @@ pub struct Session {
 }
 
 /// What a hook event says, with everything else left out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum EventKind {
     Start,
     Prompt,
@@ -157,16 +163,20 @@ pub enum EventKind {
     },
     End,
     /// Known to be from a live session, but changes nothing shown.
+    #[default]
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Event {
     pub session_id: String,
     pub kind: EventKind,
     pub cwd: Option<PathBuf>,
     /// Claude's transcript of the session: a path only, read for the session's title alone.
     pub transcript: Option<PathBuf>,
+    /// At a turn's end: what Claude says still runs in the background, nothing when it says nothing. `None` for an
+    /// idle notice, which keeps what the turn's end said.
+    pub background: Option<Background>,
 }
 
 /// Keeps a name short and printable (tool and subagent names come from the hook, MCP tools from anywhere).
@@ -243,6 +253,9 @@ pub fn event_from(wire: &HookEvent) -> Result<Event, String> {
             .as_deref()
             .filter(|p| !p.is_empty())
             .map(PathBuf::from),
+        // Only a turn's own end says what still runs (a subagent's stop lists its parent's tasks, itself included).
+        background: matches!(name, "Stop" | "StopFailure" | "Interrupt")
+            .then(|| wire.background.unwrap_or_default()),
     })
 }
 
@@ -306,6 +319,34 @@ pub fn asks_for(tool: Option<&str>) -> String {
         ToolGroup::Mcp(server) => format!("Asks to use {server}"),
         ToolGroup::Other => format!("Asks to use {tool}"),
     }
+}
+
+/// "Doing now" while its turn has ended and work runs on in the background: "Background: 2 shells, 1 subagent".
+pub fn background_text(b: &Background) -> String {
+    let known = [
+        (b.shell, "shell", "shells"),
+        (b.subagent, "subagent", "subagents"),
+        (b.monitor, "monitor", "monitors"),
+        (b.workflow, "workflow", "workflows"),
+        (b.teammate, "teammate", "teammates"),
+        (b.cloud_session, "cloud session", "cloud sessions"),
+        (b.mcp_task, "MCP task", "MCP tasks"),
+    ];
+    let mut parts: Vec<String> = known
+        .iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
+        .collect();
+    if b.other > 0 {
+        let (one, many) = if parts.is_empty() {
+            ("task", "tasks")
+        } else {
+            ("other task", "other tasks")
+        };
+        let n = b.other;
+        parts.push(format!("{n} {}", if n == 1 { one } else { many }));
+    }
+    format!("Background: {}", parts.join(", "))
 }
 
 pub const IDLE_TEXT: &str = "Waiting for your next message";
@@ -441,6 +482,9 @@ pub struct Sessions {
     /// run without another lookup. At most [`MAX_LOOKED_UP`], the oldest found dropped first; one the hook reports
     /// is forgotten, as its own events say what it is from then on.
     found: VecDeque<Found>,
+    /// Claude sessions that went when their CLI exited, so a turn's end heard after that does not bring one back. At
+    /// most [`MAX_SESSIONS`], the oldest dropped first; one that starts again, or starts a turn, is taken off.
+    exited: VecDeque<(Provider, String)>,
 }
 
 /// A main session found by its id ([`Sessions::add_found`]), as it was added.
@@ -759,6 +803,13 @@ impl Sessions {
         now: i64,
     ) -> bool {
         let mut changed = self.drop_gone(now);
+        let this = |(p, id): &(Provider, String)| *p == provider && *id == event.session_id;
+        match event.kind {
+            EventKind::Start | EventKind::Prompt => self.exited.retain(|k| !this(k)),
+            // A turn's end heard after its CLI exited: the session is gone, and stays gone.
+            EventKind::Stop if self.exited.iter().any(this) => return changed,
+            _ => {}
+        }
         let i = match self
             .list
             .iter()
@@ -799,6 +850,7 @@ impl Sessions {
                     last_event_at: now,
                     ended_at: None,
                     subagents: Vec::new(),
+                    background: None,
                     source: Source::Hook,
                     tool: None,
                     settled_at: None,
@@ -815,6 +867,7 @@ impl Sessions {
             s.subagents.len(),
             s.account_id.clone(),
             s.signed_in_as.clone(),
+            s.background,
         );
         let was_waiting = s.state == SessionState::Waiting;
         s.last_event_at = now;
@@ -849,6 +902,8 @@ impl Sessions {
                 s.tool = None;
                 s.settled_at = None;
                 s.asking = false;
+                // A turn runs: what still runs in the background is said again when it ends.
+                s.background = None;
             }
             EventKind::ToolStart(tool) if tool.as_deref() == Some(QUESTION_TOOL) => {
                 s.asking = true;
@@ -877,12 +932,24 @@ impl Sessions {
                 s.settled_at = Some(now);
                 s.doing = QUESTION_TEXT.into();
             }
+            // A turn's end heard after the session ended changes nothing.
+            EventKind::Stop if s.state == SessionState::Done => {}
             EventKind::Stop => {
                 s.state = SessionState::Idle;
                 s.settled_at = Some(now);
                 s.tool = None;
                 s.asking = false;
                 s.subagents.clear();
+                // Claude says what still runs in the background, or nothing when nothing does; its idle notice keeps what
+                // the turn's end said. While anything runs, the session works on.
+                if provider == Provider::Claude
+                    && let Some(b) = event.background
+                {
+                    s.background = Some(b).filter(|b| !b.is_empty());
+                }
+                if s.background.is_some() {
+                    s.state = SessionState::Working;
+                }
             }
             EventKind::SubagentStart { id, kind } => {
                 if s.state != SessionState::Waiting {
@@ -912,6 +979,7 @@ impl Sessions {
                 s.tool = None;
                 s.asking = false;
                 s.subagents.clear();
+                s.background = None;
             }
             EventKind::Other => {}
         }
@@ -924,7 +992,13 @@ impl Sessions {
             s.doing = QUESTION_TEXT.into();
         }
         match s.state {
-            SessionState::Working => s.doing = doing_with(s.tool.as_deref()),
+            // Between turns, what runs in the background (its tools and subagents included).
+            SessionState::Working => {
+                s.doing = match &s.background {
+                    Some(b) => background_text(b),
+                    None => doing_with(s.tool.as_deref()),
+                };
+            }
             SessionState::Idle => s.doing = IDLE_TEXT.into(),
             SessionState::Done => s.doing = DONE_TEXT.into(),
             SessionState::Waiting => {}
@@ -939,6 +1013,7 @@ impl Sessions {
                 s.subagents.len(),
                 s.account_id.clone(),
                 s.signed_in_as.clone(),
+                s.background,
             );
         let account = s.account_id.clone();
         // A resumed session that moved account leaves the old account's count too.
@@ -1003,6 +1078,7 @@ impl Sessions {
                 last_event_at: last_at,
                 ended_at: None,
                 subagents: Vec::new(),
+                background: None,
                 source: Source::List,
                 tool: None,
                 settled_at: None,
@@ -1104,6 +1180,7 @@ impl Sessions {
     pub fn process_exited(&mut self, pid: u32, now: i64) -> bool {
         let mut changed = false;
         let mut accounts = Vec::new();
+        let mut exited = Vec::new();
         self.list.retain_mut(|s| {
             if s.process != Some(pid) {
                 return true;
@@ -1115,7 +1192,10 @@ impl Sessions {
             changed = true;
             accounts.push(s.account_id.clone());
             match s.provider {
-                Provider::Claude => false,
+                Provider::Claude => {
+                    exited.push((s.provider, s.id.clone()));
+                    false
+                }
                 Provider::Codex => {
                     s.state = SessionState::Done;
                     s.doing = DONE_TEXT.into();
@@ -1133,6 +1213,13 @@ impl Sessions {
                 .entry(account)
                 .or_default()
                 .record(now, working, false);
+        }
+        for key in exited {
+            self.exited.retain(|k| *k != key);
+            self.exited.push_back(key);
+            while self.exited.len() > MAX_SESSIONS {
+                self.exited.pop_front();
+            }
         }
         changed
     }
@@ -1185,8 +1272,7 @@ mod parent_tests {
         Event {
             session_id: id.into(),
             kind,
-            cwd: None,
-            transcript: None,
+            ..Event::default()
         }
     }
 
@@ -2421,5 +2507,315 @@ mod named_and_asking_tests {
         s.name(Provider::Codex, many);
         assert_eq!(s.names.len(), MAX_NAMES);
         assert_eq!(s.named_order.len(), MAX_NAMES);
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    const T0: i64 = 1_794_053_400_000;
+    const SEC: i64 = 1_000;
+
+    fn apply(s: &mut Sessions, provider: Provider, json: serde_json::Value, now: i64) -> bool {
+        let e = parse_event(json.to_string().as_bytes()).expect("a hook event");
+        s.apply(provider, "a1", Place::default, &e, now)
+    }
+
+    fn claude(s: &mut Sessions, json: serde_json::Value, now: i64) -> bool {
+        apply(s, Provider::Claude, json, now)
+    }
+
+    fn get(s: &Sessions) -> Session {
+        s.get(Provider::Claude, "s").cloned().expect("known")
+    }
+
+    fn working_now(s: &Sessions) -> u32 {
+        s.activity()["a1"].bins().last().expect("a bin").last
+    }
+
+    fn event(name: &str) -> serde_json::Value {
+        serde_json::json!({ "session_id": "s", "hook_event_name": name })
+    }
+
+    /// A Claude turn's end, as Claude Code sends it: each task with its details, which Warden never keeps.
+    fn stop_with(tasks: &[(&str, &str)]) -> serde_json::Value {
+        let tasks: Vec<_> = tasks
+            .iter()
+            .enumerate()
+            .map(|(n, (kind, status))| {
+                serde_json::json!({
+                    "id": format!("task-{n}"),
+                    "type": kind,
+                    "status": status,
+                    "description": "secret description",
+                    "command": "secret command",
+                    "agent_type": "secret-agent",
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "session_id": "s",
+            "hook_event_name": "Stop",
+            "background_tasks": tasks,
+            "session_crons": [{ "id": "c1", "prompt": "secret cron" }],
+            "last_assistant_message": "secret reply",
+        })
+    }
+
+    fn tool(name: &str, tool: &str) -> serde_json::Value {
+        serde_json::json!({
+            "session_id": "s",
+            "hook_event_name": name,
+            "tool_name": tool,
+            "tool_input": { "command": "secret" },
+        })
+    }
+
+    #[test]
+    fn a_turn_ending_with_background_tasks_keeps_working_until_a_turn_ends_with_none() {
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(&mut s, tool("PreToolUse", "Bash"), T0 + SEC);
+        claude(&mut s, tool("PostToolUse", "Bash"), T0 + 2 * SEC);
+        // The turn ends with a shell and a subagent still running, and a finished monitor; a scheduled wake-up is not
+        // running work.
+        assert!(claude(
+            &mut s,
+            stop_with(&[
+                ("subagent", "running"),
+                ("shell", "running"),
+                ("monitor", "completed")
+            ]),
+            T0 + 3 * SEC
+        ));
+        let x = get(&s);
+        assert_eq!(x.state, SessionState::Working);
+        assert_eq!(x.doing, "Background: 1 shell, 1 subagent");
+        assert_eq!(
+            x.background,
+            Some(Background {
+                shell: 1,
+                subagent: 1,
+                ..Background::default()
+            })
+        );
+        assert!(!format!("{x:?}").contains("secret"));
+        assert_eq!(working_now(&s), 1, "counted with the working sessions");
+        let api = serde_json::to_value(&x).expect("json");
+        assert_eq!(api["background"]["shell"], 1);
+        assert_eq!(api["background"]["cloudSession"], 0);
+        assert!(api["background"].get("command").is_none());
+
+        // The background subagent's tools and its own stop change nothing shown; its stop's list (its parent's, with
+        // itself still running) is not taken.
+        claude(&mut s, tool("PreToolUse", "Read"), T0 + 10 * SEC);
+        claude(&mut s, tool("PostToolUse", "Read"), T0 + 11 * SEC);
+        let mut sub_stop = stop_with(&[("subagent", "running"), ("shell", "running")]);
+        sub_stop["hook_event_name"] = "SubagentStop".into();
+        sub_stop["agent_id"] = "a1".into();
+        claude(&mut s, sub_stop, T0 + 12 * SEC);
+        let x = get(&s);
+        assert_eq!(x.state, SessionState::Working);
+        assert_eq!(x.doing, "Background: 1 shell, 1 subagent");
+
+        // A permission request meanwhile waits for you, then the background work shows again.
+        claude(
+            &mut s,
+            serde_json::json!({ "session_id": "s", "hook_event_name": "PermissionRequest", "tool_name": "Bash" }),
+            T0 + 13 * SEC,
+        );
+        assert_eq!(get(&s).state, SessionState::Waiting);
+        claude(&mut s, tool("PostToolUse", "Bash"), T0 + 20 * SEC);
+        assert_eq!(get(&s).doing, "Background: 1 shell, 1 subagent");
+
+        // The subagent finishes: Claude hands its result back in a new turn, which ends with only the shell.
+        claude(&mut s, event("UserPromptSubmit"), T0 + 30 * SEC);
+        let x = get(&s);
+        assert_eq!(
+            (x.state, x.doing.as_str()),
+            (SessionState::Working, "Thinking")
+        );
+        assert_eq!(x.background, None, "said again when the turn ends");
+        claude(&mut s, stop_with(&[("shell", "running")]), T0 + 31 * SEC);
+        assert_eq!(get(&s).doing, "Background: 1 shell");
+        // The shell finishes: another turn, which ends with nothing running.
+        claude(&mut s, event("UserPromptSubmit"), T0 + 60 * SEC);
+        claude(&mut s, stop_with(&[]), T0 + 61 * SEC);
+        let x = get(&s);
+        assert_eq!((x.state, x.doing.as_str()), (SessionState::Idle, IDLE_TEXT));
+        assert_eq!(x.background, None);
+        assert_eq!(working_now(&s), 0);
+    }
+
+    #[test]
+    fn a_stop_without_the_list_clears_the_counts_and_only_the_idle_notice_keeps_them() {
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(&mut s, event("Stop"), T0 + SEC);
+        assert_eq!(get(&s).state, SessionState::Idle);
+        // The idle notice after a turn that left work running keeps it running.
+        claude(&mut s, event("UserPromptSubmit"), T0 + 2 * SEC);
+        claude(&mut s, stop_with(&[("shell", "running")]), T0 + 3 * SEC);
+        claude(
+            &mut s,
+            serde_json::json!({ "session_id": "s", "hook_event_name": "Notification", "notification_type": "idle_prompt" }),
+            T0 + 60 * SEC,
+        );
+        let x = get(&s);
+        assert_eq!(x.state, SessionState::Working);
+        assert_eq!(x.doing, "Background: 1 shell");
+        // Two turn ends in a row, no prompt between: the second, saying nothing of background tasks, clears them.
+        claude(&mut s, event("Stop"), T0 + 61 * SEC);
+        let x = get(&s);
+        assert_eq!(
+            (x.state, x.doing.as_str(), x.background),
+            (SessionState::Idle, IDLE_TEXT, None)
+        );
+        assert_eq!(working_now(&s), 0);
+        // And a turn end with tasks, then one with an empty list.
+        claude(&mut s, stop_with(&[("shell", "running")]), T0 + 70 * SEC);
+        assert_eq!(get(&s).state, SessionState::Working);
+        claude(&mut s, stop_with(&[]), T0 + 71 * SEC);
+        assert_eq!(get(&s).state, SessionState::Idle);
+    }
+
+    #[test]
+    fn only_running_tasks_count_and_an_unknown_type_is_not_named() {
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(
+            &mut s,
+            stop_with(&[
+                ("shell", "failed"),
+                ("cloud session", "running"),
+                ("MCP task", "running"),
+                ("MCP task", "running"),
+                ("secret-kind", "running"),
+            ]),
+            T0 + SEC,
+        );
+        let x = get(&s);
+        assert_eq!(
+            x.doing,
+            "Background: 1 cloud session, 2 MCP tasks, 1 other task"
+        );
+        assert!(!serde_json::to_string(&x).expect("json").contains("secret"));
+    }
+
+    #[test]
+    fn a_turn_end_heard_after_the_session_ended_never_brings_it_back() {
+        let running = || stop_with(&[("shell", "running")]);
+        // Ended by Claude: the turn's end first, then the session's end.
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(&mut s, running(), T0 + SEC);
+        claude(&mut s, event("SessionEnd"), T0 + 2 * SEC);
+        let x = get(&s);
+        assert_eq!((x.state, x.background), (SessionState::Done, None));
+        assert_eq!(working_now(&s), 0);
+        // The session's end first, then its turn's end, late.
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(&mut s, event("SessionEnd"), T0 + SEC);
+        claude(&mut s, running(), T0 + SEC + 100);
+        let x = get(&s);
+        assert_eq!(
+            (x.state, x.doing.as_str(), x.background),
+            (SessionState::Done, DONE_TEXT, None)
+        );
+        assert_eq!(working_now(&s), 0);
+
+        // Its CLI exits (a Claude session that did not say it ended goes at once): the turn's end first...
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        claude(&mut s, running(), T0 + SEC);
+        s.set_process(Provider::Claude, "s", Some(10));
+        assert!(s.process_exited(10, T0 + 3 * SEC));
+        assert!(s.get(Provider::Claude, "s").is_none());
+        assert_eq!(working_now(&s), 0);
+        // ...or after it, late: it does not come back.
+        let mut s = Sessions::default();
+        claude(&mut s, event("UserPromptSubmit"), T0);
+        s.set_process(Provider::Claude, "s", Some(10));
+        assert!(s.process_exited(10, T0 + 3 * SEC));
+        assert!(!claude(&mut s, running(), T0 + 3 * SEC + 100));
+        assert!(s.get(Provider::Claude, "s").is_none());
+        assert_eq!(s.shown(T0 + 4 * SEC).count(), 0);
+        // Resumed, it is back, and its turns' ends count again.
+        claude(&mut s, event("SessionStart"), T0 + 60 * SEC);
+        claude(&mut s, event("UserPromptSubmit"), T0 + 61 * SEC);
+        claude(&mut s, running(), T0 + 62 * SEC);
+        assert_eq!(get(&s).state, SessionState::Working);
+
+        // A Codex session whose CLI exited stays done, whichever comes first.
+        for stop_first in [true, false] {
+            let mut s = Sessions::default();
+            apply(&mut s, Provider::Codex, event("UserPromptSubmit"), T0);
+            s.set_process(Provider::Codex, "s", Some(20));
+            if stop_first {
+                apply(&mut s, Provider::Codex, event("Stop"), T0 + SEC);
+            }
+            assert!(s.process_exited(20, T0 + 3 * SEC));
+            if !stop_first {
+                apply(&mut s, Provider::Codex, event("Stop"), T0 + 3 * SEC + 100);
+            }
+            let x = s.get(Provider::Codex, "s").expect("kept");
+            assert_eq!(
+                (x.state, x.doing.as_str(), x.background),
+                (SessionState::Done, DONE_TEXT, None),
+                "stop first: {stop_first}"
+            );
+        }
+    }
+
+    #[test]
+    fn codex_sessions_are_as_before() {
+        // A command started and not finished when the turn ends: idle, as before (Codex says nothing of what runs).
+        let mut s = Sessions::default();
+        let codex = |s: &mut Sessions, json: serde_json::Value, now: i64| {
+            apply(s, Provider::Codex, json, now)
+        };
+        codex(&mut s, event("UserPromptSubmit"), T0);
+        codex(
+            &mut s,
+            serde_json::json!({ "session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "exec-1" }),
+            T0 + SEC,
+        );
+        // Even a turn's end carrying a list (Codex sends none) is not taken.
+        let mut stop = stop_with(&[("shell", "running")]);
+        stop["turn_id"] = "turn-1".into();
+        codex(&mut s, stop, T0 + 17 * SEC);
+        let x = s.get(Provider::Codex, "s").expect("known");
+        assert_eq!(
+            (x.state, x.doing.as_str(), x.background),
+            (SessionState::Idle, IDLE_TEXT, None)
+        );
+    }
+
+    #[test]
+    fn background_work_in_words() {
+        let b = |f: fn(&mut Background)| {
+            let mut b = Background::default();
+            f(&mut b);
+            background_text(&b)
+        };
+        assert_eq!(
+            b(|b| {
+                b.shell = 2;
+                b.subagent = 1;
+            }),
+            "Background: 2 shells, 1 subagent"
+        );
+        assert_eq!(b(|b| b.other = 1), "Background: 1 task");
+        assert_eq!(b(|b| b.other = 2), "Background: 2 tasks");
+        assert_eq!(
+            b(|b| {
+                b.monitor = 1;
+                b.workflow = 2;
+                b.teammate = 1;
+            }),
+            "Background: 1 monitor, 2 workflows, 1 teammate"
+        );
     }
 }

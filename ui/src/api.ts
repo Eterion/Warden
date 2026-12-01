@@ -273,8 +273,22 @@ export interface Session {
   lastEventAt: number;
   endedAt: number | null;
   subagents: { type: string }[];
+  /** Claude: while its turn has ended and work still runs in the background (it is working then), how much of each type. */
+  background: Background | null;
   /** list: seen in the CLI's own session list, so its state is not known. */
   source: 'hook' | 'list';
+}
+
+/** The tasks a Claude turn's end lists as still running, by type. */
+export interface Background {
+  shell: number;
+  subagent: number;
+  monitor: number;
+  workflow: number;
+  teammate: number;
+  cloudSession: number;
+  mcpTask: number;
+  other: number;
 }
 
 /** A 5-minute bin that saw a change; bins without one carry on the `last` count before them. */

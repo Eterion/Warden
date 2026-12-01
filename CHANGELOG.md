@@ -2,6 +2,16 @@
 
 What changed in each Warden release, newest first.
 
+## 0.3.1
+
+### New
+
+- A Claude session whose turn has ended while a background task still runs (a gate, a build, a background subagent) now shows as working, with what runs in Doing now, for example "Background: 1 shell, 1 subagent".
+
+### Fixes and improvements
+
+- A Doing now line too long for its column shows in full in a tooltip, on hover and keyboard focus.
+
 ## 0.3.0
 
 ### New

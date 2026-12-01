@@ -302,11 +302,12 @@ export const PAGES: {
   },
   {
     // The day's calendar open: the recorded days marked, the day shown filled, today ringed, later days disabled.
+    // (A recorded dot that is shown: in the month's first days the grid's leading days of the month before are hidden.)
     name: 'memory-calendar',
     path: '/#/memory',
     fixture: 'memory',
     ready: '[data-memory-chart]',
-    steps: [{ click: '[data-day-picker]' }, { waitFor: '[data-calendar] [data-recorded]' }],
+    steps: [{ click: '[data-day-picker]' }, { waitFor: '[data-calendar] [data-recorded]:visible' }],
   },
   {
     // The calendar on a past day: that day filled, today with its plain ring.
@@ -318,7 +319,7 @@ export const PAGES: {
       { click: 'button[aria-label="Previous day"]' },
       { waitFor: 'text=Share at peak' },
       { click: '[data-day-picker]' },
-      { waitFor: '[data-calendar] [data-recorded]' },
+      { waitFor: '[data-calendar] [data-recorded]:visible' },
     ],
   },
   {

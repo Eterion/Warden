@@ -29,6 +29,8 @@ const IDLE_SECONDS = 5;
  * a whole tick: over 5 s one tick is 0.31% of a core and two are 0.62%, over budget. Over 20 s a tick is 0.08%.
  */
 const IDLE_CPU_SECONDS = 20;
+/** How much more, in points of one core, the window must cost with a session working than idle: its spinners turn. */
+const SPINNER_MIN_POINTS = 2;
 const ROUTE_RUNS = 41;
 /**
  * The pause after each round of `warden route` runs, so the rounds spread over about 12 s. Windows Defender looks at
@@ -123,6 +125,21 @@ function scratchEnv(scratch: string): NodeJS.ProcessEnv {
   delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
   delete env.WEBVIEW2_USER_DATA_FOLDER;
   return env;
+}
+
+/**
+ * Whether Windows' animation effects are on (SPI_GETCLIENTAREAANIMATION), which WebView2 reads for
+ * `prefers-reduced-motion`: off, the window's spinners stand still.
+ */
+function windowsAnimates(): boolean {
+  const script = [
+    'Add-Type -Namespace WardenBudget -Name Spi -MemberDefinition \'[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref bool c, uint d);\'',
+    '$on = $false',
+    '[void][WardenBudget.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0)',
+    '$on',
+  ].join('; ');
+  const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
+  return out.trim() === 'True';
 }
 
 /** The status hook's arguments (warden_core::hooks::status_handler): `warden.exe event` for the account. */
@@ -556,13 +573,20 @@ function alive(pid: number): boolean {
  * setup already done and no accounts. Also checks the window's lifecycle, since the budgets depend on it:
  * - Keep running in the tray off: the window open on the Overview, then on the Memory page, with a full day (the app
  *   and its WebView2 processes, after each page loaded and sat idle; the higher counts) is measured; closing the
- *   window then quits Warden.
+ *   window then quits Warden. A second window on that day measures its CPU twice: with a session idle (nothing
+ *   animates), then with it working (the spinners turn).
  * - On: closing the window leaves the app running alone (no WebView2 process: the window's memory is freed); that
  *   idle app is measured. Started as Windows would at sign-in, it opens no window.
  * Each window must load its page through the app's own scheme: the page, its styles and its first API answer, which
  * a Content-Security-Policy that blocked the scripts, styles or API would stop.
  */
-async function measureDesktop(): Promise<{ window: number; windowCpu: number; tray: number; trayCpu: number }> {
+async function measureDesktop(): Promise<{
+  window: number;
+  quietCpu: number;
+  workingCpu: number;
+  tray: number;
+  trayCpu: number;
+}> {
   const exe = join(RELEASE, 'warden-desktop.exe');
   async function launch(
     settings: object,
@@ -591,7 +615,8 @@ async function measureDesktop(): Promise<{ window: number; windowCpu: number; tr
     }
   }
   let window = NaN;
-  let windowCpu = NaN;
+  let quietCpu = NaN;
+  let workingCpu = NaN;
   let tray = NaN;
   let trayCpu = NaN;
   // The window opens (a WebView2 process) within this, even on a machine busy with a build.
@@ -622,24 +647,41 @@ async function measureDesktop(): Promise<{ window: number; windowCpu: number; tr
     },
     fullMemoryDay,
   );
-  // Use the same made-up day in a fresh desktop window and keep a demo session working throughout the CPU sample.
+  // The same made-up day in a fresh desktop window: its CPU with a demo session idle (nothing animates), then with
+  // that session working throughout (the spinners turn).
   await launch(
     { setupDone: true },
     [],
     async (pid, log, data) => {
+      if (!windowsAnimates())
+        throw new Error(
+          "Windows' animation effects are off (Settings > Accessibility > Visual effects), so the window asks for reduced motion and its spinners stand still: turn them on to measure the working window",
+        );
       await opened(pid, log);
       await pipeReady(data);
       const session_id = 'budget-window';
-      await pipeSend(data, 'main', { session_id, hook_event_name: 'SessionStart', cwd: data });
-      await pipeSend(data, 'main', { session_id, hook_event_name: 'PreToolUse', tool_name: 'Bash' });
       // Give Overview time to render the acknowledged events. UI Automation would turn on accessibility in Chromium.
-      await sleep(WINDOW_LOAD_SECONDS * 1000);
-      const first = sample(pid, true);
-      await sleep(IDLE_CPU_SECONDS * 1000);
-      const last = sample(pid, true);
-      if (first.processes < 2 || last.processes < 2 || last.cpuMs < first.cpuMs)
-        throw new Error('the desktop window or its WebView2 processes exited during the CPU sample');
-      windowCpu = cpuPercent(first, last);
+      const cpuOver = async (what: string): Promise<number> => {
+        await sleep(WINDOW_LOAD_SECONDS * 1000);
+        const first = sample(pid, true);
+        await sleep(IDLE_CPU_SECONDS * 1000);
+        const last = sample(pid, true);
+        if (first.processes < 2 || last.processes < 2 || last.cpuMs < first.cpuMs)
+          throw new Error(`the desktop window or its WebView2 processes exited during the CPU sample (${what})`);
+        return cpuPercent(first, last);
+      };
+      await pipeSend(data, 'main', { session_id, hook_event_name: 'SessionStart', cwd: data });
+      await pipeSend(data, 'main', { session_id, hook_event_name: 'Stop' });
+      quietCpu = await cpuOver('a session idle');
+      await pipeSend(data, 'main', { session_id, hook_event_name: 'PreToolUse', tool_name: 'Bash' });
+      workingCpu = await cpuOver('a session working');
+      console.log(`window CPU: ${quietCpu.toFixed(2)}% with a session idle, ${workingCpu.toFixed(2)}% working`);
+      // The pipe answers every message alike and the page is not read (no UI Automation), so a turning spinner is
+      // seen by what it costs: a working sample no dearer than the idle one measured no spinner at all.
+      if (workingCpu < quietCpu + SPINNER_MIN_POINTS)
+        throw new Error(
+          `the working sample cost ${workingCpu.toFixed(2)}% against ${quietCpu.toFixed(2)}% idle, less than ${SPINNER_MIN_POINTS} points more: the session's spinners did not turn (the event not taken, or reduced motion)`,
+        );
     },
     fullMemoryDay,
   );
@@ -671,7 +713,7 @@ async function measureDesktop(): Promise<{ window: number; windowCpu: number; tr
     if (n !== 1)
       throw new Error(`started at sign-in with the tray on, the app should open no window, found ${n} processes`);
   });
-  return { window, windowCpu, tray, trayCpu };
+  return { window, quietCpu, workingCpu, tray, trayCpu };
 }
 
 /** The middle value (the upper one of an even count). */
@@ -1054,7 +1096,8 @@ async function main(): Promise<void> {
     coreIdleMemoryMB: core.memory,
     coreIdleCpuPercent: core.cpu,
     windowMemoryMB: desktop.window,
-    windowIdleCpuPercent: desktop.windowCpu,
+    windowQuietCpuPercent: desktop.quietCpu,
+    windowWorkingCpuPercent: desktop.workingCpu,
     desktopTrayMemoryMB: desktop.tray,
     desktopTrayCpuPercent: desktop.trayCpu,
     routeHookMs: route.silent,

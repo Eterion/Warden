@@ -280,7 +280,7 @@ function providerName(p: Provider): string {
 }
 
 /** A fix offered beside a problem in Settings › Accounts. */
-export type Fix = 'signInMain' | 'signInMainAgain' | 'signIn' | 'accept' | 'undo' | 'scan';
+export type Fix = 'signInMain' | 'signInMainAgain' | 'signIn' | 'accept' | 'undo' | 'scan' | 'retrySync';
 
 export const FIX_LABEL: Record<Fix, string> = {
   signInMain: 'Sign in',
@@ -289,11 +289,13 @@ export const FIX_LABEL: Record<Fix, string> = {
   accept: 'Accept',
   undo: 'Undo',
   scan: 'Scan again',
+  retrySync: 'Retry',
 };
 
 /**
- * Something wrong with an account, in a few words, with its fixes. `tooltip` explains a changed sign-in; `identity`
- * marks what stands in place of the account's email line (a changed sign-in, and for main where to fix it).
+ * Something wrong with an account, in a few words, with its fixes. `tooltip` explains a changed sign-in, or gives why
+ * an account could not be kept in step with main; `identity` marks what stands in place of the account's email line (a
+ * changed sign-in, and for main where to fix it).
  */
 export interface RowProblem {
   text: string;
@@ -366,11 +368,50 @@ export function accountProblems(
       });
   }
   if (account.sameAsMain) out.push({ text: 'Same account as main', fixes: [] });
+  const sync = syncProblem(account);
+  if (sync) out.push(sync);
   for (const p of ctx.problems) {
     const text = 'provider' in p && p.provider === account.provider ? cliText(p) : null;
     if (text) out.push({ text, fixes: ['scan'] });
   }
   return out;
+}
+
+/** Main's instructions and skills are not watched for changes, so later edits do not reach the account. */
+const NOT_WATCHED = "Warden can't watch main's CLAUDE.md and skills for changes";
+
+/**
+ * An account that could not be brought in step with main: what could not ("Couldn't sync main's instructions", its
+ * skills, or both in one line; for one whose copies could not be taken out, switched off or removed, "Couldn't remove
+ * Warden's copies of main's instructions"; else, while main's are not watched, "Warden can't watch main's CLAUDE.md and
+ * skills for changes"), with the reasons in the tooltip, each said once, and Retry.
+ */
+function syncProblem(account: Pick<Account, 'syncProblem'>): RowProblem | null {
+  const p = account.syncProblem;
+  if (!p) return null;
+  const reasons = [...new Set([p.instructions, p.skills, p.watch].filter((r): r is string => !!r))];
+  if (!p.instructions && !p.skills)
+    return p.watch ? { text: NOT_WATCHED, tooltip: reasons.join(' '), fixes: ['retrySync'] } : null;
+  const what = p.instructions && p.skills ? 'instructions and skills' : p.instructions ? 'instructions' : 'skills';
+  const text = p.removal ? `Couldn't remove Warden's copies of main's ${what}` : `Couldn't sync main's ${what}`;
+  return { text, tooltip: reasons.join(' '), fixes: ['retrySync'] };
+}
+
+/** Whether Retry beside an account's warning repeats a Remove that failed while it was switched on. */
+export function retryRemoves(account: Pick<Account, 'syncProblem' | 'enabled'>): boolean {
+  return account.enabled && !!account.syncProblem?.removal;
+}
+
+/**
+ * What a Retry of the sync with main is announced as, once it has run: a switched-on account in step, a switched-off
+ * one with Warden's copies taken out, or what still could not be done.
+ */
+export function retryAnnouncement(account: Pick<Account, 'label' | 'syncProblem' | 'enabled'>): string {
+  const still = syncProblem(account);
+  if (still?.text === NOT_WATCHED) return `${account.label}: Warden still can't watch main's CLAUDE.md and skills.`;
+  if (still) return `${account.label}: still ${still.text.charAt(0).toLowerCase()}${still.text.slice(1)}.`;
+  if (!account.enabled) return `Warden's copies of main's instructions and skills are out of ${account.label}.`;
+  return `${account.label} is in step with main.`;
 }
 
 /** "Signed in as me@home.example", naming the other account when the new identity is one Warden knows. */

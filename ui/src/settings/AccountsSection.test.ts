@@ -228,6 +228,151 @@ describe('AccountsSection', () => {
     expect(calls.map((c) => c.path)).toEqual(['/api/tools/scan']);
   });
 
+  it('shows an account that could not be kept in step with main in amber, the reason in its tooltip, with Retry', async () => {
+    const { page, calls } = setup();
+    store.state!.accounts[0]!.syncProblem = {
+      removal: false,
+      instructions: 'CLAUDE.md is a link; Warden writes nothing through one.',
+      skills: null,
+      watch: null,
+    };
+    await flushPromises();
+    const rows = rowsOf(page);
+    const line = rows[1]!.get('[aria-label="Problems with Alt"] li');
+    expect(line.get('.text-attn').text()).toBe("Couldn't sync main's instructions");
+    // The warning wraps in its own column; Retry stays beside it.
+    expect(line.classes()).not.toContain('flex-wrap');
+    expect(page.findAllComponents({ name: 'WTooltip' }).map((w) => w.props('text'))).toContain(
+      'CLAUDE.md is a link; Warden writes nothing through one.',
+    );
+    expect(button(rows[1]!, 'Retry')!.attributes('aria-label')).toBe('Retry for Alt');
+    for (const other of [rows[0]!, rows[2]!, rows[3]!]) expect(other.text()).not.toContain("Couldn't sync");
+    await button(rows[1]!, 'Retry')!.trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'POST', path: '/api/accounts/a/sync', body: undefined }]);
+    // The same problem remains: said so, politely.
+    expect(page.get('[data-retry-status]').attributes('role')).toBe('status');
+    expect(page.get('[data-retry-status]').text()).toBe("Alt: still couldn't sync main's instructions.");
+  });
+
+  it('shows Retry busy while it runs, and moves focus to the row when the warning goes', async () => {
+    let answer!: (s: ReturnType<typeof state>) => void;
+    const { page } = setup();
+    store.state!.accounts[0]!.syncProblem = { removal: false, instructions: 'Not whole.', skills: null, watch: null };
+    await flushPromises();
+    vi.stubGlobal(
+      'fetch',
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = (s) => resolve(new Response(JSON.stringify(s), { headers: { 'Content-Type': 'application/json' } }));
+        }),
+    );
+    const rows = rowsOf(page);
+    expect(rows[1]!.text()).toContain("Couldn't sync main's instructions");
+    const retry = button(rows[1]!, 'Retry')!;
+    (retry.element as HTMLElement).focus();
+    await retry.trigger('click');
+    await flushPromises();
+    expect(retry.attributes('aria-busy')).toBe('true');
+    const fixed = JSON.parse(JSON.stringify(store.state)) as ReturnType<typeof state>;
+    fixed.accounts[0]!.syncProblem = null;
+    answer(fixed);
+    await flushPromises();
+    expect(rows[1]!.find('[aria-label="Problems with Alt"]').exists()).toBe(false);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('More options for Alt');
+    expect(page.get('[data-retry-status]').text()).toBe('Alt is in step with main.');
+  });
+
+  it("announces a switched-off account's Retry as Warden's copies taken out", async () => {
+    const { page } = setup();
+    const personal = () => store.state!.accounts.find((a) => a.id === 'p')!;
+    personal().syncProblem = { removal: true, instructions: 'Not whole.', skills: null, watch: null };
+    await flushPromises();
+    const fixed = JSON.parse(JSON.stringify(store.state)) as ReturnType<typeof state>;
+    fixed.accounts.find((a) => a.id === 'p')!.syncProblem = null;
+    fakeServer(() => fixed);
+    await button(rowsOf(page)[3]!, 'Retry')!.trigger('click');
+    await flushPromises();
+    expect(page.get('[data-retry-status]').text()).toBe(
+      "Warden's copies of main's instructions and skills are out of Personal.",
+    );
+  });
+
+  it('repeats a Remove that failed on a switched-on account: Retry opens its confirmation, busy while it runs', async () => {
+    const { page, calls } = setup();
+    store.state!.accounts[0]!.syncProblem = { removal: true, instructions: 'In use.', skills: null, watch: null };
+    await flushPromises();
+    const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
+    const retry = () => button(rowsOf(page)[1]!, 'Retry')!;
+    expect(rowsOf(page)[1]!.text()).toContain("Couldn't remove Warden's copies of main's instructions");
+    // Retry asks first, as the More menu's Remove does; nothing is sent yet, and Cancel sends nothing.
+    await retry().trigger('click');
+    await flushPromises();
+    expect(dialog()?.textContent).toContain('Remove Alt?');
+    expect(calls).toEqual([]);
+    const press = async (text: string) => {
+      [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!.click();
+      await flushPromises();
+    };
+    await press('Cancel');
+    expect(calls).toEqual([]);
+    // Confirmed but refused again: the warning stays, said politely, and the confirmation says why.
+    fakeServer(() => ({ status: 500, error: 'Warden could not take its copies out of Alt, so the account stays.' }));
+    await retry().trigger('click');
+    await flushPromises();
+    await press('Remove');
+    expect(dialog()?.textContent).toContain('so the account stays');
+    expect(rowsOf(page)[1]!.text()).toContain("Couldn't remove Warden's copies of main's instructions");
+    expect(page.get('[data-retry-status]').text()).toBe(
+      "Alt: still couldn't remove Warden's copies of main's instructions.",
+    );
+    await press('Cancel');
+    // Confirmed and done: Retry busy while the removal runs, then the account goes, said politely.
+    let answer!: (s: ReturnType<typeof state>) => void;
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', (path: string, init: RequestInit = {}) => {
+      sent.push(`${init.method ?? 'GET'} ${path}`);
+      return new Promise<Response>((resolve) => {
+        answer = (s) => resolve(new Response(JSON.stringify(s), { headers: { 'Content-Type': 'application/json' } }));
+      });
+    });
+    await retry().trigger('click');
+    await flushPromises();
+    await press('Remove');
+    expect(sent).toEqual(['DELETE /api/accounts/a']);
+    expect(retry().attributes('aria-busy')).toBe('true');
+    const gone = JSON.parse(JSON.stringify(store.state)) as ReturnType<typeof state>;
+    gone.accounts = gone.accounts.filter((a) => a.id !== 'a');
+    answer(gone);
+    await flushPromises();
+    expect(
+      rowsOf(page)
+        .map((r) => r.text())
+        .join(),
+    ).not.toContain('Alt');
+    expect(page.get('[data-retry-status]').text()).toBe('Alt is removed.');
+  });
+
+  it("shows when main's instructions and skills are not watched, with Retry", async () => {
+    const { page, calls } = setup();
+    store.state!.accounts[0]!.syncProblem = {
+      removal: false,
+      instructions: null,
+      skills: null,
+      watch: "Warden could not watch main's skills folder (refused).",
+    };
+    await flushPromises();
+    const line = rowsOf(page)[1]!.get('[aria-label="Problems with Alt"] li');
+    expect(line.get('.text-attn').text()).toBe("Warden can't watch main's CLAUDE.md and skills for changes");
+    expect(page.findAllComponents({ name: 'WTooltip' }).map((w) => w.props('text'))).toContain(
+      "Warden could not watch main's skills folder (refused).",
+    );
+    await button(rowsOf(page)[1]!, 'Retry')!.trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'POST', path: '/api/accounts/a/sync', body: undefined }]);
+    expect(page.get('[data-retry-status]').text()).toBe("Alt: Warden still can't watch main's CLAUDE.md and skills.");
+  });
+
   it("says how every account's hooks are in the Hooks column, with Repair where they need it", async () => {
     const { page, calls } = setup();
     const hookText = () => rowsOf(page).map((r) => r.get('[data-hooks]').text().replace('Repair', '').trim());

@@ -49,10 +49,21 @@ fn uninstall_restores_main_and_all_warden_files_and_leaves_protected_folders_alo
     );
     write(&work.join("settings.json"), "{\"model\":\"work-fixture\"}");
     write(&codex.join("config.toml"), "model = 'fixture'\r\n");
+    // Main's instructions and a skill, which the accounts are kept in step with until the uninstall.
+    write(&main.join("CLAUDE.md"), "# Main's rules\n");
+    write(&main.join("skills/timelog/SKILL.md"), "main's skill\n");
+    write(&work.join("CLAUDE.md"), "# Work's own\n");
     let before = common::folder_bytes(f.home.path());
     let server = f.start();
     add(&f, server.addr, "claude", &work);
     add(&f, server.addr, "codex", &codex);
+    for file in ["CLAUDE.md", "skills/timelog/SKILL.md"] {
+        assert_ne!(
+            std::fs::read(work.join(file)).ok(),
+            before.get(&Path::new(".claude-work").join(file)).cloned()
+        );
+    }
+    assert!(codex.join("AGENTS.md").is_file() && codex.join("skills/timelog").is_dir());
     let repair = call(server.addr, "POST", "/api/accounts/main/hooks/repair", None);
     assert_eq!(repair.status, 200, "{}", repair.body);
     assert!(f.data.path().join("hooks/main.json").exists());
@@ -324,4 +335,192 @@ fn unhook_with_a_test_home_cleans_it_and_leaves_the_process_home_alone() {
     // Without --home, the process home's main is the one cleaned.
     assert!(unhook(other_data.path(), None).status.success());
     assert_eq!(common::folder_bytes(process_home.path()), process_clean);
+}
+
+/// The running Warden writes nothing back behind the uninstall: with a change to main still waiting to be synced when
+/// the uninstall cleans up, and another made after it, the accounts stay clean while that Warden runs. Started again
+/// (installed anew), Warden keeps them in step once more.
+#[test]
+fn uninstall_stops_the_running_warden_s_syncs_with_main() {
+    let f = Fixture::new();
+    let main = f.home.path().join(".claude");
+    write(&main.join("CLAUDE.md"), "# Main's rules\n");
+    write(&main.join("skills/timelog/SKILL.md"), "main's skill\n");
+    let work = f.claude_folder(".claude-work", "work@example.com", "unused");
+    write(
+        &work.join(".credentials.json"),
+        "invalid fixture login; never a usable token",
+    );
+    write(&work.join("CLAUDE.md"), "# Work's own\n");
+    let codex = f.codex_folder(".codex-work", "codex@example.com", "fixture");
+    let clean = (common::folder_bytes(&work), common::folder_bytes(&codex));
+    let server = f.start();
+    add(&f, server.addr, "claude", &work);
+    add(&f, server.addr, "codex", &codex);
+    assert!(codex.join("AGENTS.md").is_file() && work.join("skills/timelog").is_dir());
+    // A change to main, its sync waiting for the changes to settle, and the uninstall at once.
+    write(&main.join("CLAUDE.md"), "# Main's rules, changed\n");
+    write(&main.join("skills/review/SKILL.md"), "review\n");
+    let result = run(&f);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let settled = std::time::Duration::from_millis(1500);
+    std::thread::sleep(settled);
+    assert_eq!(
+        (common::folder_bytes(&work), common::folder_bytes(&codex)),
+        clean
+    );
+    // Nor a change made after it.
+    write(&main.join("CLAUDE.md"), "# Main's rules, changed again\n");
+    std::thread::sleep(settled);
+    assert_eq!(
+        (common::folder_bytes(&work), common::folder_bytes(&codex)),
+        clean
+    );
+    assert!(!work.join("skills").exists() && !codex.join("skills").exists());
+    assert!(f.log_text().contains("Warden is being uninstalled"));
+    server.stop();
+    // Started again: the uninstall's stop no longer applies.
+    let server = f.start();
+    common::eventually("the accounts in step again", || {
+        std::fs::read_to_string(codex.join("AGENTS.md"))
+            .is_ok_and(|t| t.contains("# Main's rules, changed again"))
+    });
+    server.stop();
+}
+
+/// The account list is read only once the running Warden's syncs have stopped and the one under way has finished: an
+/// account that sync adds (and keeps in step with main) while the uninstall waits is in the list, and cleaned up too.
+#[cfg(windows)]
+#[test]
+fn uninstall_reads_the_accounts_only_once_the_syncs_have_stopped() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use warden_core::in_step::{CLAUDE_START, END, LOCK_FILE, STOP_FILE};
+    let f = Fixture::new();
+    // A sync under way: the turn held, as the running Warden holds it while it syncs.
+    let turn = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(f.data.path().join(LOCK_FILE))
+        .expect("the turn");
+    let child = Command::new(env!("CARGO_BIN_EXE_warden"))
+        .arg("unhook")
+        .arg("--data-dir")
+        .arg(f.data.path())
+        .env("USERPROFILE", f.home.path())
+        .env("HOME", f.home.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("unhook");
+    common::eventually("the uninstall stopping the syncs", || {
+        f.data.path().join(STOP_FILE).exists()
+    });
+    // Meanwhile that sync adds an account and keeps it in step with main.
+    let late = f.claude_folder(".claude-late", "late@example.com", "unused");
+    write(
+        &late.join("CLAUDE.md"),
+        &format!("{CLAUDE_START}\n@~/.claude/CLAUDE.md\n{END}\n# Late's own\n"),
+    );
+    let settings = warden_core::store::Settings {
+        setup_done: true,
+        next_id: 2,
+        accounts: vec![warden_core::store::AccountConfig {
+            id: "a1".into(),
+            label: "Late".into(),
+            provider: warden_core::model::Provider::Claude,
+            folder: late.clone(),
+            enabled: true,
+            identity: None,
+        }],
+        ..Default::default()
+    };
+    warden_core::store::save(f.data.path(), warden_core::store::SETTINGS_FILE, &settings)
+        .expect("settings");
+    drop(turn);
+    let result = child.wait_with_output().expect("unhook");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(late.join("CLAUDE.md")).expect("CLAUDE.md"),
+        "# Late's own\n"
+    );
+}
+/// A Warden account stored with a folder reached through a junction: the uninstall writes nothing through it, hooks
+/// included, and still cleans the others.
+#[test]
+fn uninstall_writes_nothing_through_a_linked_account_folder() {
+    use warden_core::{
+        hooks::{self, HookTool, Want},
+        model::Provider,
+        store::{AccountConfig, SETTINGS_FILE, Settings},
+    };
+    let f = Fixture::new();
+    let real = f.claude_folder("linked-real/claude-linked", "linked@example.com", "fixture");
+    let work = f.claude_folder(".claude-work", "work@example.com", "fixture-work");
+    let before = common::folder_bytes(f.home.path());
+    let want = Want {
+        tool: Some(HookTool {
+            exe: f.route_exe.clone(),
+            data_dir: f.data.path().into(),
+            #[cfg(debug_assertions)]
+            home: None,
+        }),
+        route: false,
+        status: true,
+    };
+    // Hooks in both, the linked one's written by its real path.
+    hooks::sync(Provider::Claude, &real, "a1", f.data.path(), &want).expect("hooks");
+    hooks::sync(Provider::Claude, &work, "a2", f.data.path(), &want).expect("hooks");
+    let linked = common::folder_bytes(&f.home.path().join("linked-real"));
+    junction::create(
+        f.home.path().join("linked-real"),
+        f.home.path().join("via-junction"),
+    )
+    .expect("junction");
+    let account = |id: &str, folder: std::path::PathBuf| AccountConfig {
+        id: id.into(),
+        label: id.into(),
+        provider: Provider::Claude,
+        folder,
+        enabled: true,
+        identity: None,
+    };
+    let settings = Settings {
+        setup_done: true,
+        next_id: 3,
+        accounts: vec![
+            account("a1", f.home.path().join("via-junction/claude-linked")),
+            account("a2", work.clone()),
+        ],
+        ..Default::default()
+    };
+    warden_core::store::save(f.data.path(), SETTINGS_FILE, &settings).expect("settings");
+    let result = run(&f);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        common::folder_bytes(&f.home.path().join("linked-real")),
+        linked
+    );
+    assert_eq!(
+        std::fs::read(work.join("settings.json")).ok(),
+        before
+            .get(std::path::Path::new(".claude-work/settings.json"))
+            .cloned()
+    );
 }

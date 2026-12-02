@@ -29,6 +29,7 @@ import {
   resetsState,
   resetSuggestedState,
   setupState,
+  syncProblemState,
   treeState,
 } from './fixtures/ui-state.ts';
 import { browserCsp, desktopCsp } from './lib/csp.ts';
@@ -51,6 +52,7 @@ type Fixture =
   | 'setupSignedOut'
   | 'setupOtherAccount'
   | 'problems'
+  | 'syncProblem'
   | 'tree'
   | 'background'
   | 'quietHidden'
@@ -165,6 +167,14 @@ export const PAGES: {
     path: '/#/settings/accounts',
     fixture: 'problems',
     ready: 'button:has-text("Scan again")',
+  },
+  {
+    // An account that could not be kept in step with main, its reason shown in the tooltip, with Retry.
+    name: 'settings-accounts-sync-problem',
+    path: '/#/settings/accounts',
+    fixture: 'syncProblem',
+    ready: 'button:has-text("Retry")',
+    steps: [{ focus: 'button:text-is("Couldn\'t sync main\'s instructions")' }, { waitFor: '[role=tooltip]' }],
   },
   {
     name: 'first-run-setup-app-signed-out',
@@ -1249,6 +1259,7 @@ function fakeApi(current: () => Fixture): Plugin {
         if (fixture === 'mainHooksMissing' && state.main) state.main.hooks = 'notInstalled';
         if (fixture === 'accountHooksMissing') state.accounts[0]!.hooks = 'notInstalled';
         if (fixture === 'problems') problemsState(state);
+        if (fixture === 'syncProblem') syncProblemState(state);
         if (fixture === 'background') backgroundState(state);
         if (fixture === 'hooks') hooksState(state);
         if (fixture === 'workHours') {

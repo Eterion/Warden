@@ -39,6 +39,7 @@ export const API_TYPES: ApiType[] = [
   s(APP, 'IdentityView', 'Identity'),
   s(APP, 'IdentityChangeView', 'IdentityChange'),
   s(APP, 'AccountView', 'Account'),
+  s(APP, 'SyncProblemView', 'SyncProblem'),
   s(APP, 'MainView', 'Main'),
   e(APP, 'Problem', 'Problem'),
   s(ROUTES_FILE, 'MainBody', 'PATCH /api/main'),

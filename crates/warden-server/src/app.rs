@@ -12,6 +12,7 @@ use warden_core::codex_resets::{self, Reset, ResetsEndpoint};
 use warden_core::detect::{self, Env, Tool};
 use warden_core::fallback;
 use warden_core::hooks::{self, HookTool, Setup, Setups, Want};
+use warden_core::in_step;
 use warden_core::logfile::{self, RollingLog};
 use warden_core::mainlogin::{self, SignInServer};
 use warden_core::memory::{self, MemoryDay};
@@ -189,6 +190,19 @@ struct Inner {
     sessions: Sessions,
     /// Accounts whose status hook has reported since Warden started; the others get the session-list fallback.
     hooked: HashSet<String>,
+    /// Why each Warden account could not be brought in step with main's instructions or skills at its last sync;
+    /// an account in step has none.
+    sync_problems: HashMap<String, SyncProblemView>,
+    /// Warden accounts whose Remove failed while they were switched on: the failed removal stays said, whatever a sync
+    /// does meanwhile, until a removal succeeds or the account's switch changes.
+    failed_removals: HashSet<String>,
+    /// Why main's instructions and skills are not watched for changes, shown on every switched-on Warden account;
+    /// `None` while they are.
+    main_watch_problem: Option<String>,
+    /// Retry asked for the watch of main's instructions and skills to be set up again.
+    rewatch_main: bool,
+    /// `warden unhook` stopped the syncs with main (said once in the log).
+    in_step_stopped: bool,
     /// The sessions' CLI processes Warden waits on for their exit.
     watched: HashSet<u32>,
     /// Whether Warden starts with Windows (desktop app only): read from the registry at start and after each change
@@ -237,6 +251,10 @@ pub struct App {
     codex_wake: Mutex<Option<CodexSender>>,
     /// Wakes the hook file watcher when the accounts change or the server stops.
     hooks_wake: Mutex<Option<CodexSender>>,
+    /// Wakes the watcher of main's instructions and skills when the server stops.
+    main_wake: Mutex<Option<CodexSender>>,
+    /// One sync with main at a time: an account's sync, its switch's and its removal's never cross.
+    in_step: Mutex<()>,
     /// One reading of hook files at a time, so a reading made before a change never replaces one made after it.
     hook_reading: Mutex<()>,
     /// One change to Start with Windows at a time: the registry write, its read-back and the kept answer together, so
@@ -344,6 +362,21 @@ pub struct AccountView {
     resets: Vec<Reset>,
     hooks: Setup,
     same_as_main: bool,
+    /// Why the account could not be brought in step with main's instructions or skills; `None` while it is (and for
+    /// main, which is never written).
+    sync_problem: Option<SyncProblemView>,
+}
+
+/// What kept an account from being in step with main: the reason for its instructions, for its skills, or both.
+/// `removal`: what failed was taking Warden's copies out (a switched-off account, or one being removed). `watch`: why
+/// main's instructions and skills are not watched for changes (on every switched-on Warden account).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncProblemView {
+    removal: bool,
+    instructions: Option<String>,
+    skills: Option<String>,
+    watch: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -512,6 +545,13 @@ impl App {
             file.write(line);
         });
         log(&format!("Warden {} started", env!("CARGO_PKG_VERSION")));
+        // Started again (after an uninstall stopped the syncs, perhaps): the accounts are kept in step with main.
+        if let Err(e) = in_step::clear_stop(&lock) {
+            log(&format!(
+                "could not clear an uninstall's stop on keeping the accounts in step with main ({})",
+                e.kind()
+            ));
+        }
         let mut settings = store::load_settings(&data_dir, &env, |line| log(line))?;
         settings.normalise();
         settings.retain_warden_folders(&env, &data_dir);
@@ -552,6 +592,11 @@ impl App {
                     s
                 },
                 hooked: HashSet::new(),
+                sync_problems: HashMap::new(),
+                failed_removals: HashSet::new(),
+                main_watch_problem: None,
+                rewatch_main: false,
+                in_step_stopped: false,
                 watched: HashSet::new(),
                 start_with_windows: desktop.as_ref().map(|d| d.start_with_windows()),
                 update: None,
@@ -579,6 +624,8 @@ impl App {
             _lock: lock,
             codex_wake: Mutex::new(None),
             hooks_wake: Mutex::new(None),
+            main_wake: Mutex::new(None),
+            in_step: Mutex::new(()),
             hook_reading: Mutex::new(()),
             start_with_windows_change: Mutex::new(()),
             transcripts: Mutex::new(titles::Transcripts::default()),
@@ -798,6 +845,20 @@ impl App {
                 .map(|r| r.resets.clone())
                 .unwrap_or_default(),
             same_as_main: !main && routing::same_as_main(&inner.settings, a),
+            sync_problem: {
+                let problem = inner.sync_problems.get(&a.id).cloned();
+                match inner
+                    .main_watch_problem
+                    .clone()
+                    .filter(|_| !main && a.enabled)
+                {
+                    Some(watch) => Some(SyncProblemView {
+                        watch: Some(watch),
+                        ..problem.unwrap_or_default()
+                    }),
+                    None => problem,
+                }
+            },
             hooks: if main && setup.routing != Setup::Installed {
                 setup.routing
             } else {
@@ -1494,6 +1555,7 @@ impl App {
         self.changed.notify_all();
         self.poke_codex();
         self.poke_hooks();
+        poke(&self.main_wake);
     }
 
     /// Wakes the Codex watcher so it notices a change in the accounts (or the stop).
@@ -2348,7 +2410,9 @@ impl App {
     }
 
     /// Main, the Codex app and `~/.warden` itself are never added as Warden accounts, regardless of aliases or
-    /// confirmation.
+    /// confirmation, nor a folder that is a link or junction or is reached through one (each folder on the way looked at
+    /// as written, from the root down, before anything is resolved): Warden writes nothing through one. The folder is
+    /// kept as it really is.
     fn checked_account_folder(&self, folder: PathBuf) -> ApiResult<PathBuf> {
         self.left_alone(&folder)?;
         if let Some(home) = &self.env.home
@@ -2359,7 +2423,10 @@ impl App {
                 "That is Warden's folder for its accounts; choose a folder inside it.".into(),
             ));
         }
-        Ok(detect::real_folder(&folder))
+        if through_a_link(&detect::written_folder(&folder)) {
+            return Err(ApiError(400, THROUGH_A_LINK.into()));
+        }
+        Ok(detect::kept_folder(&folder))
     }
 
     /// Refuses main's folder, the Codex app's (and everything in it) and Warden's own sign-in folder.
@@ -2426,6 +2493,8 @@ impl App {
         if first_after_setup {
             let _ = self.repair_account_hooks(store::MAIN_ID);
         }
+        // A sync that fails shows on the account; adding it never fails for it.
+        let _ = self.sync_account(&id);
         Ok(id)
     }
 
@@ -2494,6 +2563,15 @@ impl App {
             .ok_or_else(no_home)?
             .join(detect::WARDEN_FOLDER);
         self.left_alone(&parent)?;
+        if through_a_link(&parent) {
+            return Err(ApiError(
+                400,
+                format!(
+                    "Warden's folder for its accounts ({}) is a link or junction, or reached through one; Warden writes nothing through one.",
+                    show(&parent)
+                ),
+            ));
+        }
         let folder = detect::new_account_folder(&self.env, provider, &label).ok_or_else(no_home)?;
         let made_parent = !parent.exists();
         std::fs::create_dir_all(&folder)
@@ -2544,10 +2622,14 @@ impl App {
         }
         if let Some(enabled) = enabled {
             account.enabled = enabled;
+            // Switched off or on, the account is brought to that anew; a Remove that failed before is not said any more.
+            inner.failed_removals.remove(id);
         }
         self.save_settings(&mut inner)?;
         drop(inner);
         if enabled.is_some() {
+            // In step with main while it is on, taken out while it is off; a failure shows on the account.
+            let _ = self.sync_account(id);
             self.apply_current_hooks(id)?;
         }
         Ok(())
@@ -2577,6 +2659,13 @@ impl App {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.apply_current_hooks(id)
+    }
+
+    /// A Remove failed on this account: while it is switched on, the failed removal stays said until one succeeds.
+    fn failed_removal(&self, a: &AccountConfig) {
+        if a.enabled {
+            self.lock().failed_removals.insert(a.id.clone());
+        }
     }
 
     fn hook_change(&self, id: &str) -> Arc<Mutex<()>> {
@@ -2646,12 +2735,61 @@ impl App {
         if id == store::MAIN_ID {
             return Err(ApiError::bad("Main cannot be removed."));
         }
-        // Warden's own hooks go with the account; the folder is otherwise left as it is.
+        // Held until the account is gone, so no sync with main brings its block or skills back in between.
+        let _in_step = self.in_step_lock();
+        // Warden's own hooks, block and skill copies go with the account; the folder is otherwise left as it is.
         let account = self.lock().settings.account_in(&self.env, id);
         if let Some(a) = account {
+            // Like a hook, a block or skill copy that cannot be taken out would have nothing left to take it out
+            // later: the account stays until it can be, and says why. While an uninstall holds the turn, it takes
+            // them out itself.
+            let turn = if self.env.hooks_off() {
+                None
+            } else {
+                match self.in_step_turn() {
+                    Ok(Some(turn)) => Some(turn),
+                    // An uninstall is taking the copies out from the account list it reads: the account stays in
+                    // it, so its copies go too.
+                    Ok(None) => {
+                        return Err(ApiError(
+                            409,
+                            format!(
+                                "Warden is being uninstalled; {} stays until the uninstall has taken Warden's copies out of it.",
+                                a.label
+                            ),
+                        ));
+                    }
+                    Err(why) => {
+                        self.failed_removal(&a);
+                        self.record_problem(&a, &in_step::Report::refused(&why), true);
+                        return Err(copies_stay(&a.label));
+                    }
+                }
+            };
+            if let Some(turn) = &turn {
+                let report = in_step::remove(turn, &self.env, a.provider, &a.folder);
+                self.log_changes(&a, &report);
+                if !report.in_step() {
+                    // Perhaps partly taken out: an account that stays switched on is brought back in step, and what
+                    // failed is said as the removal it was.
+                    if a.enabled {
+                        let restored = self.sync_in(&a, turn);
+                        self.log_changes(&a, &restored);
+                    }
+                    self.failed_removal(&a);
+                    self.record_problem(&a, &report, true);
+                    return Err(copies_stay(&a.label));
+                }
+            }
             // A hook that cannot be removed would keep advising (or reporting) that account's sessions with nothing
-            // left to remove it later: the account stays until it can be.
-            self.apply_hooks(&a, false, false)?;
+            // left to remove it later: the account stays until it can be, and stays as it was, in step with main
+            // again while it is switched on.
+            if let Err(e) = self.apply_hooks(&a, false, false) {
+                if let Some(turn) = &turn {
+                    self.bring_in_step(&a, turn);
+                }
+                return Err(e);
+            }
         }
         let mut inner = self.lock();
         let i = inner
@@ -2668,6 +2806,8 @@ impl App {
         inner.hooked.remove(id);
         inner.hook_setups.remove(id);
         inner.claude_shells.remove(id);
+        inner.sync_problems.remove(id);
+        inner.failed_removals.remove(id);
         inner.folders_generation += 1;
         for r in inner.readings.accounts.values_mut() {
             if let Some(c) = &mut r.identity_change
@@ -2831,6 +2971,21 @@ impl App {
             route,
             status,
         };
+        // A Warden account's folder and every folder above it held open while its hooks are written or taken out, as a
+        // sync holds them. One a sync refuses (a link or junction or reached through one, as one stored before that was
+        // refused when added) gets no hook, and has none of Warden's to take out.
+        let _held = if a.id == store::MAIN_ID {
+            None
+        } else {
+            match in_step::hold_account(&self.env, &a.folder) {
+                Ok(held) => Some(held),
+                Err(refused) if refused.nothing_of_ours && !(route || status) => return Ok(()),
+                Err(refused) => {
+                    (self.log)(&format!("{}: no hooks written: {}", a.label, refused.why));
+                    return Err(ApiError(409, refused.why));
+                }
+            }
+        };
         let result = hooks::sync(a.provider, &a.folder, &a.id, &self.data_dir, &want);
         // Read back from the files, whatever was written: the watcher would see it too, but not before the answer.
         self.refresh_hook_setup(&a.id);
@@ -2854,6 +3009,232 @@ impl App {
         inner.settings.setup_done = false;
         self.save_settings(&mut inner)
     }
+
+    // ---- In step with main ----------------------------------------------------------------------------------------
+
+    fn in_step_lock(&self) -> MutexGuard<'_, ()> {
+        self.in_step
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The turn to write in the accounts' folders: `Ok(None)` while `warden unhook` holds it or has stopped this
+    /// Warden's syncs (said once in the log), so the uninstall takes care of them; an error, its reason in plain words,
+    /// when the turn cannot be taken at all.
+    fn in_step_turn(&self) -> Result<Option<in_step::Turn>, String> {
+        match in_step::server_turn(&self._lock) {
+            Ok(Some(turn)) => Ok(Some(turn)),
+            Ok(None) => {
+                let mut inner = self.lock();
+                if !inner.in_step_stopped {
+                    inner.in_step_stopped = true;
+                    (self.log)(
+                        "main's instructions and skills are not kept in step any more: Warden is being uninstalled",
+                    );
+                }
+                Ok(None)
+            }
+            Err(e) => {
+                (self.log)(&format!(
+                    "could not take the turn to keep the accounts in step with main ({})",
+                    e.kind()
+                ));
+                Err(format!(
+                    "Warden could not take its turn to change the account's folder ({}).",
+                    e.kind()
+                ))
+            }
+        }
+    }
+
+    /// Brings every Warden account in step with main's instructions and skills: when Warden starts (`all`: switched-off
+    /// accounts too, so a removal that failed before is tried again) and when main's instructions or skills change (the
+    /// switched-on ones). Nothing in a `--no-hooks` run.
+    pub fn sync_with_main(&self, all: bool) {
+        if self.env.hooks_off() {
+            return;
+        }
+        let _one = self.in_step_lock();
+        let accounts = self.lock().settings.accounts.clone();
+        let accounts = accounts.iter().filter(|a| all || a.enabled);
+        match self.in_step_turn() {
+            Ok(Some(turn)) => {
+                for a in accounts {
+                    self.bring_in_step(a, &turn);
+                }
+            }
+            // An uninstall takes care of them.
+            Ok(None) => {}
+            // Not synced at all: each account says so, with Retry, rather than nothing or an old problem.
+            Err(why) => {
+                for a in accounts {
+                    self.record_problem(a, &in_step::Report::refused(&why), !a.enabled);
+                }
+            }
+        }
+    }
+
+    /// Brings one Warden account in step with main now (added, switched on or off, Retry). A failure shows on the
+    /// account, not as an error.
+    pub fn sync_account(&self, id: &str) -> ApiResult<()> {
+        if id == store::MAIN_ID {
+            return Err(ApiError::bad(
+                "Main's own instructions and skills are never written.",
+            ));
+        }
+        let _one = self.in_step_lock();
+        let account = self
+            .lock()
+            .settings
+            .account(id)
+            .cloned()
+            .ok_or_else(ApiError::not_found)?;
+        if self.env.hooks_off() {
+            (self.log)(&format!(
+                "{}: not kept in step with main: hooks off for this run",
+                account.label
+            ));
+            return Ok(());
+        }
+        // Retry also sets up the watch of main's instructions and skills again, when it failed.
+        {
+            let mut inner = self.lock();
+            if inner.main_watch_problem.is_some() {
+                inner.rewatch_main = true;
+                drop(inner);
+                poke(&self.main_wake);
+            }
+        }
+        match self.in_step_turn() {
+            Ok(Some(turn)) => self.bring_in_step(&account, &turn),
+            Ok(None) => {}
+            Err(why) => {
+                self.record_problem(&account, &in_step::Report::refused(&why), !account.enabled)
+            }
+        }
+        Ok(())
+    }
+
+    /// One account as its switch wants: in step while it is on, Warden's block and skill copies taken out while it is
+    /// off. The caller holds the in-step lock and the turn.
+    fn bring_in_step(&self, a: &AccountConfig, turn: &in_step::Turn) {
+        let report = if a.enabled {
+            self.sync_in(a, turn)
+        } else {
+            in_step::remove(turn, &self.env, a.provider, &a.folder)
+        };
+        self.log_changes(a, &report);
+        self.record_problem(a, &report, !a.enabled);
+    }
+
+    fn sync_in(&self, a: &AccountConfig, turn: &in_step::Turn) -> in_step::Report {
+        in_step::sync(
+            &self._lock,
+            turn,
+            &self.env,
+            a.provider,
+            &a.folder,
+            in_step::tilde_home().as_deref(),
+        )
+    }
+
+    /// Logs what a sync, or taking Warden's copies out, changed: names only.
+    fn log_changes(&self, a: &AccountConfig, report: &in_step::Report) {
+        if !report.changed.is_empty() {
+            (self.log)(&format!(
+                "{}: in step with main ({})",
+                a.label,
+                report.changed.join(", ")
+            ));
+        }
+    }
+
+    /// Keeps why a sync (or, `removal`, taking Warden's copies out) could not be done, logging each new reason once.
+    fn record_problem(&self, a: &AccountConfig, report: &in_step::Report, removal: bool) {
+        let problem = (!report.in_step()).then(|| SyncProblemView {
+            removal,
+            instructions: report.instructions.clone(),
+            skills: report.skills.clone(),
+            watch: None,
+        });
+        let mut inner = self.lock();
+        if inner.settings.account(&a.id).is_none() {
+            return;
+        }
+        // A Remove that failed stays said until a removal succeeds: a sync bringing the account in step meanwhile does
+        // not clear it.
+        if !removal && inner.failed_removals.contains(&a.id) {
+            return;
+        }
+        let was = inner.sync_problems.get(&a.id).cloned();
+        if was == problem {
+            return;
+        }
+        match &problem {
+            Some(p) => {
+                let (old_instructions, old_skills) = was
+                    .filter(|w| w.removal == removal)
+                    .map_or((None, None), |w| (w.instructions, w.skills));
+                let doing = if removal {
+                    "remove Warden's copies of"
+                } else {
+                    "sync"
+                };
+                for (what, why, before) in [
+                    ("instructions", &p.instructions, old_instructions),
+                    ("skills", &p.skills, old_skills),
+                ] {
+                    if let Some(why) = why
+                        && before.as_ref() != Some(why)
+                    {
+                        (self.log)(&format!(
+                            "{}: couldn't {doing} main's {what}: {why}",
+                            a.label
+                        ));
+                    }
+                }
+                inner.sync_problems.insert(a.id.clone(), p.clone());
+            }
+            None => {
+                (self.log)(&format!("{}: in step with main again", a.label));
+                inner.sync_problems.remove(&a.id);
+            }
+        }
+        self.touch(&mut inner);
+    }
+}
+
+impl App {
+    /// Keeps why main's instructions and skills are not watched for changes (`None` once they are), logging each change.
+    fn set_main_watch_problem(&self, why: Option<String>) {
+        let mut inner = self.lock();
+        if inner.main_watch_problem == why {
+            return;
+        }
+        match &why {
+            Some(why) => (self.log)(&format!(
+                "main's instructions and skills are not watched for changes: {why}"
+            )),
+            None => (self.log)("main's instructions and skills are watched for changes again"),
+        }
+        inner.main_watch_problem = why;
+        self.touch(&mut inner);
+    }
+
+    /// Whether Retry asked for the watch to be set up again (asked once).
+    fn take_rewatch(&self) -> bool {
+        std::mem::take(&mut self.lock().rewatch_main)
+    }
+}
+
+/// Removing an account was refused: its block or skill copies could not be taken out, so it stays.
+fn copies_stay(label: &str) -> ApiError {
+    ApiError(
+        500,
+        format!(
+            "Warden could not take its copies of main's instructions and skills out of {label}, so the account stays."
+        ),
+    )
 }
 
 /// The data folder's server lock. A `warden refresh` holding it is waited for (it takes seconds); another server
@@ -2892,6 +3273,16 @@ fn signed_in_as_text(reading: Option<&AccountReading>) -> String {
         .and_then(|r| r.identity_change.as_ref())
         .and_then(|c| c.now.as_ref())
         .map_or_else(|| "someone else".to_owned(), |i| i.email.clone())
+}
+
+/// Why a folder that is a link or junction, or reached through one, is not added.
+const THROUGH_A_LINK: &str =
+    "That folder is a link or junction, or reached through one; Warden writes nothing through one.";
+
+/// Whether a folder is a link or junction, or reached through one, as written: each folder on the way looked at from
+/// the root down, nothing resolved or followed. One that cannot be looked at counts as one.
+fn through_a_link(folder: &Path) -> bool {
+    !matches!(detect::link_on_the_way(folder), Ok(None))
 }
 
 fn clean_label(label: &str) -> ApiResult<String> {
@@ -3190,6 +3581,193 @@ pub fn watch_hook_files(app: &Arc<App>) {
     }
 }
 
+/// How long main's instructions and skills stay unchanged before the accounts are synced: a burst of changes (an
+/// editor's save, a skill copied in) syncs once.
+const IN_STEP_SETTLE: Duration = Duration::from_millis(500);
+
+/// What the watcher of main's instructions and skills watches, only ever folders with no link or junction on the way to
+/// them (a link's target is never watched; the sync refuses it anyway): main's folder itself and the folder above it,
+/// which alone sees main's folder renamed, replaced or removed (neither's subfolders); while main's folder is not there
+/// or not safe, the nearest safe folder above it; and main's `skills` with everything in it, when it is safe.
+#[derive(Debug, PartialEq, Eq)]
+struct MainWatches {
+    here: Option<PathBuf>,
+    above: Option<PathBuf>,
+    skills: Option<PathBuf>,
+}
+
+impl MainWatches {
+    fn of(main: &Path) -> MainWatches {
+        let safe = |p: &Path| matches!(detect::link_on_the_way(p), Ok(None)) && p.is_dir();
+        let here = safe(main).then(|| main.to_owned());
+        let skills = main.join("skills");
+        MainWatches {
+            skills: (here.is_some() && safe(&skills)).then_some(skills),
+            above: main
+                .ancestors()
+                .skip(1)
+                .find(|p| safe(p))
+                .map(Path::to_owned),
+            here,
+        }
+    }
+}
+
+/// What watches main's folders for changes: notify's watcher, or a test's stand-in.
+trait MainWatcher {
+    fn watch_folder(&mut self, at: &Path, recursive: bool) -> Result<(), String>;
+}
+
+impl MainWatcher for notify::RecommendedWatcher {
+    fn watch_folder(&mut self, at: &Path, recursive: bool) -> Result<(), String> {
+        use notify::RecursiveMode;
+        let mode = if recursive {
+            RecursiveMode::Recursive
+        } else {
+            RecursiveMode::NonRecursive
+        };
+        notify::Watcher::watch(self, at, mode).map_err(|e| e.to_string())
+    }
+}
+
+/// Keeps the Warden accounts in step with main's `CLAUDE.md` and skills: syncs them all when Warden starts, then
+/// whenever those change, from file-change notifications only (no timer: a burst of changes syncs once, when they have
+/// settled). Watches main's folder itself and the folder above it (neither's subfolders; the nearest folder above main's
+/// while it is not there) and its `skills` with everything in them, less the app's own `synced` and hidden folders.
+/// Runs until the server stops; starts over, on the new folder, when main's folder or its `skills` comes, goes, is
+/// renamed or replaced. Nothing in a `--no-hooks` run.
+pub fn watch_main(app: &Arc<App>) {
+    watch_main_with(app, |tx| {
+        notify::recommended_watcher(tx)
+            .map(|w| Box::new(w) as Box<dyn MainWatcher>)
+            .map_err(|e| e.to_string())
+    });
+}
+
+/// [`watch_main`], its watcher made by `make`. The sync at start runs whatever becomes of the watch. A watch that
+/// cannot be set up, or a folder that cannot be watched, is shown on every switched-on Warden account, and Retry sets it
+/// up again.
+fn watch_main_with(
+    app: &Arc<App>,
+    mut make: impl FnMut(CodexSender) -> Result<Box<dyn MainWatcher>, String>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    if app.env.hooks_off() {
+        (app.log)("main's instructions and skills are not kept in step: hooks off for this run");
+        return;
+    }
+    let Some(main) = app.env.default_folder(Provider::Claude) else {
+        // Nothing to watch: the accounts still get the sync at start, which says why.
+        app.sync_with_main(true);
+        return;
+    };
+    let skills = main.join("skills");
+    let instructions = main.join("CLAUDE.md");
+    let mut first = true;
+    while !app.stopped() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *app.main_wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx.clone());
+        let watched = MainWatches::of(&main);
+        let mut failed = Vec::new();
+        // Kept while it watches.
+        let _watcher = match make(tx) {
+            Ok(mut watcher) => {
+                for (what, at, recursive) in [
+                    ("main's folder", &watched.here, false),
+                    ("the folder above main's", &watched.above, false),
+                    ("main's skills folder", &watched.skills, true),
+                ] {
+                    if let Some(at) = at
+                        && let Err(e) = watcher.watch_folder(at, recursive)
+                    {
+                        failed.push(format!("Warden could not watch {what} ({e})."));
+                    }
+                }
+                Some(watcher)
+            }
+            Err(e) => {
+                failed.push(format!("Warden could not set up its watch ({e})."));
+                None
+            }
+        };
+        app.set_main_watch_problem((!failed.is_empty()).then(|| failed.join(" ")));
+        // Watching first, then syncing: nothing changed in between is missed. At start at once, switched-off accounts
+        // too; after main's folder or its skills came, went or was replaced, once things settle, so a folder renamed
+        // aside and made again syncs once, from the new one.
+        let mut due = if first {
+            app.sync_with_main(true);
+            None
+        } else {
+            Some(Instant::now() + IN_STEP_SETTLE)
+        };
+        first = false;
+        let mut rewatch = false;
+        while !rewatch && !app.stopped() {
+            let got = match due {
+                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                    Ok(event) => Some(event),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                },
+                // Blocks until something changes or the server stops: no polling.
+                None => match rx.recv() {
+                    Ok(event) => Some(event),
+                    Err(_) => return,
+                },
+            };
+            let Some(event) = got else {
+                due = None;
+                app.sync_with_main(false);
+                continue;
+            };
+            // Retry asked for the watch to be set up again.
+            if app.take_rewatch() {
+                rewatch = true;
+                continue;
+            }
+            let Ok(event) = event else {
+                continue;
+            };
+            if event.kind.is_access() {
+                continue;
+            }
+            let moved = event.kind.is_create()
+                || event.kind.is_remove()
+                || matches!(
+                    event.kind,
+                    notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                );
+            for path in &event.paths {
+                // Main's folder (or one above it) or its skills came, went or was renamed: watch again, then sync.
+                if moved
+                    && (detect::same_path(path, &skills)
+                        || main.ancestors().any(|a| detect::same_path(a, path)))
+                {
+                    rewatch = true;
+                }
+                let a_skill = path
+                    .strip_prefix(&skills)
+                    .ok()
+                    .and_then(|rel| rel.components().next())
+                    .is_some_and(|first| {
+                        let name = first.as_os_str().to_string_lossy();
+                        !name.starts_with('.') && !name.eq_ignore_ascii_case("synced")
+                    });
+                if a_skill || detect::same_path(path, &instructions) {
+                    due = Some(Instant::now() + IN_STEP_SETTLE);
+                }
+            }
+            // What the watch was set up on is not what is there now (a folder made, gone, or swapped for a link):
+            // watch again. Windows may say a folder made again only as changed, not as made.
+            if MainWatches::of(&main) != watched {
+                rewatch = true;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod usage_tests {
     use super::*;
@@ -3377,5 +3955,208 @@ mod usage_tests {
         app.apply_codex_usage(ID, usage(1_001, 80_000));
         assert_eq!(app.state().revision, revision + 1);
         assert_eq!(usage_logs(&logs), 0);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod watch_tests {
+    use super::*;
+    use warden_core::testdir::Dir;
+
+    /// The watcher of main's instructions and skills watches only folders with no link or junction on the way to them.
+    #[test]
+    fn only_folders_with_no_link_on_the_way_are_watched() {
+        let dir = Dir::new("main-watches");
+        let home = dir.path().join("home");
+        let main = home.join(".claude");
+        let skills = main.join("skills");
+        std::fs::create_dir_all(&skills).expect("main");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("skills")).expect("elsewhere");
+        assert_eq!(
+            MainWatches::of(&main),
+            MainWatches {
+                here: Some(main.clone()),
+                above: Some(home.clone()),
+                skills: Some(skills.clone()),
+            }
+        );
+        // Main's skills a junction: main and the folder above it, never the junction's target.
+        std::fs::remove_dir(&skills).expect("remove");
+        junction::create(elsewhere.join("skills"), &skills).expect("junction");
+        assert_eq!(
+            MainWatches::of(&main),
+            MainWatches {
+                here: Some(main.clone()),
+                above: Some(home.clone()),
+                skills: None,
+            }
+        );
+        // Main's folder itself a junction: only the safe folder above it, to see it replaced.
+        junction::delete(&skills).expect("unjunction");
+        std::fs::remove_dir(&skills).expect("remove junction");
+        std::fs::rename(&main, home.join("main-real")).expect("aside");
+        junction::create(home.join("main-real"), &main).expect("junction");
+        let above_only = MainWatches {
+            here: None,
+            above: Some(home.clone()),
+            skills: None,
+        };
+        assert_eq!(MainWatches::of(&main), above_only);
+        // Main's folder missing: the same.
+        junction::delete(&main).expect("unjunction");
+        std::fs::remove_dir(&main).expect("remove junction");
+        assert_eq!(MainWatches::of(&main), above_only);
+        // The home reached through a junction: nothing at or below the link, only the nearest safe folder above it.
+        let linked_home = dir.path().join("linked-home");
+        junction::create(&home, &linked_home).expect("junction");
+        assert_eq!(
+            MainWatches::of(&linked_home.join(".claude")),
+            MainWatches {
+                here: None,
+                above: Some(dir.path().to_owned()),
+                skills: None,
+            }
+        );
+    }
+
+    /// A stand-in for notify's watcher: refuses every folder, or takes them all.
+    struct Fake {
+        refuse: bool,
+    }
+
+    impl MainWatcher for Fake {
+        fn watch_folder(&mut self, _at: &Path, _recursive: bool) -> Result<(), String> {
+            if self.refuse {
+                Err("refused".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// An app on a test home: main with its `CLAUDE.md`, a switched-on Warden account and a switched-off one.
+    fn watch_app(dir: &Dir) -> Arc<App> {
+        let home = dir.path().join("home");
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(home.join(".claude")).expect("main");
+        std::fs::write(home.join(".claude/CLAUDE.md"), "# Main's rules\n").expect("main's");
+        let account = |id: &str, enabled: bool| {
+            let folder = home.join(".warden").join(format!("claude-{id}"));
+            std::fs::create_dir_all(&folder).expect("account");
+            AccountConfig {
+                id: id.into(),
+                label: id.into(),
+                provider: Provider::Claude,
+                folder,
+                enabled,
+                identity: None,
+            }
+        };
+        std::fs::create_dir_all(&data).expect("data");
+        store::save(
+            &data,
+            SETTINGS_FILE,
+            &Settings {
+                setup_done: true,
+                next_id: 3,
+                accounts: vec![account("a1", true), account("a2", false)],
+                ..Settings::default()
+            },
+        )
+        .expect("settings");
+        App::new(
+            data,
+            Env {
+                home: Some(home),
+                ..Env::default()
+            },
+            (
+                Arc::new(claude::AnthropicUsageEndpoint::new(None)),
+                Arc::new(mainlogin::AnthropicSignInServer::default()),
+                Arc::new(codex_resets::ChatGptResetsEndpoint::new()),
+            ),
+            Arc::new(|_, _, _, _| unreachable!("no sign-in")),
+            Arc::new(|_| {}),
+            None,
+            None,
+        )
+        .expect("app")
+        .shared()
+    }
+
+    fn problem(app: &App, id: &str) -> serde_json::Value {
+        let state = serde_json::to_value(app.state()).expect("state");
+        state["accounts"]
+            .as_array()
+            .expect("accounts")
+            .iter()
+            .find(|a| a["id"] == id)
+            .expect("account")["syncProblem"]
+            .clone()
+    }
+
+    fn eventually(what: &str, done: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Runs the watch with watchers made as planned (`Err`: none made; `Ok(refuse)`), then a working one.
+    fn watching(app: &Arc<App>, plan: Vec<Result<bool, String>>) -> std::thread::JoinHandle<()> {
+        let plan = Arc::new(Mutex::new(std::collections::VecDeque::from(plan)));
+        let app = Arc::clone(app);
+        std::thread::spawn(move || {
+            watch_main_with(&app, move |_tx| {
+                let next = plan.lock().expect("plan").pop_front().unwrap_or(Ok(false));
+                next.map(|refuse| Box::new(Fake { refuse }) as Box<dyn MainWatcher>)
+            });
+        })
+    }
+
+    /// A watcher that cannot be made: the accounts are still brought in step at start, every switched-on one says main's
+    /// instructions and skills are not watched, and Retry sets the watch up again.
+    #[test]
+    fn a_watch_that_cannot_be_set_up_still_syncs_at_start_and_retry_sets_it_up() {
+        let dir = Dir::new("main-watch-none");
+        let app = watch_app(&dir);
+        let thread = watching(&app, vec![Err("no watcher here".into())]);
+        let synced = dir.path().join("home/.warden/claude-a1/CLAUDE.md");
+        eventually("the sync at start", || synced.is_file());
+        eventually("the watch problem", || {
+            problem(&app, "a1")["watch"] == "Warden could not set up its watch (no watcher here)."
+        });
+        assert!(problem(&app, "a1")["instructions"].is_null());
+        assert!(problem(&app, "a2").is_null());
+        app.sync_account("a1").expect("retry");
+        eventually("the watch set up again", || problem(&app, "a1").is_null());
+        app.stop();
+        thread.join().expect("watch");
+    }
+
+    /// Folders that cannot be watched: said on every switched-on account, until Retry sets the watch up again.
+    #[test]
+    fn folders_that_cannot_be_watched_are_said_until_retry_watches_them() {
+        let dir = Dir::new("main-watch-refused");
+        let app = watch_app(&dir);
+        let thread = watching(&app, vec![Ok(true)]);
+        eventually("the watch problem", || {
+            problem(&app, "a1")["watch"].as_str().is_some_and(|w| {
+                w.contains("Warden could not watch main's folder (refused).")
+                    && w.contains("Warden could not watch the folder above main's (refused).")
+            })
+        });
+        assert!(problem(&app, "a2").is_null());
+        assert!(
+            dir.path()
+                .join("home/.warden/claude-a1/CLAUDE.md")
+                .is_file()
+        );
+        app.sync_account("a1").expect("retry");
+        eventually("the watch set up again", || problem(&app, "a1").is_null());
+        app.stop();
+        thread.join().expect("watch");
     }
 }

@@ -10,6 +10,7 @@ pub mod detect;
 pub mod fallback;
 pub mod hooks;
 pub mod identity;
+pub mod in_step;
 pub mod logfile;
 pub mod mainlogin;
 pub mod memory;

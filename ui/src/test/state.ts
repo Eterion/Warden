@@ -13,6 +13,7 @@ export function account(a: Partial<Account> & Pick<Account, 'id' | 'label'>): Ac
     usageError: null,
     resets: [],
     hooks: 'installed',
+    syncProblem: null,
     ...a,
   };
 }

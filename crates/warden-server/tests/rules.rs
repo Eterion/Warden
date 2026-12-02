@@ -551,6 +551,9 @@ fn account_logins_are_never_written() {
     let expired_token = canary_token("expired");
     let own_refresh = canary_refresh_token("own");
     let main = f.claude_folder(".claude", "main@example.com", &app_token);
+    // Main's instructions and a skill: adding the accounts keeps them in step with main, and no login is written.
+    common::write(&main.join("CLAUDE.md"), "# Main's rules\n");
+    common::write(&main.join("skills/timelog/SKILL.md"), "main's skill\n");
     let fresh = f.claude_folder(".claude-fresh", "fresh@example.com", &canary_token("fresh"));
     let expired = f.claude_folder(".claude-expired", "expired@example.com", &expired_token);
     let mut value: serde_json::Value =
@@ -592,6 +595,9 @@ fn account_logins_are_never_written() {
     }
     app.read_claude_usage();
     app.read_claude_usage();
+    for folder in [&fresh, &expired] {
+        assert!(folder.join("CLAUDE.md").is_file() && folder.join("skills/timelog").is_dir());
+    }
     for (folder, bytes) in [&main, &fresh, &expired].iter().zip(before) {
         assert_eq!(
             std::fs::read(folder.join(".credentials.json")).expect("after"),
@@ -616,6 +622,448 @@ fn account_logins_are_never_written() {
             .expect("lock")
             .contains(&expired_token)
     );
+}
+
+/// Keeping the Warden accounts in step with main, on a test home, through every path that does it (the sync when
+/// Warden starts, main's changes, a switch off and on, Retry, removal): each writes only the accounts' `CLAUDE.md` or
+/// `AGENTS.md` and Warden's marked skill copies. Never a login file, `settings.json`, `.claude.json`, `config.toml`,
+/// main's folder or the Codex app's, and nothing through a link. No `warden.exe` is given, so no hook is written.
+#[test]
+fn keeping_accounts_in_step_writes_only_their_instructions_and_skill_copies() {
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+    use warden_core::in_step::{CLAUDE_START, CODEX_START, FOLDER_MARKER, MARKER};
+    use warden_core::model::Provider;
+    use warden_rules::account_writes::{self, Markers, assert_only_sync_writes, snapshot};
+    use warden_server::app::App;
+    let f = Fixture::new();
+    let home = f.home.path();
+    let main = home.join(".claude");
+    common::write(
+        &main.join("CLAUDE.md"),
+        "# Main's rules\n- Never save to memory.\n",
+    );
+    common::write(&main.join("skills/timelog/SKILL.md"), "main's skill\n");
+    common::write(&main.join("skills/synced/app/SKILL.md"), "the app's\n");
+    let app_codex = f.codex_folder(".codex", "private@example.com", &canary_token("app"));
+    common::write(&app_codex.join("AGENTS.md"), "the Codex app's own\n");
+    let two = f.claude_folder(
+        ".warden/claude-two",
+        "two@example.com",
+        &canary_token("two"),
+    );
+    common::write(&two.join("settings.json"), "{\"model\":\"fixture\"}\n");
+    common::write(&two.join("CLAUDE.md"), "# Its own\n");
+    let one = f.codex_folder(".warden/codex-one", "one@example.com", &canary_token("one"));
+    common::write(&one.join("config.toml"), "model = 'fixture'\n");
+    // One account's skills folder is a junction to a folder outside it; another account's folder itself is one.
+    let elsewhere = home.join("elsewhere");
+    common::write(&elsewhere.join("note.md"), "elsewhere\n");
+    let linked = f.claude_folder(
+        ".warden/claude-linked",
+        "linked@example.com",
+        &canary_token("linked"),
+    );
+    junction::create(&elsewhere, linked.join("skills")).expect("junction");
+    let through = home.join(".warden/claude-through");
+    junction::create(&elsewhere, &through).expect("junction");
+    // And one reached through a junction on the way to it: a plain folder in a linked parent.
+    f.claude_folder(
+        "behind-real/claude-behind",
+        "behind@example.com",
+        &canary_token("behind"),
+    );
+    junction::create(home.join("behind-real"), home.join(".warden-linked")).expect("junction");
+    let behind = home.join(".warden-linked/claude-behind");
+    let accounts = [
+        ("a1", Provider::Claude, &two),
+        ("a2", Provider::Codex, &one),
+        ("a3", Provider::Claude, &linked),
+        ("a4", Provider::Claude, &through),
+        ("a5", Provider::Claude, &behind),
+    ];
+    let settings = warden_core::store::Settings {
+        setup_done: true,
+        next_id: 6,
+        accounts: accounts
+            .iter()
+            .map(|(id, provider, folder)| warden_core::store::AccountConfig {
+                id: (*id).into(),
+                label: (*id).into(),
+                provider: *provider,
+                folder: (*folder).clone(),
+                enabled: true,
+                identity: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    warden_core::store::save(f.data.path(), warden_core::store::SETTINGS_FILE, &settings)
+        .expect("settings");
+    let log = Arc::new(Mutex::new(String::new()));
+    let lines = Arc::clone(&log);
+    let app = App::new(
+        f.data.path().to_owned(),
+        f.env(),
+        (
+            f.endpoint.clone(),
+            f.sign_in_server.clone(),
+            f.resets.clone(),
+        ),
+        Arc::new(|_, _, _, _| panic!("no sign-in")),
+        Arc::new(move |line| {
+            let mut l = lines.lock().expect("lock");
+            l.push_str(line);
+            l.push('\n');
+        }),
+        None,
+        None,
+    )
+    .expect("app");
+    let relative: Vec<(std::path::PathBuf, account_writes::Provider)> = accounts
+        .iter()
+        .map(|(_, provider, folder)| {
+            (
+                folder.strip_prefix(home).expect("in the home").to_owned(),
+                match provider {
+                    Provider::Claude => account_writes::Provider::Claude,
+                    Provider::Codex => account_writes::Provider::Codex,
+                },
+            )
+        })
+        .collect();
+    let relative: Vec<(&Path, account_writes::Provider)> =
+        relative.iter().map(|(p, k)| (p.as_path(), *k)).collect();
+    let protected = |s: &warden_rules::account_writes::Snapshot| {
+        s.iter()
+            .filter(|(path, _)| {
+                [
+                    ".claude",
+                    ".codex",
+                    "elsewhere",
+                    "behind-real",
+                    "added-real",
+                ]
+                .iter()
+                .any(|p| path.starts_with(p))
+                    || path.file_name().is_some_and(|n| {
+                        [
+                            ".credentials.json",
+                            "auth.json",
+                            "settings.json",
+                            ".claude.json",
+                            "config.toml",
+                        ]
+                        .iter()
+                        .any(|name| n == *name)
+                    })
+            })
+            .map(|(p, e)| (p.clone(), e.clone()))
+            .collect::<Vec<_>>()
+    };
+    let start = snapshot(home);
+    let step = |what: &str, act: &dyn Fn()| {
+        let before = snapshot(home);
+        act();
+        let after = snapshot(home);
+        let markers = Markers {
+            copy: MARKER,
+            folder: FOLDER_MARKER,
+        };
+        assert_only_sync_writes(&before, &after, &relative, markers);
+        assert_ne!(before, after, "{what} kept nothing in step");
+    };
+    let account = |id: &str| {
+        let state = serde_json::to_value(app.state()).expect("state");
+        state["accounts"]
+            .as_array()
+            .expect("accounts")
+            .iter()
+            .find(|a| a["id"] == id)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let problem = |id: &str| account(id)["syncProblem"].clone();
+
+    step("the sync at start", &|| app.sync_with_main(true));
+    let claude_md = std::fs::read_to_string(two.join("CLAUDE.md")).expect("CLAUDE.md");
+    assert!(claude_md.starts_with(CLAUDE_START) && claude_md.ends_with("# Its own\n"));
+    let agents = std::fs::read_to_string(one.join("AGENTS.md")).expect("AGENTS.md");
+    assert!(agents.starts_with(CODEX_START) && agents.contains("- Never save to memory."));
+    for folder in [&two, &one] {
+        assert!(folder.join("skills/timelog").join(MARKER).is_file());
+        assert!(!folder.join("skills/synced").exists());
+    }
+    assert!(linked.join("CLAUDE.md").is_file());
+    assert!(problem("a1").is_null() && problem("a2").is_null());
+    assert!(
+        problem("a3")["skills"]
+            .as_str()
+            .is_some_and(|w| w.contains("link"))
+    );
+    assert!(
+        problem("a4")["instructions"]
+            .as_str()
+            .is_some_and(|w| w.contains("account folder is a link"))
+    );
+    assert!(
+        problem("a5")["instructions"]
+            .as_str()
+            .is_some_and(|w| w.contains("reached through a link"))
+    );
+    // Added through a junction: refused before anything is written, and nothing is written through it.
+    f.claude_folder(
+        "added-real/claude-added",
+        "added@example.com",
+        &canary_token("added"),
+    );
+    junction::create(home.join("added-real"), home.join("via-junction")).expect("junction");
+    let before = snapshot(home);
+    let chosen = home.join("via-junction").join("claude-added");
+    let refused = app
+        .add_existing(Provider::Claude, &chosen.to_string_lossy(), "Added")
+        .expect_err("refused");
+    assert_eq!(
+        (refused.0, refused.1.as_str()),
+        (
+            400,
+            "That folder is a link or junction, or reached through one; Warden writes nothing through one."
+        )
+    );
+    assert_eq!(snapshot(home), before);
+    assert!(account("a6").is_null());
+
+    // Main changes (the user's own edit), then the sync that follows it.
+    common::write(&main.join("CLAUDE.md"), "# Main's rules\n- Two.\n");
+    common::write(&main.join("skills/review/SKILL.md"), "review\n");
+    step("main's change", &|| app.sync_with_main(false));
+    assert!(
+        std::fs::read_to_string(one.join("AGENTS.md"))
+            .expect("AGENTS.md")
+            .contains("- Two.")
+    );
+    step("a switch off", &|| {
+        app.update_account("a2", None, Some(false)).expect("off");
+    });
+    assert!(!one.join("AGENTS.md").exists() && !one.join("skills").exists());
+    step("a switch on", &|| {
+        // No warden.exe: the status hook is refused, and the account is in step all the same.
+        let _ = app.update_account("a2", None, Some(true));
+    });
+    assert!(one.join("AGENTS.md").is_file());
+    // A copy taken out by hand comes back with Retry.
+    std::fs::remove_dir_all(two.join("skills/review")).expect("remove");
+    step("Retry", &|| app.sync_account("a1").expect("retry"));
+    step("removal", &|| app.remove_account("a1").expect("removed"));
+    assert_eq!(
+        std::fs::read_to_string(two.join("CLAUDE.md")).expect("CLAUDE.md"),
+        "# Its own\n"
+    );
+    assert!(!two.join("skills").exists());
+    // Main itself is never written, and Retry on it is refused.
+    assert_eq!(app.sync_account("main").expect_err("refused").0, 400);
+    // Main's own changes aside, its folder, the Codex app's, what the links point to and every login and settings file
+    // are as they were.
+    let now = snapshot(home);
+    let unchanged = |s: &warden_rules::account_writes::Snapshot| {
+        protected(s)
+            .into_iter()
+            // Made by the test after the first snapshot; every step after it is checked by the rule.
+            .filter(|(p, _)| !p.starts_with(".claude") && !p.starts_with("added-real"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unchanged(&now), unchanged(&start));
+    // The log says what was synced or why not, never the text.
+    let log = log.lock().expect("lock").clone();
+    assert!(
+        log.contains("a1: in step with main (CLAUDE.md block added, skill timelog copied)"),
+        "{log}"
+    );
+    assert!(log.contains("a3: couldn't sync main's skills:"), "{log}");
+    assert!(
+        !log.contains("Never save to memory") && !log.contains("- Two."),
+        "{log}"
+    );
+}
+
+/// Main's own folder a junction: nothing of main's is read through it for the accounts, nothing is written in any of
+/// them, and each says why, through the sync at start and an account added.
+#[test]
+fn main_s_folder_as_a_link_is_never_read_for_the_accounts() {
+    use std::sync::Arc;
+    use warden_core::model::Provider;
+    use warden_rules::account_writes::snapshot;
+    use warden_server::app::App;
+    let f = Fixture::new();
+    let home = f.home.path();
+    let real = home.join("main-real");
+    std::fs::rename(home.join(".claude"), &real).expect("moved aside");
+    common::write(&real.join("CLAUDE.md"), "# Main's rules\n");
+    common::write(&real.join("skills/timelog/SKILL.md"), "main's skill\n");
+    junction::create(&real, home.join(".claude")).expect("junction");
+    let two = f.claude_folder(
+        ".warden/claude-two",
+        "two@example.com",
+        &canary_token("two"),
+    );
+    let three = f.claude_folder(
+        ".warden/claude-three",
+        "three@example.com",
+        &canary_token("three"),
+    );
+    let settings = warden_core::store::Settings {
+        setup_done: true,
+        next_id: 2,
+        accounts: vec![warden_core::store::AccountConfig {
+            id: "a1".into(),
+            label: "Two".into(),
+            provider: Provider::Claude,
+            folder: two.clone(),
+            enabled: true,
+            identity: None,
+        }],
+        ..Default::default()
+    };
+    warden_core::store::save(f.data.path(), warden_core::store::SETTINGS_FILE, &settings)
+        .expect("settings");
+    let app = App::new(
+        f.data.path().to_owned(),
+        f.env(),
+        (
+            f.endpoint.clone(),
+            f.sign_in_server.clone(),
+            f.resets.clone(),
+        ),
+        Arc::new(|_, _, _, _| panic!("no sign-in")),
+        Arc::new(|_| {}),
+        None,
+        None,
+    )
+    .expect("app");
+    let before = snapshot(home);
+    app.sync_with_main(true);
+    app.add_existing(Provider::Claude, &three.to_string_lossy(), "Three")
+        .expect("added");
+    assert_eq!(snapshot(home), before);
+    let state = serde_json::to_value(app.state()).expect("state");
+    for a in state["accounts"].as_array().expect("accounts") {
+        for part in ["instructions", "skills"] {
+            assert!(
+                a["syncProblem"][part]
+                    .as_str()
+                    .is_some_and(|w| w.contains("Main's folder is a link")),
+                "{a}"
+            );
+        }
+    }
+}
+
+/// With hooks on, nothing is written through a link or junction to an account folder: one added through it is refused
+/// up front (Add account and first-run setup); one stored through it earlier gets no hook (at start, Repair, switching
+/// it on), and switching it off and removing it write nothing there.
+#[test]
+fn an_account_folder_through_a_link_gets_nothing_written_with_hooks_on() {
+    use std::sync::Arc;
+    use warden_core::model::Provider;
+    use warden_rules::account_writes::snapshot;
+    use warden_server::app::App;
+    let f = Fixture::new();
+    let home = f.home.path();
+    common::write(&home.join(".claude/CLAUDE.md"), "# Main's rules\n");
+    common::write(
+        &home.join(".claude/skills/timelog/SKILL.md"),
+        "main's skill\n",
+    );
+    f.claude_folder(
+        "stored-real/claude-stored",
+        "stored@example.com",
+        &canary_token("stored"),
+    );
+    junction::create(home.join("stored-real"), home.join("via-stored")).expect("junction");
+    f.claude_folder(
+        "added-real/claude-added",
+        "added@example.com",
+        &canary_token("added"),
+    );
+    junction::create(home.join("added-real"), home.join("via-added")).expect("junction");
+    let settings = warden_core::store::Settings {
+        setup_done: true,
+        next_id: 2,
+        accounts: vec![warden_core::store::AccountConfig {
+            id: "a1".into(),
+            label: "Stored".into(),
+            provider: Provider::Claude,
+            folder: home.join("via-stored/claude-stored"),
+            enabled: true,
+            identity: None,
+        }],
+        ..Default::default()
+    };
+    warden_core::store::save(f.data.path(), warden_core::store::SETTINGS_FILE, &settings)
+        .expect("settings");
+    let targets = || {
+        (
+            snapshot(&home.join("stored-real")),
+            snapshot(&home.join("added-real")),
+        )
+    };
+    let before = targets();
+    let app = App::new(
+        f.data.path().to_owned(),
+        f.env(),
+        (
+            f.endpoint.clone(),
+            f.sign_in_server.clone(),
+            f.resets.clone(),
+        ),
+        Arc::new(|_, _, _, _| panic!("no sign-in")),
+        Arc::new(|_| {}),
+        Some(f.route_exe.clone()),
+        None,
+    )
+    .expect("app");
+    // Hooks are on: a plain account added gets its status hook.
+    let plain = f.claude_folder(
+        ".warden/claude-plain",
+        "plain@example.com",
+        &canary_token("plain"),
+    );
+    app.add_existing(Provider::Claude, &plain.to_string_lossy(), "Plain")
+        .expect("added");
+    assert!(
+        std::fs::read_to_string(plain.join("settings.json"))
+            .expect("hooks")
+            .contains("warden")
+    );
+    let through = home.join("via-added/claude-added");
+    let refused = app
+        .add_existing(Provider::Claude, &through.to_string_lossy(), "Added")
+        .expect_err("refused");
+    assert_eq!(refused.0, 400, "{}", refused.1);
+    app.restart_setup().expect("setup again");
+    let refused = app
+        .finish_setup(
+            &[(
+                Provider::Claude,
+                through.to_string_lossy().into_owned(),
+                "Added".into(),
+            )],
+            false,
+        )
+        .expect_err("refused");
+    assert!(refused.1.contains("link or junction"), "{}", refused.1);
+    app.sync_with_main(true);
+    app.repair_hooks();
+    let repair = app.repair_account_hooks("a1").expect_err("refused");
+    assert_eq!(repair.0, 409, "{}", repair.1);
+    app.update_account("a1", None, Some(false))
+        .expect("switched off");
+    let on = app
+        .update_account("a1", None, Some(true))
+        .expect_err("no hook");
+    assert_eq!(on.0, 409, "{}", on.1);
+    app.remove_account("a1").expect("removed");
+    assert_eq!(targets(), before);
 }
 
 /// Everything in the data folder's rolling log files; there is at least one, holding the server's lines.

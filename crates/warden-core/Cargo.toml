@@ -22,6 +22,10 @@ widestring = "1"
 
 [dev-dependencies]
 warden-rules = { path = "../warden-rules" }
+# Junctions for the tests that refuse writing through one.
+junction = "1"
+# Codex reads a skill's frontmatter with serde_yaml 0.9; the tests check every SKILL.md Warden adapts with it.
+serde_yaml = "0.9"
 
 [lints]
 workspace = true

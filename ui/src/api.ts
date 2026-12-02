@@ -65,6 +65,20 @@ export interface Account {
   /** Soonest to expire first; empty while signed in as someone else. */
   resets: Reset[];
   hooks: HookSetup;
+  /** Why the account could not be brought in step with main's instructions or skills; null while it is (always for main). */
+  syncProblem: SyncProblem | null;
+}
+
+/**
+ * What kept an account from being in step with main: the reason for its instructions, for its skills, or both.
+ * `removal`: what failed was taking Warden's copies out (a switched-off account, or one being removed). `watch`: why
+ * main's instructions and skills are not watched for changes (on every switched-on Warden account).
+ */
+export interface SyncProblem {
+  removal: boolean;
+  instructions: string | null;
+  skills: string | null;
+  watch: string | null;
 }
 
 /** 'notTrusted': Codex only; the hook is in hooks.json but config.toml does not trust all of it yet. */
@@ -239,6 +253,7 @@ export const api = {
   signInMain: () => request<State>('POST', '/api/main/sign-in'),
   signIn: (id: string) => request<State>('POST', '/api/accounts/' + encodeURIComponent(id) + '/sign-in'),
   repairHooks: (id: string) => request<State>('POST', '/api/accounts/' + encodeURIComponent(id) + '/hooks/repair'),
+  syncAccount: (id: string) => request<State>('POST', '/api/accounts/' + encodeURIComponent(id) + '/sync'),
   useReset: (id: string, resetId: string) =>
     request<State>('POST', '/api/accounts/' + encodeURIComponent(id) + '/resets/use', { resetId }),
   openLogFolder: () => request<State>('POST', '/api/logs/open'),

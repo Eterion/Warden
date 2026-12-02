@@ -26,6 +26,7 @@ import {
   filterResets,
   resetRows,
   resetTime,
+  retryAnnouncement,
   signedInAs,
   usageProblem,
   whereText,
@@ -82,6 +83,70 @@ describe('Settings › Accounts wording', () => {
     expect(said({ ...a, identityChange: change })).toEqual([['Signed in as x@example.com', 'accept undo']]);
     expect(said({ ...a, identityChange: { now: null, knownAccountId: null } })).toEqual([['Signed out', 'signIn']]);
     expect(said({ ...a, usageError: { kind: 'signedOut' } })).toEqual([['Signed out', 'signIn']]);
+  });
+
+  it('says an account could not be kept in step with main, the reasons in its tooltip, with Retry', () => {
+    const sync = (instructions: string | null, skills: string | null, removal = false) =>
+      accountProblems(
+        account({ id: 'a', label: 'A', syncProblem: { removal, instructions, skills, watch: null } }),
+        ctx(),
+      );
+    expect(sync('CLAUDE.md is a link; Warden writes nothing through one.', null)).toEqual([
+      {
+        text: "Couldn't sync main's instructions",
+        tooltip: 'CLAUDE.md is a link; Warden writes nothing through one.',
+        fixes: ['retrySync'],
+      },
+    ]);
+    expect(sync(null, 'The account has its own skill named timelog; Warden left it alone.')).toEqual([
+      {
+        text: "Couldn't sync main's skills",
+        tooltip: 'The account has its own skill named timelog; Warden left it alone.',
+        fixes: ['retrySync'],
+      },
+    ]);
+    // Both in one line; one reason for both said once.
+    expect(sync('The account folder is missing.', 'The account folder is missing.')).toEqual([
+      {
+        text: "Couldn't sync main's instructions and skills",
+        tooltip: 'The account folder is missing.',
+        fixes: ['retrySync'],
+      },
+    ]);
+    expect(sync('One.', 'Two.')[0]!.tooltip).toBe('One. Two.');
+    expect(sync(null, null)).toEqual([]);
+    // Switched off, its copies could not be taken out: said as such, Retry tries again.
+    expect(sync('Not whole.', null, true)).toEqual([
+      { text: "Couldn't remove Warden's copies of main's instructions", tooltip: 'Not whole.', fixes: ['retrySync'] },
+    ]);
+    expect(sync(null, 'Busy.', true)[0]!.text).toBe("Couldn't remove Warden's copies of main's skills");
+    expect(sync('A.', 'B.', true)[0]!.text).toBe("Couldn't remove Warden's copies of main's instructions and skills");
+  });
+
+  it('announces what a Retry of the sync with main found', () => {
+    expect(retryAnnouncement(account({ id: 'a', label: 'Alt' }))).toBe('Alt is in step with main.');
+    // Switched off, the Retry took Warden's copies out.
+    expect(retryAnnouncement(account({ id: 'a', label: 'Alt', enabled: false }))).toBe(
+      "Warden's copies of main's instructions and skills are out of Alt.",
+    );
+    expect(
+      retryAnnouncement(
+        account({
+          id: 'a',
+          label: 'Alt',
+          syncProblem: { removal: false, instructions: 'x', skills: null, watch: null },
+        }),
+      ),
+    ).toBe("Alt: still couldn't sync main's instructions.");
+    expect(
+      retryAnnouncement(
+        account({
+          id: 'a',
+          label: 'Alt',
+          syncProblem: { removal: true, instructions: null, skills: 'y', watch: null },
+        }),
+      ),
+    ).toBe("Alt: still couldn't remove Warden's copies of main's skills.");
   });
 
   it('says an account signed in as main takes no fix', () => {

@@ -114,6 +114,59 @@ pub fn real_folder(folder: &Path) -> PathBuf {
     }
 }
 
+/// A folder as written, nothing resolved or opened: spaces and quotes around it dropped, `.` and `..` taken out.
+pub fn written_folder(folder: &Path) -> PathBuf {
+    let cleaned = match folder.to_str() {
+        Some(text) => PathBuf::from(text.trim().trim_matches('"').trim()),
+        None => folder.to_owned(),
+    };
+    lexically_normal(&cleaned)
+}
+
+/// Whether an entry as it is on disk (not followed) is a link, a junction or any other reparse point.
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+/// The first link or junction on the way to `path` as written, `path` itself included: each folder looked at as it is
+/// on disk, from the root down, nothing resolved or followed. `None` when there is none (or the rest is not there).
+pub fn link_on_the_way(path: &Path) -> io::Result<Option<PathBuf>> {
+    let mut ways: Vec<&Path> = path
+        .ancestors()
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    ways.reverse();
+    for at in ways {
+        match fs::symlink_metadata(at) {
+            Ok(meta) if is_link(&meta) => return Ok(Some(at.to_owned())),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
+}
+
+/// An account folder as Warden keeps it: as it really is ([`real_folder`]), unless a link or junction lies on the way
+/// to it as written, it itself included; then as written ([`written_folder`]), so the link stays in sight and
+/// nothing of main's is ever written through it.
+pub fn kept_folder(folder: &Path) -> PathBuf {
+    let written = written_folder(folder);
+    if link_on_the_way(&written).is_ok_and(|link| link.is_none()) {
+        real_folder(folder)
+    } else {
+        written
+    }
+}
+
 /// Whether two folders are the same real folder ([`real_folder`]), compared as Windows does ([`same_path`]).
 pub fn same_folder(a: &Path, b: &Path) -> bool {
     same_path(&real_folder(a), &real_folder(b))

@@ -10,6 +10,8 @@ import { act } from '../store';
 
 const open = defineModel<boolean>('open', { required: true });
 const props = defineProps<{ account: Account | null; mode: 'rename' | 'remove' }>();
+/** While the change is sent (true), and once it has been answered (false). */
+const emit = defineEmits<{ busy: [boolean] }>();
 const name = ref('');
 /** What the modal draws: closing clears the account, but the closing animation still shows it. */
 const shown = keptWhileClosing(
@@ -28,6 +30,7 @@ watch(open, (o) => {
 async function confirm(): Promise<void> {
   const a = props.account;
   if (!a) return;
+  emit('busy', true);
   error.value = await act(() =>
     props.mode === 'rename'
       ? a.id === 'main'
@@ -35,6 +38,7 @@ async function confirm(): Promise<void> {
         : api.update(a.id, { label: name.value })
       : api.remove(a.id),
   );
+  emit('busy', false);
   if (!error.value) open.value = false;
 }
 </script>

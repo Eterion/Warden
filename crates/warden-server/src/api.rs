@@ -208,6 +208,7 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
             }
             ("POST", ["accounts", id, "sign-in"]) => app.sign_in_account(id)?,
             ("POST", ["accounts", id, "hooks", "repair"]) => app.repair_account_hooks(id)?,
+            ("POST", ["accounts", id, "sync"]) => app.sync_account(id)?,
             ("POST", ["accounts", id, "resets", "use"]) => {
                 let b: UseResetBody = self::body(body)?;
                 app.use_reset(id, &b.reset_id)?;

@@ -329,10 +329,13 @@ fn send_event(account: String, data_dir: &Path) {
     let _ = rx.recv_timeout(pipe::SEND_TIMEOUT);
 }
 
-/// Uninstall can run before the desktop process closes. It removes hooks only: no login reads,
-/// renewal, readings writes or server lock. The live server reports missing hooks; it does not reinstall them.
-/// The uninstaller's command: Warden's hooks out of main and every account, from their backups. A development build
-/// takes `--home` too, so the hook checks on a test home never reach the real main folder.
+/// Uninstall can run before the desktop process closes. It removes hooks, and the block and skill copies that keep
+/// Warden's accounts in step with main, only: no login reads, renewal, readings writes or server lock. The live server
+/// reports missing hooks; it does not reinstall them. Its syncs with main are stopped first (`in-step.stop`, and the
+/// turn in `in-step.lock` waited for), so it writes no block or copy back while it still runs.
+/// The uninstaller's command: Warden's hooks out of main and every account, from their backups, and Warden's block and
+/// skill copies out of every Warden account (main's folder is never written). A development build takes `--home` too,
+/// so the hook checks on a test home never reach the real main folder.
 fn unhook(data_dir: &Path, home: Option<&Path>) -> std::io::Result<()> {
     let mut env = detect::Env::from_process();
     if let Some(home) = home {
@@ -342,6 +345,16 @@ fn unhook(data_dir: &Path, home: Option<&Path>) -> std::io::Result<()> {
         env.codex_home = None;
     }
     let mut failure = None;
+    // The running Warden's syncs with main stopped first, and one under way waited for, before the account list is
+    // read: an account a sync is adding meanwhile is in the list, and nothing taken out below is written back behind
+    // the uninstall.
+    let turn = match warden_core::in_step::uninstall_turn(data_dir) {
+        Ok(turn) => Some(turn),
+        Err(e) => {
+            failure = Some(e);
+            None
+        }
+    };
     let mut accounts = match std::fs::read(data_dir.join(SETTINGS_FILE)) {
         Ok(bytes) => match warden_core::store::cleanup_accounts(&bytes, &env, data_dir) {
             Ok((accounts, invalid)) => {
@@ -367,6 +380,20 @@ fn unhook(data_dir: &Path, home: Option<&Path>) -> std::io::Result<()> {
     // Main needs no settings file. Always attempt it, even after a parse, read or earlier hook failure.
     accounts.extend(Settings::default().main_account(&env));
     for account in accounts {
+        // A Warden account's folder and every folder above it held open while its hooks are taken out, as the server
+        // holds them. One that is a link or junction, or reached through one, holds nothing of Warden's.
+        let _held = if account.id == warden_core::store::MAIN_ID {
+            None
+        } else {
+            match warden_core::in_step::hold_account(&env, &account.folder) {
+                Ok(held) => Some(held),
+                Err(refused) if refused.nothing_of_ours => continue,
+                Err(refused) => {
+                    failure.get_or_insert(std::io::Error::other(refused.why));
+                    continue;
+                }
+            }
+        };
         if let Err(error) = hooks::sync(
             account.provider,
             &account.folder,
@@ -375,6 +402,17 @@ fn unhook(data_dir: &Path, home: Option<&Path>) -> std::io::Result<()> {
             &hooks::Want::default(),
         ) {
             failure.get_or_insert(error);
+        }
+        drop(_held);
+        let Some(turn) = turn
+            .as_ref()
+            .filter(|_| account.id != warden_core::store::MAIN_ID)
+        else {
+            continue;
+        };
+        let report = warden_core::in_step::remove(turn, &env, account.provider, &account.folder);
+        if let Some(why) = report.instructions.or(report.skills) {
+            failure.get_or_insert(std::io::Error::other(why));
         }
     }
     failure.map_or(Ok(()), Err)

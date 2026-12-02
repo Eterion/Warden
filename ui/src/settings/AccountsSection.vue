@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // Main on top, then Warden's accounts, each with one switch: it takes delegated work, and installs or removes the
-// account's status hook. The Hooks column always says how each account's hooks are; the sign-in, usage and CLI say
-// something only when something is wrong, in amber, with the fix beside it. Under the table, main's reserve and the
-// work hours it shrinks with.
-import { Check, Pencil, Trash2 } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+// account's status hook. The Hooks column always says how each account's hooks are; the sign-in, usage, CLI and the
+// sync with main's instructions and skills say something only when something is wrong, in amber, with the fix beside
+// it. Under the table, main's reserve and the work hours it shrinks with.
+import { Check, Pencil, RotateCw, Trash2 } from '@lucide/vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { api, type Account, type WorkHours } from '../api';
 import AccountIcon from '../components/AccountIcon.vue';
 import MoreMenu, { type MenuItem } from '../components/MoreMenu.vue';
@@ -24,6 +24,8 @@ import {
   handOffPreview,
   reserveText,
   hooksCell,
+  retryAnnouncement,
+  retryRemoves,
   type Fix,
   whereText,
   workHoursText,
@@ -53,7 +55,7 @@ function hooks(a: Account) {
   return hooksCell(a, store.state?.hooksOff ?? false);
 }
 
-function fix(a: Account, f: Fix): void {
+function fix(a: Account, f: Fix, event: MouseEvent): void {
   switch (f) {
     case 'signInMain':
     case 'signInMainAgain':
@@ -68,7 +70,59 @@ function fix(a: Account, f: Fix): void {
       return;
     case 'scan':
       void run(api.scanTools);
+      return;
+    case 'retrySync':
+      void retry(a, event.currentTarget instanceof HTMLElement ? event.currentTarget : null);
   }
+}
+
+// Retry repeats what failed: the sync, or a switched-off account's clean-up; beside a Remove that failed while the
+// account was switched on, it opens the same Remove confirmation the More menu does, and the removal runs again on
+// confirm. It shows busy while it runs; its result is announced politely, the same problem too. When the warning goes,
+// focus that was on Retry moves to the row's More button, which stays.
+const retrying = ref<string | null>(null);
+const announced = ref('');
+async function retry(a: Account, button: HTMLElement | null): Promise<void> {
+  if (retrying.value) return;
+  if (retryRemoves(a)) {
+    editing.value = { account: a, mode: 'remove', retry: true };
+    return;
+  }
+  retrying.value = a.id;
+  const done = afterRetry(a, button);
+  await run(() => api.syncAccount(a.id));
+  retrying.value = null;
+  await done();
+}
+
+/** What follows a Retry, once it has run: its announcement, and focus moved off a Retry that went. */
+function afterRetry(a: Account, button: HTMLElement | null): () => Promise<void> {
+  const focused = !!button && document.activeElement === button;
+  const row = button?.closest('[role=row]') ?? null;
+  return async () => {
+    const now = store.state?.accounts.find((x) => x.id === a.id);
+    announced.value = '';
+    await nextTick();
+    if (!error.value) announced.value = now ? retryAnnouncement(now) : `${a.label} is removed.`;
+    if (focused && button && !button.isConnected)
+      row?.querySelector<HTMLElement>('button[aria-haspopup="menu"]')?.focus();
+  };
+}
+
+// A Remove opened by Retry: Retry is busy while the removal runs, and its result is announced as a Retry's.
+let removalDone: (() => Promise<void>) | null = null;
+function removing(busy: boolean): void {
+  const e = editing.value;
+  if (!e?.retry) return;
+  if (busy) {
+    retrying.value = e.account.id;
+    removalDone = afterRetry(e.account, null);
+    return;
+  }
+  retrying.value = null;
+  const done = removalDone;
+  removalDone = null;
+  void done?.();
 }
 
 // The reserve follows the drag and is saved once, where the thumb is let go. While it differs from the saved one, the
@@ -147,8 +201,8 @@ async function saveHours(value: number | number[]): Promise<void> {
   if (error.value && workHours.value) hours.value = [workHours.value.from, workHours.value.to];
 }
 
-// Rename and remove open a second modal on top.
-const editing = ref<{ account: Account; mode: 'rename' | 'remove' } | null>(null);
+// Rename and remove open a second modal on top; `retry`: Remove opened by Retry.
+const editing = ref<{ account: Account; mode: 'rename' | 'remove'; retry?: boolean } | null>(null);
 const editOpen = computed({
   get: () => editing.value !== null,
   set: (v: boolean) => {
@@ -179,6 +233,7 @@ function identityLine(a: Account): string | null {
 <template>
   <div class="flex flex-col gap-3 pt-4">
     <p v-if="error" role="alert" class="text-13 font-medium text-attn">{{ error }}</p>
+    <p role="status" class="sr-only" data-retry-status>{{ announced }}</p>
 
     <div v-if="accounts.length === 0" class="rounded-lg border border-divider-strong p-4 text-14 text-tertiary">
       No accounts yet.
@@ -222,7 +277,7 @@ function identityLine(a: Account): string | null {
                     v-for="f in p.fixes"
                     :key="f"
                     :aria-label="`${FIX_LABEL[f]} for ${a.label}`"
-                    @click="fix(a, f)"
+                    @click="fix(a, f, $event)"
                     >{{ FIX_LABEL[f] }}</WButton
                   >
                 </span>
@@ -234,14 +289,23 @@ function identityLine(a: Account): string | null {
               class="mt-2 flex flex-col gap-1.5"
               :aria-label="`Problems with ${a.label}`"
             >
-              <li v-for="(p, k) in problems(a, false)" :key="k" class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span class="min-w-0 text-13 font-medium text-attn">{{ p.text }}</span>
-                <span v-if="p.fixes.length" class="flex gap-2">
+              <!-- The warning wraps in its own column; its fix stays beside it. -->
+              <li v-for="(p, k) in problems(a, false)" :key="k" class="flex items-center gap-x-3">
+                <WTooltip
+                  v-if="p.tooltip"
+                  :text="p.tooltip"
+                  class="min-w-0 text-left text-13 font-medium wrap-anywhere text-attn"
+                  >{{ p.text }}</WTooltip
+                >
+                <span v-else class="min-w-0 text-13 font-medium text-attn">{{ p.text }}</span>
+                <span v-if="p.fixes.length" class="flex shrink-0 gap-2">
                   <WButton
                     v-for="f in p.fixes"
                     :key="f"
                     :aria-label="`${FIX_LABEL[f]} for ${a.label}`"
-                    @click="fix(a, f)"
+                    :icon="f === 'retrySync' ? RotateCw : undefined"
+                    :busy="f === 'retrySync' && retrying === a.id"
+                    @click="fix(a, f, $event)"
                     >{{ FIX_LABEL[f] }}</WButton
                   >
                 </span>
@@ -367,5 +431,10 @@ function identityLine(a: Account): string | null {
       </div>
     </section>
   </div>
-  <AccountEditModal v-model:open="editOpen" :account="editing?.account ?? null" :mode="editing?.mode ?? 'rename'" />
+  <AccountEditModal
+    v-model:open="editOpen"
+    :account="editing?.account ?? null"
+    :mode="editing?.mode ?? 'rename'"
+    @busy="removing"
+  />
 </template>

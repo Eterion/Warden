@@ -169,7 +169,7 @@ pub struct FakeResetsEndpoint {
 }
 
 /// The backend's answer for one available reset.
-pub const RESETS_ANSWER: &str = r#"{"credits": [{"id": "credit-1", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-11-01T00:00:00Z", "expires_at": "2026-12-10T22:00:00Z", "title": "Full reset (Weekly + 5 hr)", "description": "Ready to redeem"}], "available_count": 1}"#;
+pub const RESETS_ANSWER: &str = r#"{"credits": [{"id": "credit-1", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-11-01T00:00:00Z", "expires_at": "2099-12-10T22:00:00Z", "title": "Full reset (Weekly + 5 hr)", "description": "Ready to redeem"}], "available_count": 1}"#;
 
 impl warden_core::codex_resets::ResetsEndpoint for FakeResetsEndpoint {
     fn fetch(

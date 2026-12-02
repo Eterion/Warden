@@ -1269,7 +1269,7 @@ fn codex_resets_are_read_kept_through_failures_and_hidden_for_someone_else() {
         json!([{
             "id": "credit-1",
             "title": "Full reset (Weekly + 5 hr)",
-            "expiresAt": warden_core::time::parse_rfc3339_ms("2026-12-10T22:00:00Z"),
+            "expiresAt": warden_core::time::parse_rfc3339_ms("2099-12-10T22:00:00Z"),
         }])
     );
     // Its id is kept (what redeeming it needs), nothing else from the answer.
@@ -1323,9 +1323,9 @@ const CLAUDE_RESETS_ANSWER: &str = r#"{
     "seven_day": {"utilization": 30.0, "resets_at": null},
     "cedar_ember": {"eligible": true, "ineligible_reason": null, "grants": [
         {"id": "grant-1", "label": "One full limit reset (November 2026)", "resets_total": 2, "resets_left": 2,
-         "ends_at": "2026-12-10T22:00:00Z", "clears": ["five_hour", "seven_day"], "gives_back_weekly": false},
+         "ends_at": "2099-12-10T22:00:00Z", "clears": ["five_hour", "seven_day"], "gives_back_weekly": false},
         {"id": "grant-2", "label": "A session reset", "resets_total": 1, "resets_left": 1,
-         "ends_at": "2026-12-01T08:00:00Z", "clears": ["five_hour"], "type": "session"}
+         "ends_at": "2099-12-01T08:00:00Z", "clears": ["five_hour"], "type": "session"}
     ], "event_props": {"campaign": "fixture-campaign"}}
 }"#;
 
@@ -1345,9 +1345,9 @@ fn claude_limit_resets_come_with_usage_for_main_and_warden_accounts() {
     add(addr, "claude", &folder, "Work");
     let at = |s: &str| warden_core::time::parse_rfc3339_ms(s);
     let expected = json!([
-        {"id": "grant-2", "title": "5-hour reset", "expiresAt": at("2026-12-01T08:00:00Z")},
-        {"id": "grant-1", "title": "Full reset", "expiresAt": at("2026-12-10T22:00:00Z")},
-        {"id": "grant-1", "title": "Full reset", "expiresAt": at("2026-12-10T22:00:00Z")},
+        {"id": "grant-2", "title": "5-hour reset", "expiresAt": at("2099-12-01T08:00:00Z")},
+        {"id": "grant-1", "title": "Full reset", "expiresAt": at("2099-12-10T22:00:00Z")},
+        {"id": "grant-1", "title": "Full reset", "expiresAt": at("2099-12-10T22:00:00Z")},
     ]);
     let s = call(addr, "POST", "/api/usage/refresh", None).json();
     assert_eq!(s["main"]["usage"]["weekly"]["usedPercent"], 30.0);
@@ -1464,7 +1464,7 @@ fn using_a_claude_reset_claims_it_with_the_accounts_own_login_then_reads_it_agai
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(
         reply.json()["accounts"][0]["resets"],
-        json!([{"id": "grant-2", "title": "5-hour reset", "expiresAt": warden_core::time::parse_rfc3339_ms("2026-12-01T08:00:00Z")}])
+        json!([{"id": "grant-2", "title": "5-hour reset", "expiresAt": warden_core::time::parse_rfc3339_ms("2099-12-01T08:00:00Z")}])
     );
     let saved: Value = serde_json::from_str(
         &std::fs::read_to_string(f.data.path().join("readings.json")).expect("readings"),
@@ -1671,13 +1671,13 @@ fn an_expired_reset_is_never_used() {
     let claude = f.claude_folder(".claude-work", "work@example.com", "work-token");
     *f.resets.answer.lock().expect("lock") = Some((
         200,
-        common::RESETS_ANSWER.replace("2026-12-10T22:00:00Z", "2020-01-01T00:00:00Z"),
+        common::RESETS_ANSWER.replace("2099-12-10T22:00:00Z", "2020-01-01T00:00:00Z"),
     ));
     *f.endpoint.answer.lock().expect("lock") = Some((
         200,
         CLAUDE_RESETS_ANSWER
-            .replace("2026-12-10T22:00:00Z", "2020-01-01T00:00:00Z")
-            .replace("2026-12-01T08:00:00Z", "2020-01-01T00:00:00Z"),
+            .replace("2099-12-10T22:00:00Z", "2020-01-01T00:00:00Z")
+            .replace("2099-12-01T08:00:00Z", "2020-01-01T00:00:00Z"),
     ));
     let server = f.start();
     let addr = server.addr;

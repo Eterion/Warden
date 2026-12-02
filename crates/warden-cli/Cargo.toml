@@ -18,6 +18,8 @@ serde_json = "1"
 
 [dev-dependencies]
 warden-server = { path = "../warden-server" }
+# Junctions for the test that the uninstall writes nothing through one.
+junction = "1"
 
 [lints]
 workspace = true

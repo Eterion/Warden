@@ -17,6 +17,7 @@ function account(a: Partial<Account> & Pick<Account, 'id' | 'label' | 'provider'
     usageError: null,
     resets: [],
     hooks: 'installed',
+    syncProblem: null,
     ...a,
   };
 }
@@ -377,6 +378,36 @@ export function problemsState(state: State): void {
       sameAsMain: true,
     }),
   );
+}
+
+/**
+ * Settings › Accounts with accounts that could not be kept in step with main's instructions and skills: Second's
+ * CLAUDE.md is a link; the Codex account's block is not whole and it has a skill of its own with the name of one of
+ * main's; and Codex personal, switched off, still has a skill copy Warden could not take out.
+ */
+export function syncProblemState(state: State): void {
+  const second = state.accounts.find((a) => a.id === 'a2')!;
+  second.syncProblem = {
+    removal: false,
+    watch: null,
+    instructions: 'CLAUDE.md is a link; Warden writes nothing through one.',
+    skills: null,
+  };
+  const codex = state.accounts.find((a) => a.id === 'a3')!;
+  codex.syncProblem = {
+    removal: false,
+    watch: null,
+    instructions:
+      "Warden's block in AGENTS.md is not whole (one start line, then one end line, <!-- /Warden -->); put it right or take it out by hand.",
+    skills: 'The account has its own skill named timelog; Warden left it alone.',
+  };
+  const personal = state.accounts.find((a) => a.id === 'a4')!;
+  personal.syncProblem = {
+    removal: true,
+    watch: null,
+    instructions: null,
+    skills: 'Warden could not remove its copy of the skill timelog (permission denied).',
+  };
 }
 
 /**

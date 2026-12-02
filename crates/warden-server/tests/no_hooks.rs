@@ -1,4 +1,5 @@
-//! Development no-hooks runs leave fixture account folders byte-identical and create no backup ledger.
+//! Development no-hooks runs leave fixture account folders byte-identical (no hooks, nothing kept in step with main)
+//! and create no backup ledger.
 #![cfg(debug_assertions)]
 
 mod common;
@@ -40,6 +41,10 @@ fn setup_switches_remove_and_repairs_write_no_hooks_or_backups() {
         r#"{ "permissions": { "allow": [] } }"#,
     );
     write(&other.join("config.toml"), "model = 'example'\n");
+    // Main's instructions and a skill: a no-hooks run keeps no account in step with them either.
+    let main = f.home.path().join(".claude");
+    write(&main.join("CLAUDE.md"), "# Main's rules\n");
+    write(&main.join("skills/timelog/SKILL.md"), "main's skill\n");
     let before = tree(f.home.path());
     let mut env = f.env();
     env.no_hooks = true;
@@ -79,6 +84,8 @@ fn setup_switches_remove_and_repairs_write_no_hooks_or_backups() {
     app.update_account("a2", None, Some(true)).expect("on");
     app.repair_account_hooks("main").expect("repair");
     app.repair_hooks();
+    app.sync_with_main(true);
+    app.sync_account("a1").expect("retry");
     app.remove_account("a2").expect("remove");
     assert_eq!(tree(f.home.path()), before);
     assert!(!f.data.path().join("hooks").exists());

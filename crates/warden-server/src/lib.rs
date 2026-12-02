@@ -79,7 +79,8 @@ impl Core {
 }
 
 /// Starts the core: Warden's own outdated hooks rewritten, the hooks' pipe, the usage loop, the memory sampler, the
-/// Codex log watcher and the hook file watcher. Nothing listens on the network.
+/// Codex log watcher, the hook file watcher and the watcher keeping the accounts in step with main's instructions and
+/// skills. Nothing listens on the network.
 pub fn start_core(config: Config) -> io::Result<Core> {
     let app = App::new(
         config.data_dir,
@@ -173,6 +174,11 @@ pub fn start_core(config: Config) -> io::Result<Core> {
     {
         let app = Arc::clone(&app);
         threads.push(std::thread::spawn(move || app::watch_hook_files(&app)));
+    }
+    {
+        // The Warden accounts kept in step with main's instructions and skills: once now, then as they change.
+        let app = Arc::clone(&app);
+        threads.push(std::thread::spawn(move || app::watch_main(&app)));
     }
     Ok(Core {
         app,

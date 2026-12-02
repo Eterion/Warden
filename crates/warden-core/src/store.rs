@@ -567,8 +567,9 @@ pub fn cleanup_accounts(
             invalid = true;
             continue;
         };
-        // Resolve aliases before considering any file inside the folder. The default Codex tree stays private.
-        let folder = crate::detect::real_folder(Path::new(folder.trim().trim_matches('"').trim()));
+        // Resolve aliases before considering any file inside the folder (unless a link lies on the way to it, kept in
+        // sight as the server keeps it). The default Codex tree stays private.
+        let folder = crate::detect::kept_folder(Path::new(folder.trim().trim_matches('"').trim()));
         if env.in_codex_app(&folder)
             || crate::detect::same_folder(&folder, &crate::mainlogin::folder(data))
         {

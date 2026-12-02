@@ -1,12 +1,16 @@
 <script setup lang="ts">
 // A session state's icon: a slow grey spinner while working (a still, thin ring with a darker arc turning on it), the
 // amber hand while it waits for you, the coffee cup when idle, a muted dash when done, and a muted ghost when its state
-// is not known (seen only in a CLI's list).
+// is not known (seen only in a CLI's list). `still` keeps the working arc from turning, for a legend while nothing works:
+// a spinner left turning makes the window draw every frame.
 import { Circle, Coffee, Ghost, Hand, LoaderCircle, Minus } from '@lucide/vue';
 import type { Shown } from '../sessions';
 import { vSyncSpin } from './spin';
 
-const props = withDefaults(defineProps<{ state: Shown; size?: 'sm' | 'md' }>(), { size: 'md' });
+const props = withDefaults(defineProps<{ state: Shown; size?: 'sm' | 'md'; still?: boolean }>(), {
+  size: 'md',
+  still: false,
+});
 </script>
 
 <template>
@@ -18,7 +22,7 @@ const props = withDefaults(defineProps<{ state: Shown; size?: 'sm' | 'md' }>(), 
     aria-hidden="true"
   >
     <Circle data-ring-track class="absolute inset-0 size-full scale-90 text-track-win" :stroke-width="1.6" />
-    <span v-sync-spin class="relative size-full animate-spin-slow">
+    <span v-sync-spin :class="['relative size-full', !props.still && 'animate-spin-slow']">
       <LoaderCircle class="size-full text-icon" :stroke-width="2.6" />
     </span>
   </span>

@@ -585,6 +585,20 @@ describe('OverviewPage', () => {
     expect(page.text()).not.toContain('Session old');
   });
 
+  it("keeps the legend's working spinner still while nothing works, so the window draws nothing", async () => {
+    store.now = NOW;
+    const st = state([account({ id: 'main', label: 'Main' })]);
+    st.sessions = [session({ id: 'i1', accountId: 'main', state: 'idle' })];
+    store.state = st;
+    const page = mount(OverviewPage);
+    const legend = () => page.get('[aria-label="Sessions shown by state"]');
+    expect(legend().findAll('.animate-spin-slow')).toHaveLength(0);
+    expect(page.findAll('.animate-spin-slow')).toHaveLength(0);
+    store.state = { ...st, sessions: [session({ id: 'i1', accountId: 'main', state: 'working' })] };
+    await flushPromises();
+    expect(legend().findAll('.animate-spin-slow')).toHaveLength(1);
+  });
+
   it('shows a session working in the background after its turn ended as working, saying what runs', () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' })]);

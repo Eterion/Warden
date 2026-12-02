@@ -68,4 +68,13 @@ describe('StateIcon', () => {
 
     expect(synced).toEqual([spinner.element]);
   });
+
+  it('draws working still, the same ring and arc not turning, when asked to', () => {
+    const wrapper = mount(StateIcon, { props: { state: 'working', size: 'sm', still: true } });
+    expect(wrapper.findAll('svg').map((s) => s.classes().find((c) => c.startsWith('lucide-')))).toEqual([
+      'lucide-circle',
+      'lucide-loader-circle',
+    ]);
+    expect(wrapper.findAll('.animate-spin-slow')).toHaveLength(0);
+  });
 });

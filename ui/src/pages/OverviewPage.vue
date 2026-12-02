@@ -628,7 +628,7 @@ function sessionAccount(s: Session): Account | undefined {
             <div class="ml-auto flex flex-wrap items-center gap-x-5 gap-y-1 text-12 text-secondary">
               <div aria-label="Sessions shown by state" class="flex flex-wrap items-center gap-x-3.5 gap-y-1">
                 <span class="inline-flex items-center gap-1.5">
-                  <StateIcon state="working" size="sm" />
+                  <StateIcon state="working" size="sm" :still="shownTally.working === 0" />
                   <strong class="font-semibold text-text tabular-nums">{{ shownTally.working }}</strong>
                   working
                 </span>

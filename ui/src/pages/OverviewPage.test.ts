@@ -368,7 +368,6 @@ describe('OverviewPage', () => {
       lastEventAt: NOW,
       endedAt: null,
       subagents: [],
-      background: null,
       signedInAs: null,
       source: 'hook',
       ...s,
@@ -599,43 +598,10 @@ describe('OverviewPage', () => {
     expect(legend().findAll('.animate-spin-slow')).toHaveLength(1);
   });
 
-  it('shows a session working in the background after its turn ended as working, saying what runs', () => {
-    store.now = NOW;
-    const st = state([account({ id: 'main', label: 'Main' })]);
-    st.sessions = [
-      session({
-        id: 'b1',
-        accountId: 'main',
-        state: 'working',
-        doing: 'Background: 1 shell, 1 subagent',
-        background: {
-          shell: 1,
-          subagent: 1,
-          monitor: 0,
-          workflow: 0,
-          teammate: 0,
-          cloudSession: 0,
-          mcpTask: 0,
-          other: 0,
-        },
-      }),
-    ];
-    store.state = st;
-    const page = mount(OverviewPage);
-    const row = sessionRows(page)[0]!;
-    expect(row.find('[role=cell]').attributes('aria-label')).toBe('Working');
-    expect(row.text()).toContain('Background: 1 shell, 1 subagent');
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '1 working 0 waiting for you 0 idle',
-    );
-    const accountRows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    expect(accountRows[1]!.find('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 working');
-  });
-
   it('shows a Doing now the column cuts short in the shared tooltip, on hover and keyboard focus', async () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' })]);
-    const long = 'Background: 2 shells, 1 subagent, 1 monitor, 1 MCP task';
+    const long = 'Using azure devops work items and pipelines';
     st.sessions = [
       session({ id: 'long', accountId: 'main', state: 'working', doing: long }),
       session({ id: 'short', accountId: 'main', state: 'working', doing: 'Editing files' }),

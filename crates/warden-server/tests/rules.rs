@@ -7,7 +7,7 @@ mod common;
 use common::{Fixture, call, codex_token_count, cookie, eventually, raw};
 use std::net::SocketAddr;
 use warden_core::policy::{ALLOWED_OUTBOUND_HOSTS, BIND_IP};
-use warden_rules::hook_data::{assert_not_kept, background_tasks, canary_text};
+use warden_rules::hook_data::{assert_not_kept, canary_text};
 use warden_rules::secrets::{assert_no_token, canary_refresh_token, canary_token};
 use warden_rules::{hosts, memory_history, net};
 
@@ -1130,56 +1130,15 @@ fn prompts_and_tool_inputs_never_kept() {
         r#"{{"account":"{id}","event":{{"session_id":"s2","hook_event_name":"UserPromptSubmit","parent_session_id":"main-session","prompt":"{prompt}"}}}}"#
     );
     assert!(warden_core::pipe::Message::read(leaky.as_bytes()).is_err());
-    let leaky_task = format!(
-        r#"{{"account":"{id}","event":{{"session_id":"s2","hook_event_name":"Stop","background":{{"shell":1,"description":"{prompt}"}}}}}}"#
-    );
-    assert!(warden_core::pipe::Message::read(leaky_task.as_bytes()).is_err());
-
-    // A turn that ends with background work still running: of its tasks only how many of each type still run is kept,
-    // never a task's id, description, command, agent type, server, tool or name (nor a type Warden does not know).
-    let task = canary_text("background task");
-    let background = [
-        serde_json::json!({ "session_id": "s3", "hook_event_name": "UserPromptSubmit", "prompt": prompt }),
-        serde_json::json!({ "session_id": "s3", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": input, "run_in_background": true } }),
-        serde_json::json!({ "session_id": "s3", "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_response": { "backgroundTaskId": task } }),
-        serde_json::json!({ "session_id": "s3", "hook_event_name": "SubagentStop", "agent_id": "a1", "background_tasks": background_tasks(&task), "last_assistant_message": prompt }),
-        serde_json::json!({ "session_id": "s3", "hook_event_name": "Stop", "background_tasks": background_tasks(&task), "session_crons": [{ "id": task, "prompt": task }], "last_assistant_message": prompt }),
-    ];
-    for e in background {
-        let kept = warden_core::pipe::HookEvent::from_hook_input(e.to_string().as_bytes())
-            .expect("an event");
-        let message = warden_core::pipe::Message {
-            account: id.clone(),
-            event: kept,
-        };
-        answers.push(String::from_utf8(message.to_line()).expect("utf-8"));
-        assert!(warden_core::pipe::send(f.data.path(), &message).is_ok());
-    }
     let state = call(addr, "GET", "/api/state", None);
-    let session = |sid: &str| {
-        state.json()["sessions"]
-            .as_array()
-            .expect("sessions")
-            .iter()
-            .find(|s| s["id"] == sid)
-            .cloned()
-            .expect("the session")
-    };
-    assert_eq!(session("s1")["doing"], "Asks to run a command");
-    let s3 = session("s3");
-    assert_eq!(s3["state"], "working");
     assert_eq!(
-        s3["doing"],
-        "Background: 1 shell, 1 subagent, 1 MCP task, 1 other task"
-    );
-    assert_eq!(
-        s3["background"],
-        serde_json::json!({ "shell": 1, "subagent": 1, "monitor": 0, "workflow": 0, "teammate": 0, "cloudSession": 0, "mcpTask": 1, "other": 1 })
+        state.json()["sessions"][0]["doing"],
+        "Asks to run a command"
     );
     answers.push(state.body);
     server.stop();
 
-    for canary in [&prompt, &input, &task] {
+    for canary in [&prompt, &input] {
         assert_not_kept("server log", &f.log_text(), canary);
         assert_not_kept("log file", &log_files(&f), canary);
         for answer in &answers {

@@ -16,8 +16,7 @@
 //! hook's output open.
 //!
 //! `warden event` reads the hook's event from stdin, keeps only what `warden_core::pipe::HookEvent` keeps (never
-//! the prompt, tool input or output, messages, or a background task's details: only how many still run, by type) and
-//! sends it to the running core over the per-user pipe. It always
+//! the prompt, tool input or output, or messages) and sends it to the running core over the per-user pipe. It always
 //! exits 0, within a second however the core behaves, at once when Warden is not running, and prints nothing.
 
 use std::io::{IsTerminal, Read, Write};

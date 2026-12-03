@@ -5,7 +5,6 @@ import {
   isQuiet,
   nowLabel,
   runningFor,
-  shownState,
   sessionName,
   sessionTree,
   sortSessions,
@@ -31,7 +30,6 @@ function s(id: string, state: Session['state'], extra: Partial<Session> = {}): S
     lastEventAt: T,
     endedAt: null,
     subagents: [],
-    background: null,
     signedInAs: null,
     source: 'hook',
     ...extra,
@@ -185,23 +183,6 @@ describe('sessions', () => {
       waiting: 0,
       idle: 1,
     });
-  });
-
-  it('counts a session working in the background after its turn ended as working', () => {
-    const background = {
-      shell: 1,
-      subagent: 0,
-      monitor: 0,
-      workflow: 0,
-      teammate: 0,
-      cloudSession: 0,
-      mcpTask: 0,
-      other: 0,
-    };
-    const bg = s('1', 'working', { doing: 'Background: 1 shell', background });
-    expect(shownState(bg)).toBe('working');
-    expect(tally([bg, s('2', 'idle')])).toEqual({ working: 1, waiting: 0, idle: 1 });
-    expect(nowLabel(tally([bg]))).toBe('Now: 1 working');
   });
 
   it('says how long a session has run', () => {

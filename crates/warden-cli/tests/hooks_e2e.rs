@@ -341,34 +341,6 @@ fn play_session(cli: Cli, addr: SocketAddr, account_id: &str, hook_file: &Path, 
     assert_eq!(fire("Stop", stop), "");
     assert_eq!(session(addr, &sid)["state"], "idle");
 
-    // Claude: a turn that ends with work still running in the background is working until a turn ends with none.
-    if cli == Cli::Claude {
-        assert_eq!(
-            fire("UserPromptSubmit", json!({ "prompt": "run the gate" })),
-            ""
-        );
-        let gate = json!({ "tool_name": "Bash", "tool_input": { "command": "npm run check", "run_in_background": true } });
-        assert_eq!(fire("PreToolUse", gate.clone()), "");
-        assert_eq!(fire("PostToolUse", gate), "");
-        let running = json!({ "stop_hook_active": false, "background_tasks": [{ "id": "b1", "type": "shell", "status": "running", "description": "Run the gate", "command": "npm run check" }], "session_crons": [] });
-        assert_eq!(fire("Stop", running), "");
-        let s = session(addr, &sid);
-        assert_eq!(s["state"], "working");
-        assert_eq!(s["doing"], "Background: 1 shell");
-        assert!(s["background"].is_object(), "{s}");
-        // The shell finishes: Claude starts a turn with its result, which ends with nothing running.
-        assert_eq!(
-            fire("UserPromptSubmit", json!({ "prompt": "the gate is done" })),
-            ""
-        );
-        let none =
-            json!({ "stop_hook_active": false, "background_tasks": [], "session_crons": [] });
-        assert_eq!(fire("Stop", none), "");
-        let s = session(addr, &sid);
-        assert_eq!(s["state"], "idle");
-        assert_eq!(s["background"], Value::Null);
-    }
-
     if cli == Cli::Claude {
         assert_eq!(fire("SessionEnd", json!({ "reason": "exit" })), "");
         assert_eq!(session(addr, &sid)["state"], "done");

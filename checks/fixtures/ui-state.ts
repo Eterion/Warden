@@ -145,7 +145,6 @@ function session(s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state
     lastEventAt: 0,
     endedAt: null,
     subagents: [],
-    background: null,
     signedInAs: null,
     source: 'hook',
     ...s,
@@ -424,24 +423,11 @@ export function treeState(now: number): State {
   return s;
 }
 
-/**
- * A Claude session whose turn has ended with work still running in the background, working as any other: main's idle
- * session left a shell and a subagent running.
- */
-export function backgroundState(state: State): void {
+/** A session whose Doing now is longer than its column: main's idle session using an MCP server with a long name. */
+export function longDoingState(state: State): void {
   const s2 = state.sessions.find((x) => x.id === 's2')!;
   s2.state = 'working';
-  s2.doing = 'Background: 1 shell, 1 subagent';
-  s2.background = {
-    shell: 1,
-    subagent: 1,
-    monitor: 0,
-    workflow: 0,
-    teammate: 0,
-    cloudSession: 0,
-    mcpTask: 0,
-    other: 0,
-  };
+  s2.doing = 'Using azure devops work items and pipelines';
 }
 
 /**

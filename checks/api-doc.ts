@@ -74,7 +74,6 @@ export const API_TYPES: ApiType[] = [
   s(SESSIONS, 'Session', 'Session'),
   s(SESSIONS, 'Place', 'Session'),
   s(SESSIONS, 'Subagent', 'Session'),
-  s('crates/warden-core/src/pipe.rs', 'Background', 'Background'),
   e(SESSIONS, 'SessionState', 'SessionState'),
   e(SESSIONS, 'Source', 'Session'),
   s(SESSIONS, 'Bin', 'Bin'),

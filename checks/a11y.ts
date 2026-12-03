@@ -15,12 +15,12 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { build, preview, type Plugin } from 'vite';
 import {
-  backgroundState,
   candidates,
   desktopState,
   fiveCandidates,
   healthyState,
   localDay,
+  longDoingState,
   memoryDay,
   hooksState,
   normalState,
@@ -54,7 +54,7 @@ type Fixture =
   | 'problems'
   | 'syncProblem'
   | 'tree'
-  | 'background'
+  | 'longDoing'
   | 'quietHidden'
   | 'healthy'
   | 'resets'
@@ -467,18 +467,10 @@ export const PAGES: {
     steps: [{ click: 'button[role=checkbox][aria-label$="of Codex"]' }, { waitFor: 'text=Show all' }],
   },
   {
-    // A Claude session whose turn has ended with work still running in the background: working, with the spinner,
-    // saying what runs (a shell and a subagent), and counted with the working ones.
-    name: 'overview-sessions-background',
+    // A Doing now the column cuts short, focused from the keyboard: the whole text in the shared tooltip.
+    name: 'overview-sessions-doing-tooltip',
     path: '/',
-    fixture: 'background',
-    ready: '[aria-labelledby=sessions-heading] >> text="Background: 1 shell, 1 subagent"',
-  },
-  {
-    // Its Doing now, cut short by the column, focused from the keyboard: the whole text in the shared tooltip.
-    name: 'overview-sessions-background-tooltip',
-    path: '/',
-    fixture: 'background',
+    fixture: 'longDoing',
     ready: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]',
     steps: [
       { focus: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]' },
@@ -1260,7 +1252,7 @@ function fakeApi(current: () => Fixture): Plugin {
         if (fixture === 'accountHooksMissing') state.accounts[0]!.hooks = 'notInstalled';
         if (fixture === 'problems') problemsState(state);
         if (fixture === 'syncProblem') syncProblemState(state);
-        if (fixture === 'background') backgroundState(state);
+        if (fixture === 'longDoing') longDoingState(state);
         if (fixture === 'hooks') hooksState(state);
         if (fixture === 'workHours') {
           state.settings.workHours = { days: [1, 2, 3, 4, 5], from: 540, to: 1080 };

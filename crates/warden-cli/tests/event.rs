@@ -46,58 +46,6 @@ fn the_parent_variable_is_forwarded_and_invalid_values_are_dropped() {
     }
 }
 
-#[test]
-fn background_tasks_leave_as_counts_of_the_running_ones() {
-    use warden_core::pipe::{Background, Listener, Message};
-    let send = |input: &str| {
-        let data = Dir::new("event-background");
-        let listener = Listener::create(
-            data.path(),
-            &warden_server::procs::current_user_sid().expect("SID"),
-        )
-        .expect("pipe");
-        let receiver = std::thread::spawn(move || {
-            let mut connection = listener.accept().expect("connection");
-            let message: Message = connection.read().expect("message");
-            connection.answer();
-            message
-        });
-        let mut child = Command::new(env!("CARGO_BIN_EXE_warden"))
-            .args(["event", "--account", "a1", "--data-dir"])
-            .arg(data.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("starts");
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(input.as_bytes())
-            .expect("input");
-        let output = child.wait_with_output().expect("exits");
-        assert!(output.status.success());
-        assert!(output.stdout.is_empty());
-        receiver.join().expect("receiver")
-    };
-    let stop = send(
-        r#"{"session_id":"s1","hook_event_name":"Stop","background_tasks":[{"id":"private-id","type":"shell","status":"running","description":"private","command":"private"},{"id":"private-id","type":"subagent","status":"running","agent_type":"private"}],"session_crons":[{"prompt":"private"}]}"#,
-    );
-    assert_eq!(
-        stop.event.background,
-        Some(Background {
-            shell: 1,
-            subagent: 1,
-            ..Background::default()
-        })
-    );
-    assert!(
-        !String::from_utf8(stop.to_line())
-            .expect("utf-8")
-            .contains("private")
-    );
-}
-
 /// Starts `warden event` with a stdin that this test keeps open; `input` is written but the pipe never closes.
 fn run_with_open_stdin(data: &std::path::Path, input: &str) -> (bool, String, Duration) {
     let start = Instant::now();

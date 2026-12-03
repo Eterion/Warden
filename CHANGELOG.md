@@ -2,6 +2,17 @@
 
 What changed in each Warden release, newest first.
 
+## 0.4.0
+
+### New
+
+- Warden keeps your other accounts in step with main: each switched-on Claude or Codex account follows main's CLAUDE.md and gets copies of main's skills, so delegated work runs with your instructions. Settings › Accounts says when an account could not be synced, with Retry.
+
+### Fixes and improvements
+
+- A session whose turn has ended no longer shows as working while background tasks run: it did not work reliably, so the session is idle again when its turn ends.
+- The window uses almost no CPU while no session works: the Sessions legend's spinner stays still until one does.
+
 ## 0.3.1
 
 ### New

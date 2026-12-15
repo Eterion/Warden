@@ -196,7 +196,7 @@ fn tells_each_session_once_and_stays_silent_while_nothing_changes() {
         "{t}"
     );
     assert!(
-        t.contains("\nRun a delegated command in the background and read its result when it finishes; a long run in the foreground is cut off.\nAnything you start that runs Claude or Codex for you (a review script, say) is delegated work too: run it with the same variables as that account's command above.\nReplace `<name>` with a few words saying what the run does, and `<task>` with the task.\n- Second (Warden's pick): WARDEN_PARENT_SESSION="),
+        t.contains("\nRun a delegated command in the background and read its result when it finishes; a long run in the foreground is cut off.\nAnything you start that runs Claude or Codex for you (a review script, or a bare `codex` or `claude -p` command from a document) is delegated work too: run it with the same variables as that account's command above. Never run `codex` without `CODEX_HOME`: its default folder is the Codex app's account, not one of these.\nReplace `<name>` with a few words saying what the run does, and `<task>` with the task.\n- Second (Warden's pick): WARDEN_PARENT_SESSION="),
         "{t}"
     );
     assert!(
@@ -230,6 +230,57 @@ fn tells_each_session_once_and_stays_silent_while_nothing_changes() {
         !data.join("refresh.lock").exists(),
         "fresh readings: no refresh"
     );
+}
+
+#[test]
+fn claude_commands_carry_a_warden_codex_account_never_the_codex_apps_folder() {
+    let dir = Dir::new("route-codex-home");
+    let data = setup(dir.path(), Some(now_ms()));
+    let codex_app = dir.path().join(".codex");
+    let managed = dir.path().join("c3");
+    for folder in [&codex_app, &managed] {
+        std::fs::create_dir_all(folder).expect("mkdir");
+    }
+    let codex = |id: &str, folder: &Path| AccountConfig {
+        id: id.into(),
+        label: id.into(),
+        provider: Provider::Codex,
+        folder: folder.to_path_buf(),
+        enabled: true,
+        identity: Some(warden_core::model::Identity {
+            email: format!("{id}@example.com"),
+            organization: None,
+            organization_id: None,
+        }),
+    };
+    // Settings that somehow hold the Codex app's folder as an account: listed first, it is still never carried.
+    let mut s: Settings = store::load(&data, SETTINGS_FILE).expect("load");
+    s.accounts.insert(0, codex("app", &codex_app));
+    s.accounts.push(codex("c3", &managed));
+    store::save(&data, SETTINGS_FILE, &s).expect("save");
+    let input = r#"{"session_id":"s-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}"#;
+    let (out, _) = route(&data, "main", input);
+    let t = text(&out);
+    let second = t
+        .lines()
+        .find(|l| l.starts_with("- Second"))
+        .unwrap_or_default();
+    assert!(
+        second.contains(&format!(
+            "CLAUDE_CONFIG_DIR='{}' CODEX_HOME='{}' claude -p",
+            dir.path().join("a2").display(),
+            managed.display()
+        )),
+        "{t}"
+    );
+    assert!(!t.contains(&codex_app.display().to_string()), "{t}");
+    // Without a Warden Codex account the Claude command carries none.
+    s.accounts.retain(|a| a.id != "c3");
+    store::save(&data, SETTINGS_FILE, &s).expect("save");
+    let (out, _) = route(&data, "main", input);
+    let t = text(&out);
+    assert!(t.contains("- Second (Warden's pick): "), "{t}");
+    assert!(!t.contains("CODEX_HOME='"), "{t}");
 }
 
 #[test]

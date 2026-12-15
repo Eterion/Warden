@@ -553,11 +553,22 @@ pub struct Guidance {
     pub key: String,
 }
 
-/// Exact official command. Both variables apply only to this delegated run, and are restored even on failure.
-pub fn command(account: &AccountConfig, shell: Shell, parent: Option<&str>) -> String {
+/// Exact official command. Its variables apply only to this delegated run, and are restored even on failure. `codex`: for
+/// a Claude run, the Codex account whose folder it carries as `CODEX_HOME`, so that a tool inside the run that starts
+/// Codex (a review script, say) runs there and never on the CLI's default folder, the Codex app's.
+pub fn command(
+    account: &AccountConfig,
+    shell: Shell,
+    parent: Option<&str>,
+    codex: Option<&AccountConfig>,
+) -> String {
     let parent = parent.filter(|id| crate::pipe::valid_session_id(id));
     let var = account.provider.folder_var();
     let folder = shell.literal(&account.folder.to_string_lossy());
+    // A Codex run's own folder is already its `CODEX_HOME`.
+    let codex_home = codex
+        .filter(|c| account.provider == Provider::Claude && c.provider == Provider::Codex)
+        .map(|c| shell.literal(&c.folder.to_string_lossy()));
     let run = match account.provider {
         // Each CLI's own unattended mode, so a delegated run can edit inside the project within its limits.
         Provider::Claude => "claude -p --permission-mode auto --name \"<name>\" \"<task>\"",
@@ -565,23 +576,30 @@ pub fn command(account: &AccountConfig, shell: Shell, parent: Option<&str>) -> S
     };
     match shell {
         Shell::Bash => format!(
-            "{}{}={folder} {run}",
+            "{}{var}={folder} {}{run}",
             parent.map_or_else(String::new, |id| format!(
                 "WARDEN_PARENT_SESSION={} ",
                 shell.literal(id)
             )),
-            var
+            codex_home
+                .as_ref()
+                .map_or_else(String::new, |home| format!("CODEX_HOME={home} ")),
         ),
         Shell::PowerShell => {
-            let save = parent.map_or_else(String::new, |_| {
-                " $parentWas = $env:WARDEN_PARENT_SESSION;".into()
-            });
-            let set = parent.map_or_else(String::new, |id| {
-                format!(" $env:WARDEN_PARENT_SESSION = {};", shell.literal(id))
-            });
-            let restore = parent.map_or_else(String::new, |_| {
-                " $env:WARDEN_PARENT_SESSION = $parentWas;".into()
-            });
+            let (mut save, mut set, mut restore) = (String::new(), String::new(), String::new());
+            if let Some(id) = parent {
+                save.push_str(" $parentWas = $env:WARDEN_PARENT_SESSION;");
+                set.push_str(&format!(
+                    " $env:WARDEN_PARENT_SESSION = {};",
+                    shell.literal(id)
+                ));
+                restore.push_str(" $env:WARDEN_PARENT_SESSION = $parentWas;");
+            }
+            if let Some(home) = &codex_home {
+                save.push_str(" $codexWas = $env:CODEX_HOME;");
+                set.push_str(&format!(" $env:CODEX_HOME = {home};"));
+                restore.push_str(" $env:CODEX_HOME = $codexWas;");
+            }
             format!(
                 "& {{ $was = $env:{var};{save} try {{ $env:{var} = {folder};{set} {run} }} finally {{ $env:{var} = $was;{restore} }} }}"
             )
@@ -592,8 +610,9 @@ pub fn command(account: &AccountConfig, shell: Shell, parent: Option<&str>) -> S
 /// Told to main whenever its advice lists a command.
 pub const BACKGROUND_RUNS: &str = "Run a delegated command in the background and read its result when it finishes; a long run in the foreground is cut off.";
 
-/// Told with it: a tool that starts a CLI (a review script) runs on a Warden account too, never on a CLI's default folder.
-pub const STARTED_FOR_YOU: &str = "Anything you start that runs Claude or Codex for you (a review script, say) is delegated work too: run it with the same variables as that account's command above.";
+/// Told with it: a tool or a document's bare command that starts a CLI runs on a Warden account too, never on a CLI's default
+/// folder (`~/.codex` is the Codex app's account).
+pub const STARTED_FOR_YOU: &str = "Anything you start that runs Claude or Codex for you (a review script, or a bare `codex` or `claude -p` command from a document) is delegated work too: run it with the same variables as that account's command above. Never run `codex` without `CODEX_HOME`: its default folder is the Codex app's account, not one of these.";
 
 /// Told with them when a Claude command is listed: what to put in its placeholders.
 pub const NAME_AND_TASK: &str =
@@ -670,6 +689,7 @@ pub fn guidance(
     let mut lines = String::new();
     let mut any_command = false;
     let mut any_claude_command = false;
+    let codex = codex_for_claude(settings, &decision);
     for listed in &decision.accounts {
         let Some(account) = settings.account(&listed.account_id) else {
             continue;
@@ -679,14 +699,14 @@ pub fn guidance(
             None if pick.is_some_and(|p| p.id == account.id) => {
                 format!(
                     "- {label} (Warden's pick): {}",
-                    command(account, shell, parent)
+                    command(account, shell, parent, codex)
                 )
             }
-            None => format!("- {label}: {}", command(account, shell, parent)),
+            None => format!("- {label}: {}", command(account, shell, parent, codex)),
             Some(skip) if skip.can_run() => format!(
                 "- {label} (skipped: {}): {}",
                 skip.words(),
-                command(account, shell, parent)
+                command(account, shell, parent, codex)
             ),
             Some(skip) => format!("- {label} (skipped: {})", skip.words()),
         };
@@ -718,6 +738,25 @@ pub fn guidance(
         text: text + "\n",
         key,
     }
+}
+
+/// The Codex account a delegated Claude run carries as `CODEX_HOME`: the first Codex account in Warden's order that can
+/// take work, else the first in the advice's list skipped only for its limits; never one signed out, signed in as
+/// someone else or on main's account. `None` without one, and the run carries none.
+fn codex_for_claude<'a>(settings: &'a Settings, decision: &Decision) -> Option<&'a AccountConfig> {
+    let runnable: Vec<&AccountConfig> = decision
+        .accounts
+        .iter()
+        .filter(|l| l.skip.is_none_or(Skip::can_run))
+        .filter_map(|l| settings.account(&l.account_id))
+        .filter(|a| a.provider == Provider::Codex)
+        .collect();
+    decision
+        .order
+        .iter()
+        .filter(|r| r.can_work)
+        .find_map(|r| runnable.iter().copied().find(|a| a.id == r.account_id))
+        .or_else(|| runnable.first().copied())
 }
 
 pub fn readings_are_stale(settings: &Settings, readings: &Readings, now: i64) -> bool {

@@ -491,7 +491,7 @@ fn advice_is_only_for_main_and_changes_only_with_the_decision_or_command() {
     usage(&mut r, MAIN_ID, Some(10.0), Some(10.0), NOW + 24 * HOUR_MS);
     let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
     assert!(g.text.starts_with(
-        "Warden: work in this session: main's week resets soonest of the accounts with room. If the user asks to delegate, Warden's pick is second. The user can always choose: work here, or run on whichever account they name.\nRun a delegated command in the background and read its result when it finishes; a long run in the foreground is cut off.\nAnything you start that runs Claude or Codex for you (a review script, say) is delegated work too: run it with the same variables as that account's command above.\nReplace `<name>` with a few words saying what the run does, and `<task>` with the task.\n- second (Warden's pick): WARDEN_PARENT_SESSION='session-1' CLAUDE_CONFIG_DIR="
+        "Warden: work in this session: main's week resets soonest of the accounts with room. If the user asks to delegate, Warden's pick is second. The user can always choose: work here, or run on whichever account they name.\nRun a delegated command in the background and read its result when it finishes; a long run in the foreground is cut off.\nAnything you start that runs Claude or Codex for you (a review script, or a bare `codex` or `claude -p` command from a document) is delegated work too: run it with the same variables as that account's command above. Never run `codex` without `CODEX_HOME`: its default folder is the Codex app's account, not one of these.\nReplace `<name>` with a few words saying what the run does, and `<task>` with the task.\n- second (Warden's pick): WARDEN_PARENT_SESSION='session-1' CLAUDE_CONFIG_DIR="
     ), "{}", g.text);
     assert!(
         g.text
@@ -546,33 +546,151 @@ fn advice_is_only_for_main_and_changes_only_with_the_decision_or_command() {
     );
 }
 #[test]
+fn claude_commands_carry_the_codex_account_warden_would_pick() {
+    let (mut s, mut r) = setup();
+    let line = |g: &Guidance, label: &str| {
+        g.text
+            .lines()
+            .find(|l| l.starts_with(&format!("- {label}")))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
+    assert!(
+        line(&g, "second")
+            .contains("CLAUDE_CONFIG_DIR='<home>/second' CODEX_HOME='<home>/third' claude -p"),
+        "{}",
+        g.text
+    );
+    // A Codex account's own command carries nothing more.
+    assert_eq!(line(&g, "third").matches("CODEX_HOME=").count(), 1);
+    // Of two Codex accounts, the first in Warden's order that can take work.
+    s.accounts.push(account("fourth", Provider::Codex));
+    usage(
+        &mut r,
+        "third",
+        Some(10.0),
+        Some(50.0),
+        NOW + 6 * 24 * HOUR_MS,
+    );
+    usage(&mut r, "fourth", Some(10.0), Some(50.0), NOW + 24 * HOUR_MS);
+    let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
+    assert!(
+        line(&g, "second").contains("CODEX_HOME='<home>/fourth'"),
+        "{}",
+        g.text
+    );
+    // One near its limit gives way to one that can work.
+    usage(&mut r, "fourth", Some(95.0), Some(50.0), NOW + 24 * HOUR_MS);
+    let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
+    assert!(
+        line(&g, "second").contains("CODEX_HOME='<home>/third'"),
+        "{}",
+        g.text
+    );
+    // With every Codex account at a limit, one of them still beats the Codex app's folder: the first in the advice's
+    // list, even when a later one has a limit reset to use.
+    usage(
+        &mut r,
+        "third",
+        Some(10.0),
+        Some(100.0),
+        NOW + 6 * 24 * HOUR_MS,
+    );
+    resets(&mut r, "fourth", &[("Full reset", NOW + 12 * HOUR_MS)]);
+    let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
+    assert!(
+        line(&g, "third").contains("(skipped: its week is used up)"),
+        "{}",
+        g.text
+    );
+    assert!(
+        line(&g, "fourth").contains("(skipped: near its 5-hour limit)"),
+        "{}",
+        g.text
+    );
+    assert!(
+        line(&g, "second").contains("CODEX_HOME='<home>/third'"),
+        "{}",
+        g.text
+    );
+    // Never one signed out or signed in as someone else, and none without a Codex account.
+    for a in s
+        .accounts
+        .iter_mut()
+        .filter(|a| a.provider == Provider::Codex)
+    {
+        a.identity = None;
+    }
+    let g = guidance(&s, &r, Some(MAIN_ID), Bash, Some("session-1"), NOW);
+    assert!(
+        line(&g, "third").contains("(skipped: signed out)"),
+        "{}",
+        g.text
+    );
+    assert!(!line(&g, "second").contains("CODEX_HOME"), "{}", g.text);
+    s.accounts.retain(|a| a.provider == Provider::Claude);
+    let g = guidance(&s, &r, Some(MAIN_ID), PowerShell, Some("session-1"), NOW);
+    assert!(!g.text.contains("CODEX_HOME = '"), "{}", g.text);
+}
+#[test]
 fn exact_official_commands_quote_paths_and_restore_both_variables() {
     let mut a = account("second", Provider::Claude);
     a.folder = PathBuf::from("<home>/it's my ’acc’");
     assert_eq!(
-        command(&a, Shell::Bash, Some("parent-1")),
+        command(&a, Shell::Bash, Some("parent-1"), None),
         "WARDEN_PARENT_SESSION='parent-1' CLAUDE_CONFIG_DIR='<home>/it'\\''s my ’acc’' claude -p --permission-mode auto --name \"<name>\" \"<task>\""
     );
     assert_eq!(
-        command(&a, Shell::PowerShell, Some("parent-1")),
+        command(&a, Shell::PowerShell, Some("parent-1"), None),
         "& { $was = $env:CLAUDE_CONFIG_DIR; $parentWas = $env:WARDEN_PARENT_SESSION; try { $env:CLAUDE_CONFIG_DIR = '<home>/it''s my ’’acc’’'; $env:WARDEN_PARENT_SESSION = 'parent-1'; claude -p --permission-mode auto --name \"<name>\" \"<task>\" } finally { $env:CLAUDE_CONFIG_DIR = $was; $env:WARDEN_PARENT_SESSION = $parentWas; } }"
     );
     // Without a parent session the run is still named.
     assert_eq!(
-        command(&a, Shell::Bash, None),
+        command(&a, Shell::Bash, None, None),
         "CLAUDE_CONFIG_DIR='<home>/it'\\''s my ’acc’' claude -p --permission-mode auto --name \"<name>\" \"<task>\""
     );
     assert_eq!(
-        command(&a, Shell::PowerShell, None),
+        command(&a, Shell::PowerShell, None, None),
         "& { $was = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '<home>/it''s my ’’acc’’'; claude -p --permission-mode auto --name \"<name>\" \"<task>\" } finally { $env:CLAUDE_CONFIG_DIR = $was; } }"
     );
+    // A Claude run carries a Codex account as CODEX_HOME, set and restored like the others.
+    let mut codex = account("codex-1", Provider::Codex);
+    codex.folder = PathBuf::from("<home>/codex 'one'");
+    assert_eq!(
+        command(&a, Shell::Bash, Some("parent-1"), Some(&codex)),
+        "WARDEN_PARENT_SESSION='parent-1' CLAUDE_CONFIG_DIR='<home>/it'\\''s my ’acc’' CODEX_HOME='<home>/codex '\\''one'\\''' claude -p --permission-mode auto --name \"<name>\" \"<task>\""
+    );
+    assert_eq!(
+        command(&a, Shell::PowerShell, Some("parent-1"), Some(&codex)),
+        "& { $was = $env:CLAUDE_CONFIG_DIR; $parentWas = $env:WARDEN_PARENT_SESSION; $codexWas = $env:CODEX_HOME; try { $env:CLAUDE_CONFIG_DIR = '<home>/it''s my ’’acc’’'; $env:WARDEN_PARENT_SESSION = 'parent-1'; $env:CODEX_HOME = '<home>/codex ''one'''; claude -p --permission-mode auto --name \"<name>\" \"<task>\" } finally { $env:CLAUDE_CONFIG_DIR = $was; $env:WARDEN_PARENT_SESSION = $parentWas; $env:CODEX_HOME = $codexWas; } }"
+    );
+    assert_eq!(
+        command(&a, Shell::Bash, None, Some(&codex)),
+        "CLAUDE_CONFIG_DIR='<home>/it'\\''s my ’acc’' CODEX_HOME='<home>/codex '\\''one'\\''' claude -p --permission-mode auto --name \"<name>\" \"<task>\""
+    );
+    // Only a Codex account is carried.
+    let other_claude = account("claude-3", Provider::Claude);
+    assert_eq!(
+        command(&a, Shell::Bash, None, Some(&other_claude)),
+        command(&a, Shell::Bash, None, None)
+    );
     a.provider = Provider::Codex;
-    assert!(command(&a, Shell::Bash, None).ends_with("codex exec --approve-for-me \"<task>\""));
-    assert!(!command(&a, Shell::PowerShell, None).contains("--name"));
-    assert!(command(&a, Shell::PowerShell, None).contains("$env:CODEX_HOME"));
+    // A Codex run's own folder is its CODEX_HOME: it carries no other.
+    for shell in [Shell::Bash, Shell::PowerShell] {
+        assert_eq!(
+            command(&a, shell, Some("parent-1"), Some(&codex)),
+            command(&a, shell, Some("parent-1"), None)
+        );
+    }
+    assert!(
+        command(&a, Shell::Bash, None, None).ends_with("codex exec --approve-for-me \"<task>\"")
+    );
+    assert!(!command(&a, Shell::PowerShell, None, None).contains("--name"));
+    assert!(command(&a, Shell::PowerShell, None, None).contains("$env:CODEX_HOME"));
     for bad in ["", "bad'id", "../bad", "bad;exit", &"a".repeat(129)] {
         for shell in [Shell::Bash, Shell::PowerShell] {
-            assert!(!command(&a, shell, Some(bad)).contains("WARDEN_PARENT_SESSION"));
+            assert!(!command(&a, shell, Some(bad), None).contains("WARDEN_PARENT_SESSION"));
         }
     }
     for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {

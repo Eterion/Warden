@@ -2,6 +2,12 @@
 
 What changed in each Warden release, newest first.
 
+## 0.4.1
+
+### Fixes and improvements
+
+- Codex runs that delegated work starts for itself, such as a review, now use one of your Warden Codex accounts instead of the Codex app's account: each Claude command Warden suggests also names a Codex account, and the advice says never to run Codex without one.
+
 ## 0.4.0
 
 ### New

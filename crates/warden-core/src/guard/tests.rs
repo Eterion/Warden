@@ -1,6 +1,9 @@
 use super::*;
 use crate::testdir::Dir;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use Dialect::{Bash, Cmd, PowerShell};
 
 struct Fx {
     _dir: Dir,
@@ -29,52 +32,68 @@ fn fx(tag: &str) -> Fx {
 }
 
 impl Fx {
-    fn check(&self, command: &str, inherited: Option<&str>) -> Option<Refusal> {
-        check(command, inherited.map(Path::new), &self.env)
+    fn check(&self, dialect: Dialect, command: &str, inherited: Option<&str>) -> Option<Refusal> {
+        check(command, dialect, inherited.map(Path::new), &self.env)
     }
 
     fn app(&self) -> String {
         self.home.join(".codex").to_string_lossy().into_owned()
+    }
+
+    fn all(&self, cases: &[(Dialect, String, Option<Refusal>)]) {
+        for (dialect, command, want) in cases {
+            assert_eq!(
+                self.check(*dialect, command, None),
+                *want,
+                "{dialect:?}: {command}"
+            );
+        }
     }
 }
 
 const NO_HOME: Option<Refusal> = Some(Refusal::NoHome);
 const APP: Option<Refusal> = Some(Refusal::AppFolder);
 
+fn s(text: &str) -> String {
+    text.to_owned()
+}
+
 #[test]
 fn a_bare_codex_run_is_refused_and_one_with_a_warden_folder_is_not() {
     let f = fx("guard-bare");
     let w = &f.warden;
-    let cases: Vec<(String, Option<Refusal>)> = vec![
-        ("codex exec hi".into(), NO_HOME),
-        ("ls; codex exec hi".into(), NO_HOME),
-        ("ls && codex".into(), NO_HOME),
-        ("codex --version".into(), NO_HOME),
-        (format!("CODEX_HOME='{w}' codex exec hi"), None),
+    f.all(&[
+        (Bash, s("codex exec hi"), NO_HOME),
+        (Bash, s("ls; codex exec hi"), NO_HOME),
+        (Bash, s("ls && codex"), NO_HOME),
+        (Bash, s("codex --version"), NO_HOME),
+        (Bash, format!("CODEX_HOME='{w}' codex exec hi"), None),
         (
+            Bash,
             format!(
                 "CODEX_HOME=\"{w}\" WARDEN_PARENT_SESSION='s1' codex exec --approve-for-me \"x\""
             ),
             None,
         ),
         (
+            Bash,
             format!("CODEX_HOME='{w}' codex exec a; codex exec b"),
             NO_HOME,
         ),
         (
-            "%USERPROFILE%/AppData/Roaming/npm/codex.cmd exec".into(),
+            Bash,
+            s("%USERPROFILE%/AppData/Roaming/npm/codex.cmd exec"),
             NO_HOME,
         ),
-        ("./node_modules/.bin/codex exec".into(), NO_HOME),
-        ("nohup codex exec hi > out.log 2>&1 &".into(), NO_HOME),
-        ("npx @openai/codex exec".into(), NO_HOME),
-        ("time codex exec".into(), NO_HOME),
-        ("start \"\" codex".into(), NO_HOME),
-        ("CODEX_HOME= codex exec".into(), NO_HOME),
-    ];
-    for (command, want) in cases {
-        assert_eq!(f.check(&command, None), want, "{command}");
-    }
+        (Bash, s("./node_modules/.bin/codex exec"), NO_HOME),
+        (Bash, s("nohup codex exec hi > out.log 2>&1 &"), NO_HOME),
+        (Bash, s("npx @openai/codex exec"), NO_HOME),
+        (Bash, s("time codex exec"), NO_HOME),
+        (Bash, s("co\\dex exec"), NO_HOME),
+        (Bash, s("CODEX_HOME= codex exec"), NO_HOME),
+        (Cmd, s("start \"\" codex"), NO_HOME),
+        (PowerShell, s("codex exec hi"), NO_HOME),
+    ]);
 }
 
 #[test]
@@ -82,186 +101,329 @@ fn the_codex_apps_folder_is_refused_however_it_is_written() {
     let f = fx("guard-app");
     let app = f.app();
     let mut cases = vec![
-        "CODEX_HOME=~/.codex codex exec".to_owned(),
-        "CODEX_HOME=~\\.codex codex exec".to_owned(),
-        "CODEX_HOME=\"$USERPROFILE/.codex\" codex".to_owned(),
-        "CODEX_HOME=${HOME}/.codex/ codex".to_owned(),
-        "CODEX_HOME=$HOME/.codex codex".to_owned(),
-        "CODEX_HOME=%USERPROFILE%\\.codex codex".to_owned(),
-        format!("CODEX_HOME='{app}' codex"),
-        format!("CODEX_HOME='{}' codex", app.to_uppercase()),
-        format!("CODEX_HOME='{app}\\..\\.codex' codex"),
-        format!("CODEX_HOME='{app}\\sessions' codex"),
-        format!("export CODEX_HOME='{app}'; codex exec"),
-        "$env:CODEX_HOME = \"$env:USERPROFILE\\.codex\"; codex exec".to_owned(),
-        "${env:CODEX_HOME} = \"$HOME\\.codex\"; codex exec".to_owned(),
+        (Bash, s("CODEX_HOME=~/.codex codex exec"), APP),
+        (Bash, s("CODEX_HOME=\"$USERPROFILE/.codex\" codex"), APP),
+        (Bash, s("CODEX_HOME=${HOME}/.codex/ codex"), APP),
+        (Bash, s("CODEX_HOME=$HOME/.codex codex"), APP),
+        (Bash, format!("CODEX_HOME='{app}' codex"), APP),
+        (
+            Bash,
+            format!("CODEX_HOME='{}' codex", app.to_uppercase()),
+            APP,
+        ),
+        (Bash, format!("CODEX_HOME='{app}\\..\\.codex' codex"), APP),
+        (Bash, format!("CODEX_HOME='{app}\\sessions' codex"), APP),
+        (Bash, format!("export CODEX_HOME='{app}'; codex exec"), APP),
+        (
+            Bash,
+            s("cmd /c \"set CODEX_HOME=%USERPROFILE%\\.codex&& codex exec\""),
+            APP,
+        ),
+        (
+            PowerShell,
+            s("$env:CODEX_HOME = \"$env:USERPROFILE\\.codex\"; codex exec"),
+            APP,
+        ),
+        (
+            PowerShell,
+            s("${env:CODEX_HOME} = \"$HOME\\.codex\"; codex exec"),
+            APP,
+        ),
+        (Cmd, s("set CODEX_HOME=%USERPROFILE%\\.codex&& codex"), APP),
     ];
-    // Git Bash's way of writing a drive path.
     let text = f.home.to_string_lossy().replace('\\', "/");
     if let Some((drive, rest)) = text.split_once(":/") {
-        cases.push(format!(
-            "CODEX_HOME=/{}/{rest}/.codex codex",
-            drive.to_lowercase()
+        // Git Bash's way of writing a drive path, and the same drive as a network share on this computer.
+        cases.push((
+            Bash,
+            format!("CODEX_HOME=/{}/{rest}/.codex codex", drive.to_lowercase()),
+            APP,
+        ));
+        cases.push((
+            Bash,
+            format!(
+                "CODEX_HOME='//localhost/{}$/{rest}/.codex' codex",
+                drive.to_lowercase()
+            ),
+            APP,
         ));
     }
-    for command in cases {
-        assert_eq!(f.check(&command, None), APP, "{command}");
-    }
+    f.all(&cases);
 }
 
 #[test]
 fn a_value_it_cannot_expand_is_let_through() {
     let f = fx("guard-unknown");
-    for command in [
-        "CODEX_HOME=$OTHER codex",
-        "CODEX_HOME=$HOMEDRIVE/x codex",
-        "CODEX_HOME=%APPDATA%\\x codex",
-        "CODEX_HOME=$(cygpath -w ~/.codex) codex",
-        "CODEX_HOME=`pwd` codex",
+    f.all(&[
+        (Bash, s("CODEX_HOME=$OTHER codex"), None),
+        (Bash, s("CODEX_HOME=$HOMEDRIVE/x codex"), None),
+        (Bash, s("CODEX_HOME=%APPDATA%\\x codex"), None),
+        (Bash, s("CODEX_HOME=$(cygpath -w ~/.codex) codex"), None),
+        (Bash, s("CODEX_HOME=`pwd` codex"), None),
+    ]);
+}
+
+#[test]
+fn network_paths_are_never_opened() {
+    let f = fx("guard-network");
+    for path in [
+        r"\\example.com\share\.codex",
+        "//example.com/share/.codex",
+        r"\\?\UNC\example.com\share",
+        r"\\.\pipe\codex",
     ] {
-        assert_eq!(f.check(command, None), None, "{command}");
+        assert_eq!(local_path(path, &f.env), None, "{path}");
+        assert_eq!(
+            f.check(Bash, &format!("CODEX_HOME='{path}' codex"), None),
+            None,
+            "{path}"
+        );
+    }
+    let home = f.home.to_string_lossy().into_owned();
+    if has_drive(&home) {
+        let other = if home[..1].eq_ignore_ascii_case("q") {
+            "R"
+        } else {
+            "Q"
+        };
+        assert_eq!(local_path(&format!(r"{other}:\x\.codex"), &f.env), None);
+        assert_eq!(
+            local_path(&format!(r"\\?\{home}\.codex"), &f.env),
+            Some(format!(r"{home}\.codex"))
+        );
     }
 }
 
 #[test]
-fn earlier_exports_and_the_inherited_folder_count_in_order() {
+fn earlier_assignments_and_the_inherited_folder_count_in_order() {
     let f = fx("guard-order");
-    let w = &f.warden;
+    let w = f.warden.as_str();
     let app = f.app();
-    let cases: Vec<(String, Option<&str>, Option<Refusal>)> = vec![
-        (format!("export CODEX_HOME='{w}'; codex exec"), None, None),
-        (format!("export CODEX_HOME='{w}'\ncodex exec"), None, None),
+    let cases: Vec<(Dialect, String, Option<&str>, Option<Refusal>)> = vec![
         (
+            Bash,
+            format!("export CODEX_HOME='{w}'; codex exec"),
+            None,
+            None,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}'\ncodex exec"),
+            None,
+            None,
+        ),
+        (
+            Bash,
             format!("export A=1 CODEX_HOME='{w}' && codex exec"),
             None,
             None,
         ),
         (
+            Bash,
             format!("CODEX_HOME='{w}'; export CODEX_HOME; codex exec"),
             None,
             None,
         ),
         (
+            Bash,
             format!("declare -x CODEX_HOME='{w}'; codex exec"),
             None,
             None,
         ),
         // A shell variable that is not exported does not reach codex...
-        (format!("CODEX_HOME='{w}'; codex exec"), None, NO_HOME),
-        // ...unless it already was.
+        (Bash, format!("CODEX_HOME='{w}'; codex exec"), None, NO_HOME),
         (
-            format!("CODEX_HOME='{w}'; codex exec"),
-            Some(w.as_str()),
+            Bash,
+            format!("declare CODEX_HOME='{w}'; codex exec"),
+            None,
+            NO_HOME,
+        ),
+        // ...unless it already was.
+        (Bash, format!("CODEX_HOME='{w}'; codex exec"), Some(w), None),
+        // Bash's `set` sets its arguments, not a variable.
+        (
+            Bash,
+            format!("set CODEX_HOME='{w}'; codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            Cmd,
+            format!("set \"CODEX_HOME={w}\" && codex exec"),
+            None,
             None,
         ),
-        ("codex exec".into(), Some(w.as_str()), None),
-        ("codex exec".into(), Some(app.as_str()), APP),
+        (Cmd, format!("set CODEX_HOME={w}&& codex exec"), None, None),
+        (Cmd, s("set CODEX_HOME=&& codex exec"), Some(w), NO_HOME),
+        (Bash, s("codex exec"), Some(w), None),
+        (Bash, s("codex exec"), Some(app.as_str()), APP),
         (
+            Bash,
             format!("CODEX_HOME='{w}' codex exec"),
             Some(app.as_str()),
             None,
         ),
-        ("unset CODEX_HOME; codex".into(), Some(w.as_str()), NO_HOME),
+        (Bash, s("unset CODEX_HOME; codex"), Some(w), NO_HOME),
+        (Bash, format!("env CODEX_HOME='{w}' codex exec"), None, None),
+        (Bash, s("env -u CODEX_HOME codex"), Some(w), NO_HOME),
+        (Bash, s("env -i codex"), Some(w), NO_HOME),
         (
-            "Remove-Item Env:CODEX_HOME; codex".into(),
-            Some(w.as_str()),
-            NO_HOME,
-        ),
-        (
-            "$env:CODEX_HOME = $null; codex".into(),
-            Some(w.as_str()),
-            NO_HOME,
-        ),
-        (
-            "$env:CODEX_HOME = ''; codex".into(),
-            Some(w.as_str()),
-            NO_HOME,
-        ),
-        (format!("env CODEX_HOME='{w}' codex exec"), None, None),
-        ("env -u CODEX_HOME codex".into(), Some(w.as_str()), NO_HOME),
-        ("env -i codex".into(), Some(w.as_str()), NO_HOME),
-        (
+            Bash,
             format!("codex exec; export CODEX_HOME='{w}'"),
             None,
             NO_HOME,
         ),
+        (
+            PowerShell,
+            s("Remove-Item Env:CODEX_HOME; codex"),
+            Some(w),
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            s("$env:CODEX_HOME = $null; codex"),
+            Some(w),
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            s("$env:CODEX_HOME = ''; codex"),
+            Some(w),
+            NO_HOME,
+        ),
+        // PowerShell has no prefix assignment, and Bash no `$env:`.
+        (
+            Bash,
+            format!("$env:CODEX_HOME = '{w}'; codex exec"),
+            None,
+            NO_HOME,
+        ),
     ];
-    for (command, inherited, want) in cases {
+    for (dialect, command, inherited, want) in cases {
         assert_eq!(
-            f.check(&command, inherited),
+            f.check(dialect, &command, inherited),
             want,
-            "{command} (inherited {inherited:?})"
+            "{dialect:?}: {command} (inherited {inherited:?})"
         );
     }
+}
+
+#[test]
+fn a_subshell_s_assignments_stay_inside_it() {
+    let f = fx("guard-subshell");
+    let w = &f.warden;
+    f.all(&[
+        (
+            Bash,
+            format!("echo \"$(export CODEX_HOME='{w}')\"; codex exec hi"),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("(export CODEX_HOME='{w}'); codex exec hi"),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("(export CODEX_HOME='{w}'; codex exec hi)"),
+            None,
+        ),
+        (Bash, format!("x=`export CODEX_HOME='{w}'`; codex"), NO_HOME),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}'; (codex exec hi)"),
+            None,
+        ),
+    ]);
+    // One that clears it is taken: PowerShell's subexpressions share the environment.
+    assert_eq!(
+        f.check(PowerShell, "$(Remove-Item Env:CODEX_HOME); codex", Some(w)),
+        NO_HOME
+    );
+}
+
+#[test]
+fn commands_after_keywords_are_read() {
+    let f = fx("guard-keywords");
+    f.all(&[
+        (Bash, s("if true; then codex exec hi; fi"), NO_HOME),
+        (Bash, s("if false; then :; else codex exec; fi"), NO_HOME),
+        (Bash, s("if codex exec x; then :; fi"), NO_HOME),
+        (Bash, s("for f in a b; do codex exec $f; done"), NO_HOME),
+        (Bash, s("while false; do codex; done"), NO_HOME),
+        (Bash, s("until true; do codex; done"), NO_HOME),
+        (Bash, s("! codex exec"), NO_HOME),
+        (Bash, s("case x in a) codex exec;; esac"), NO_HOME),
+        (Bash, s("f() { codex exec; }"), NO_HOME),
+        (Cmd, s("if exist x codex exec"), NO_HOME),
+        (Cmd, s("if not \"%A%\"==\"1\" codex exec"), NO_HOME),
+        (Cmd, s("for %i in (a) do codex exec %i"), NO_HOME),
+    ]);
 }
 
 #[test]
 fn powershell_and_cmd_forms_are_read() {
     let f = fx("guard-ps");
     let w = &f.warden;
-    let cases: Vec<(String, Option<Refusal>)> = vec![
-        (format!("$env:CODEX_HOME = '{w}'; codex exec hi"), None),
-        (format!("$env:CODEX_HOME='{w}'; codex exec hi"), None),
+    f.all(&[
+        (PowerShell, format!("$env:CODEX_HOME = '{w}'; codex exec hi"), None),
+        (PowerShell, format!("$env:CODEX_HOME='{w}'; codex exec hi"), None),
         (
+            PowerShell,
             format!(
                 "& {{ $was = $env:CODEX_HOME; try {{ $env:CODEX_HOME = '{w}'; codex exec hi }} finally {{ $env:CODEX_HOME = $was }} }}"
             ),
             None,
         ),
-        (
-            "& \"C:\\Users\\<name>\\tools\\codex.cmd\" exec".into(),
-            NO_HOME,
-        ),
-        (
-            "& 'C:\\Users\\<name>\\tools\\codex.exe' exec".into(),
-            NO_HOME,
-        ),
-        ("if ($false) { codex --version }".into(), NO_HOME),
-        (
-            "Get-ChildItem | ForEach-Object { codex exec $_ }".into(),
-            NO_HOME,
-        ),
-        (format!("set \"CODEX_HOME={w}\" && codex exec"), None),
-        (format!("set CODEX_HOME={w}&& codex exec"), None),
-        ("$was = $env:CODEX_HOME; codex exec".into(), NO_HOME),
-    ];
-    for (command, want) in cases {
-        assert_eq!(f.check(&command, None), want, "{command}");
-    }
+        (PowerShell, s("& \"C:\\Users\\<name>\\tools\\codex.cmd\" exec"), NO_HOME),
+        (PowerShell, s("& 'C:\\Users\\<name>\\tools\\codex.exe' exec"), NO_HOME),
+        (PowerShell, s("if ($false) { codex --version }"), NO_HOME),
+        (PowerShell, s("Get-ChildItem | ForEach-Object { codex exec $_ }"), NO_HOME),
+        (PowerShell, s("$x = @(codex exec hi)"), NO_HOME),
+        (PowerShell, s("$was = $env:CODEX_HOME; codex exec"), NO_HOME),
+        (PowerShell, s("Write-Host \"it`\"s codex exec\""), None),
+        (PowerShell, s("Write-Host 'it''s codex exec'"), None),
+        (PowerShell, s("<# codex exec #> Get-Date"), None),
+    ]);
 }
 
 #[test]
 fn nested_shells_and_substitutions_are_read() {
     let f = fx("guard-nested");
     let w = &f.warden;
-    let cases: Vec<(String, Option<Refusal>)> = vec![
-        ("bash -c \"codex exec hi\"".into(), NO_HOME),
-        ("bash -lc 'codex exec hi'".into(), NO_HOME),
-        (format!("bash -lc 'CODEX_HOME={w} codex exec'"), None),
+    f.all(&[
+        (Bash, s("bash -c \"codex exec hi\""), NO_HOME),
+        (Bash, s("bash -lc 'codex exec hi'"), NO_HOME),
+        (Bash, format!("bash -lc 'CODEX_HOME={w} codex exec'"), None),
         (
+            Bash,
             format!("export CODEX_HOME='{w}'; bash -c 'codex exec'"),
             None,
         ),
-        (format!("CODEX_HOME='{w}' bash -c 'codex exec'"), None),
-        ("cmd /c \"codex exec\"".into(), NO_HOME),
-        ("cmd.exe /c codex exec x".into(), NO_HOME),
-        (format!("cmd /c \"set CODEX_HOME={w}&& codex exec\""), None),
+        (Bash, format!("CODEX_HOME='{w}' bash -c 'codex exec'"), None),
+        (Bash, s("cmd /c \"codex exec\""), NO_HOME),
+        (Bash, s("cmd.exe /c codex exec x"), NO_HOME),
         (
-            "powershell -NoProfile -Command \"codex exec\"".into(),
+            Bash,
+            format!("cmd /c \"set CODEX_HOME={w}&& codex exec\""),
+            None,
+        ),
+        (
+            Bash,
+            s("powershell -NoProfile -Command \"codex exec\""),
             NO_HOME,
         ),
         (
-            format!("pwsh -c \"$env:CODEX_HOME = '{w}'; codex exec\""),
+            Bash,
+            format!("pwsh -c \"\\$env:CODEX_HOME = '{w}'; codex exec\""),
             None,
         ),
-        ("echo $(codex exec hi)".into(), NO_HOME),
-        ("echo \"$(codex exec hi)\"".into(), NO_HOME),
-        ("X=`codex exec`".into(), NO_HOME),
-        ("bash run-review.sh".into(), None),
-    ];
-    for (command, want) in cases {
-        assert_eq!(f.check(&command, None), want, "{command}");
-    }
+        (Bash, s("echo $(codex exec hi)"), NO_HOME),
+        (Bash, s("echo \"$(codex exec hi)\""), NO_HOME),
+        (Bash, s("X=`codex exec`"), NO_HOME),
+        (Bash, s("echo \"`codex exec hi`\""), NO_HOME),
+        (Bash, s("bash run-review.sh"), None),
+    ]);
 }
 
 #[test]
@@ -269,6 +431,7 @@ fn text_that_only_mentions_codex_is_let_through() {
     let f = fx("guard-text");
     for command in [
         "echo \"codex exec runs\"",
+        "echo 'codex exec runs'",
         "git commit -m 'codex exec without a home'",
         "node -e 'console.log(\"codex exec runs\")'",
         "rg -n \"codex exec\" crates",
@@ -276,22 +439,55 @@ fn text_that_only_mentions_codex_is_let_through() {
         "ls # then codex exec",
         "cat <<'EOF' > run.sh\ncodex exec hi\nEOF\nls",
         "cat <<-EOF > run.sh\n\tcodex exec hi\n\tEOF\nls",
-        "@'\ncodex exec hi\n'@ | Set-Content run.ps1",
-        "@\"\ncodex exec hi\n\"@ | Set-Content run.ps1",
+        "cat <<'EOF' > x.rs\nfs::create_dir_all(&codex)\nEOF",
         "npm run review:codex -- auto",
         "./codex-review.sh",
-        "which codex && where codex && Get-Command codex",
+        "which codex && where codex",
         "command -v codex",
         "cd codex && ls",
         "ls ~/.codex",
     ] {
-        assert_eq!(f.check(command, None), None, "{command}");
+        assert_eq!(f.check(Bash, command, None), None, "{command}");
+    }
+    for command in [
+        "@'\ncodex exec hi\n'@ | Set-Content run.ps1",
+        "@\"\ncodex exec hi\n\"@ | Set-Content run.ps1",
+        "Get-Command codex",
+    ] {
+        assert_eq!(f.check(PowerShell, command, None), None, "{command}");
     }
     // After a heredoc's body, the next line is a command again.
     assert_eq!(
-        f.check("cat <<EOF > run.sh\ncodex exec hi\nEOF\ncodex exec", None),
+        f.check(
+            Bash,
+            "cat <<EOF > run.sh\ncodex exec hi\nEOF\ncodex exec",
+            None
+        ),
         NO_HOME
     );
+}
+
+#[test]
+fn deep_nesting_and_long_input_end_quickly_without_failing() {
+    let f = fx("guard-limits");
+    let deep = format!("{}codex exec{}", "$(".repeat(100_000), ")".repeat(100_000));
+    let start = Instant::now();
+    // Deeper than the guard follows: not read, so let through.
+    assert_eq!(f.check(Bash, &deep, None), None);
+    let parens = format!("{}codex exec", "(".repeat(100_000));
+    assert_eq!(f.check(Bash, &parens, None), None);
+    let long = format!("CODEX_HOME={} codex exec", "a$b%".repeat(250_000));
+    assert_eq!(f.check(Bash, &long, None), None);
+    let braces = format!("{} codex exec", "${".repeat(250_000));
+    assert_eq!(f.check(Bash, &braces, None), NO_HOME);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "took {:?}",
+        start.elapsed()
+    );
+    // Within the limit, nesting is read.
+    let shallow = format!("{}codex exec{}", "$(".repeat(8), ")".repeat(8));
+    assert_eq!(f.check(Bash, &shallow, None), NO_HOME);
 }
 
 #[test]
@@ -307,6 +503,9 @@ fn the_hook_input_gives_the_tool_and_its_command() {
         hook_command(&input),
         Some(("PowerShell".into(), "codex exec".into()))
     );
+    assert_eq!(Dialect::of_tool("PowerShell"), PowerShell);
+    assert_eq!(Dialect::of_tool("Bash"), Bash);
+    assert_eq!(Dialect::of_tool("Monitor"), Bash);
     let other = input.replace("PowerShell", "Write");
     assert_eq!(hook_command(&other), None);
     assert_eq!(hook_command("not json"), None);

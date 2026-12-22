@@ -356,7 +356,10 @@ fn guard(data_dir: Option<&Path>, home: Option<&Path>) {
     if let Some(home) = home {
         env.home = Some(home.to_owned());
     }
-    let Some(refusal) = warden_core::guard::check(&command, env.codex_home.as_deref(), &env) else {
+    let dialect = warden_core::guard::Dialect::of_tool(&tool);
+    let Some(refusal) =
+        warden_core::guard::check(&command, dialect, env.codex_home.as_deref(), &env)
+    else {
         return;
     };
     let account = data_dir.and_then(|dir| {

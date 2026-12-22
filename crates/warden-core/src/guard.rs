@@ -3,12 +3,14 @@
 //! then uses `~/.codex`), an empty one, or one that is that folder or a folder in it, however it is written.
 //!
 //! The command is read only for this check: never logged, kept, sent or repeated (the refusal names no part of it).
-//! It is a safety net, not a shell. It reads the command's statements in order, skipping quoted text, comments,
-//! heredoc bodies and PowerShell here-strings, and looks inside command substitutions and `bash -c`,
-//! `powershell -Command` and `cmd /c`. The `CODEX_HOME` a `codex` run gets is its own prefix assignment, else the
-//! latest earlier `export`, `set` or `$env:` assignment (or `unset`, `Remove-Item`), else the one the hook inherited.
-//! A value it cannot expand (another variable, a command's output) is let through, and so is a script it cannot see
-//! into.
+//! It is a safety net, not a shell. It reads the command as the tool's shell would ([`Dialect`]: Git Bash for Bash
+//! and Monitor, PowerShell, and cmd inside `cmd /c`): its statements in order, skipping quoted text, comments,
+//! heredoc bodies and PowerShell here-strings, and looking inside command substitutions, subshells and
+//! `bash -c`, `powershell -Command` and `cmd /c`. The `CODEX_HOME` a `codex` run gets is its own prefix assignment,
+//! else the latest earlier `export` (Bash), `$env:` assignment (PowerShell) or `set` (cmd), or an `unset` or
+//! `Remove-Item`, else the one the hook inherited. A subshell's assignments stay inside it. A value it cannot expand
+//! (another variable, a command's output) is let through, and so is a script it cannot see into. A network path is
+//! never opened: it is let through without being looked at.
 
 use crate::detect::Env;
 use crate::routing::Shell;
@@ -16,6 +18,28 @@ use std::path::Path;
 
 /// The tools whose commands the guard reads (its hook group's matcher, joined with `|`).
 pub const TOOLS: [&str; 3] = ["Bash", "PowerShell", "Monitor"];
+
+/// The shell a command is read as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// Git Bash: Claude Code's Bash and Monitor tools.
+    Bash,
+    /// Claude Code's PowerShell tool.
+    PowerShell,
+    /// `cmd /c` inside a command.
+    Cmd,
+}
+
+impl Dialect {
+    /// The shell a tool's command runs in: PowerShell for Claude Code's PowerShell tool, Git Bash for Bash and Monitor.
+    pub fn of_tool(tool: &str) -> Dialect {
+        if tool == "PowerShell" {
+            Dialect::PowerShell
+        } else {
+            Dialect::Bash
+        }
+    }
+}
 
 /// Why a command is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,10 +61,21 @@ pub fn hook_command(input: &str) -> Option<(String, String)> {
     Some((tool.to_owned(), command.to_owned()))
 }
 
-/// Whether `command` starts `codex` on the Codex app's folder, and why. `inherited` is the hook's own `CODEX_HOME`
-/// (the session's), which the command's runs get unless it changes it.
-pub fn check(command: &str, inherited: Option<&Path>, env: &Env) -> Option<Refusal> {
-    if !command.to_ascii_lowercase().contains("codex") {
+/// Whether `command`, read as `dialect`, starts `codex` on the Codex app's folder, and why. `inherited` is the hook's
+/// own `CODEX_HOME` (the session's), which the command's runs get unless it changes it.
+pub fn check(
+    command: &str,
+    dialect: Dialect,
+    inherited: Option<&Path>,
+    env: &Env,
+) -> Option<Refusal> {
+    // A quick look first: no `codex` once quotes, escapes and line continuations are taken out (`co\dex`, `co""dex`).
+    let bare: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '`' | '^' | '\'' | '"' | '\r' | '\n'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if !bare.contains("codex") {
         return None;
     }
     let mut vars = Vars {
@@ -48,7 +83,7 @@ pub fn check(command: &str, inherited: Option<&Path>, env: &Env) -> Option<Refus
         shell: None,
     };
     let mut refusal = None;
-    run(command, &mut vars, env, &mut refusal, 0);
+    run(command, dialect, &mut vars, env, &mut refusal, 0);
     refusal
 }
 
@@ -77,7 +112,10 @@ pub fn refusal_output(
             " Run `codex` on {label}, Warden's Codex account, with `CODEX_HOME={}` in front of it, as in the commands Warden's advice gives.",
             Shell::Bash.literal(&folder.to_string_lossy())
         ),
-        None => " Warden has no Codex account that can take work now: ask the user which account to use.".to_owned(),
+        None => {
+            " Warden has no Codex account that can take work now: ask the user which account to use."
+                .to_owned()
+        }
     };
     serde_json::json!({
         "hookSpecificOutput": {
@@ -101,7 +139,7 @@ enum Home {
 }
 
 /// `CODEX_HOME` as the command sees it: in the environment its programs get, and as an unexported shell variable
-/// (bash), which `export CODEX_HOME` would hand on.
+/// (Bash), which `export CODEX_HOME` would hand on.
 #[derive(Debug, Clone, Copy)]
 struct Vars {
     env: Home,
@@ -125,24 +163,47 @@ const WRAPPERS: [&str; 13] = [
     ".",
 ];
 
-/// Shells whose command argument is read as a command of its own.
-const SHELLS: [&str; 8] = [
-    "bash",
-    "sh",
-    "zsh",
-    "dash",
-    "ksh",
-    "pwsh",
-    "powershell",
-    "cmd",
+/// Words that come before a command without being one: Bash's `if`, `then`, `do`, ... (and cmd's `do` and `else`).
+const KEYWORDS: [&str; 9] = [
+    "if", "then", "else", "elif", "do", "while", "until", "!", "coproc",
 ];
 
-/// How deep nested shells are followed.
-const MAX_DEPTH: usize = 4;
+/// How deep substitutions, subshells and nested shells are followed. Deeper text is not read (and let through).
+const MAX_DEPTH: usize = 16;
 
-fn run(text: &str, vars: &mut Vars, env: &Env, refusal: &mut Option<Refusal>, depth: usize) {
-    for statement in statements(text) {
-        analyse(&statement, vars, env, refusal, depth);
+fn run(
+    text: &str,
+    dialect: Dialect,
+    vars: &mut Vars,
+    env: &Env,
+    refusal: &mut Option<Refusal>,
+    depth: usize,
+) {
+    let items = parse(text, dialect, depth);
+    run_items(&items, dialect, vars, env, refusal, depth);
+}
+
+fn run_items(
+    items: &[Item],
+    dialect: Dialect,
+    vars: &mut Vars,
+    env: &Env,
+    refusal: &mut Option<Refusal>,
+    depth: usize,
+) {
+    for item in items {
+        match item {
+            Item::Statement(words) => analyse(words, dialect, vars, env, refusal, depth),
+            Item::Subshell(inner) => {
+                let mut inner_vars = *vars;
+                run_items(inner, dialect, &mut inner_vars, env, refusal, depth + 1);
+                // A subshell's changes stay inside it, except one that leaves no safe folder: PowerShell's
+                // subexpressions share the environment, so a `Remove-Item` there is not missed.
+                if vars.env == Home::Other && inner_vars.env != Home::Other {
+                    vars.env = inner_vars.env;
+                }
+            }
+        }
     }
 }
 
@@ -176,38 +237,38 @@ fn is_codex_home(name: &str) -> bool {
     name.eq_ignore_ascii_case("CODEX_HOME")
 }
 
+fn valid_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// A shell assignment `NAME=value` whose name and `=` are outside quotes: the name and the value.
 fn assignment(w: &Word) -> Option<(&str, &str)> {
     let eq = w.text.find('=')?;
     let name = &w.text[..eq];
     let bare_bytes: usize = w.text.chars().take(w.bare).map(char::len_utf8).sum();
-    let valid = !name.is_empty()
-        && eq < bare_bytes
-        && name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    valid.then(|| (name, &w.text[eq + 1..]))
+    (eq < bare_bytes && valid_name(name)).then(|| (name, &w.text[eq + 1..]))
 }
 
-/// `NAME=value`, quoted or not.
+/// cmd's `set NAME=value` or `set "NAME=value"`.
 fn loose_assignment(w: &Word) -> Option<(&str, &str)> {
     let (name, value) = w.text.split_once('=')?;
-    let valid = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    valid.then_some((name, value))
+    valid_name(name).then_some((name, value))
 }
 
 /// PowerShell's `$env:NAME` (or `${env:NAME}`) at the start of a word: the name and what follows it.
 fn ps_env(text: &str) -> Option<(&str, &str)> {
-    let lower = text.to_ascii_lowercase();
-    let (rest, braced) = if lower.starts_with("${env:") {
+    let (rest, braced) = if text
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("${env:"))
+    {
         (&text[6..], true)
-    } else if lower.starts_with("$env:") {
+    } else if text
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("$env:"))
+    {
         (&text[5..], false)
     } else {
         return None;
@@ -222,23 +283,73 @@ fn ps_env(text: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, after))
 }
 
+/// How many words cmd's `if` condition takes (after `if`): `/i`, `not`, then `exist X`, `defined X`, `A==B` or
+/// `A op B`.
+fn cmd_condition(words: &[Word]) -> usize {
+    let lower = |k: usize| words.get(k).map(|w| w.text.to_ascii_lowercase());
+    let mut n = 0;
+    if lower(n).as_deref() == Some("/i") {
+        n += 1;
+    }
+    if lower(n).as_deref() == Some("not") {
+        n += 1;
+    }
+    match lower(n).as_deref() {
+        Some("exist" | "defined" | "errorlevel" | "cmdextversion") => n + 2,
+        Some(w) if w.contains("==") => n + 1,
+        _ if matches!(
+            lower(n + 1).as_deref(),
+            Some("==" | "equ" | "neq" | "lss" | "leq" | "gtr" | "geq")
+        ) =>
+        {
+            n + 3
+        }
+        _ => n,
+    }
+}
+
+/// The dialect of a shell a command starts, by its program name.
+fn shell_dialect(name: &str) -> Option<Dialect> {
+    match name {
+        "bash" | "sh" | "zsh" | "dash" | "ksh" => Some(Dialect::Bash),
+        "pwsh" | "powershell" => Some(Dialect::PowerShell),
+        "cmd" => Some(Dialect::Cmd),
+        _ => None,
+    }
+}
+
 fn analyse(
     words: &[Word],
+    dialect: Dialect,
     vars: &mut Vars,
     env: &Env,
     refusal: &mut Option<Refusal>,
     depth: usize,
 ) {
     let mut i = 0;
+    // Keywords before the command.
+    while let Some(w) = words.get(i).filter(|w| !w.quoted) {
+        let lower = w.text.to_ascii_lowercase();
+        if dialect == Dialect::Cmd && lower == "if" {
+            i += 1 + cmd_condition(&words[i + 1..]);
+        } else if KEYWORDS.contains(&lower.as_str()) {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    // Bash's prefix assignments.
     let mut prefix: Option<Home> = None;
     let mut bare_set: Option<Home> = None;
-    while let Some((name, value)) = words.get(i).and_then(assignment) {
-        if is_codex_home(name) {
-            let home = classify(value, env);
-            prefix = Some(home);
-            bare_set = Some(home);
+    if dialect == Dialect::Bash {
+        while let Some((name, value)) = words.get(i).and_then(assignment) {
+            if is_codex_home(name) {
+                let home = classify(value, env);
+                prefix = Some(home);
+                bare_set = Some(home);
+            }
+            i += 1;
         }
-        i += 1;
     }
     let Some(first) = words.get(i) else {
         // Assignments alone: a shell variable, in the environment only when it already was.
@@ -251,7 +362,9 @@ fn analyse(
         return;
     };
     // PowerShell: `$env:CODEX_HOME = value`, `$env:CODEX_HOME='value'`.
-    if let Some((name, after)) = ps_env(&first.text) {
+    if dialect == Dialect::PowerShell
+        && let Some((name, after)) = ps_env(&first.text)
+    {
         if is_codex_home(name) {
             let value = match after.strip_prefix('=') {
                 Some(v) if !v.is_empty() || words.get(i + 1).is_none() => Some(v.to_owned()),
@@ -321,27 +434,21 @@ fn analyse(
     let effective = prefix.unwrap_or(vars.env);
     let name = program_name(&program.text);
     let args = &words[i + 1..];
-    match name.as_str() {
-        "codex" => {
+    match (name.as_str(), dialect) {
+        ("codex", _) => {
             if let Some(r) = refuse(effective)
                 && refusal.is_none()
             {
                 *refusal = Some(r);
             }
         }
-        "export" | "set" | "declare" | "typeset" => {
-            let exports = name != "declare" && name != "typeset"
+        ("export" | "declare" | "typeset", Dialect::Bash) => {
+            let exports = name == "export"
                 || args
                     .iter()
                     .any(|w| w.text.starts_with('-') && w.text.contains('x'));
             for w in args {
-                // cmd's `set "NAME=value"` has its name in quotes too.
-                let parsed = if name == "set" {
-                    loose_assignment(w)
-                } else {
-                    assignment(w)
-                };
-                if let Some((n, value)) = parsed {
+                if let Some((n, value)) = assignment(w) {
                     if is_codex_home(n) {
                         let home = classify(value, env);
                         vars.shell = Some(home);
@@ -357,46 +464,76 @@ fn analyse(
                 }
             }
         }
-        "unset" => {
+        ("unset", Dialect::Bash) => {
             if args.iter().any(|w| is_codex_home(&w.text)) {
                 vars.env = Home::Unset;
                 vars.shell = None;
             }
         }
-        "remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir" => {
+        ("set", Dialect::Cmd) => {
+            for (n, value) in args.iter().filter_map(loose_assignment) {
+                if is_codex_home(n) {
+                    vars.env = classify(value, env);
+                }
+            }
+        }
+        ("remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir", Dialect::PowerShell) => {
             let removes = args.iter().any(|w| {
-                let t = w.text.to_ascii_lowercase();
-                t == "env:codex_home" || t == "env:\\codex_home" || t == "env:/codex_home"
+                let t = w.text.to_ascii_lowercase().replace('/', "\\");
+                t == "env:codex_home" || t == "env:\\codex_home"
             });
             if removes {
                 vars.env = Home::Unset;
             }
         }
-        _ if SHELLS.contains(&name.as_str()) && depth < MAX_DEPTH => {
-            let flag = args.iter().position(|w| {
-                let t = w.text.to_ascii_lowercase();
-                match name.as_str() {
-                    "cmd" => t == "/c" || t == "/k",
-                    "pwsh" | "powershell" => t == "-c" || t == "-command" || t == "/c",
-                    _ => {
-                        t.len() > 1
-                            && t.starts_with('-')
-                            && !t.starts_with("--")
-                            && t[1..].chars().all(|c| c.is_ascii_alphabetic())
-                            && t.contains('c')
-                    }
-                }
-            });
-            if let Some(at) = flag {
-                let inner: Vec<&str> = args[at + 1..].iter().map(|w| w.text.as_str()).collect();
-                let mut inner_vars = Vars {
-                    env: effective,
-                    shell: None,
-                };
-                run(&inner.join(" "), &mut inner_vars, env, refusal, depth + 1);
+        _ => {
+            if let Some(inner_dialect) = shell_dialect(&name)
+                && depth + 1 < MAX_DEPTH
+            {
+                nested_shell(args, inner_dialect, effective, env, refusal, depth);
             }
         }
-        _ => {}
+    }
+}
+
+/// A shell started with a command argument (`bash -c`, `powershell -Command`, `cmd /c`): that command read on its
+/// own, with the `CODEX_HOME` the shell gets. Its changes end with it.
+fn nested_shell(
+    args: &[Word],
+    dialect: Dialect,
+    home: Home,
+    env: &Env,
+    refusal: &mut Option<Refusal>,
+    depth: usize,
+) {
+    let flag = args.iter().position(|w| {
+        let t = w.text.to_ascii_lowercase();
+        match dialect {
+            Dialect::Cmd => t == "/c" || t == "/k",
+            Dialect::PowerShell => t == "-c" || t == "-command" || t == "/c",
+            Dialect::Bash => {
+                t.len() > 1
+                    && t.starts_with('-')
+                    && !t.starts_with("--")
+                    && t[1..].chars().all(|c| c.is_ascii_alphabetic())
+                    && t.contains('c')
+            }
+        }
+    });
+    if let Some(at) = flag {
+        let inner: Vec<&str> = args[at + 1..].iter().map(|w| w.text.as_str()).collect();
+        let mut vars = Vars {
+            env: home,
+            shell: None,
+        };
+        run(
+            &inner.join(" "),
+            dialect,
+            &mut vars,
+            env,
+            refusal,
+            depth + 1,
+        );
     }
 }
 
@@ -410,21 +547,69 @@ fn classify(value: &str, env: &Env) -> Home {
     let Some(expanded) = expand(v, env) else {
         return Home::Other;
     };
-    if env.in_codex_app(Path::new(&from_git_bash(&expanded))) {
+    let Some(local) = local_path(&from_git_bash(&expanded), env) else {
+        return Home::Other;
+    };
+    if env.in_codex_app(Path::new(&local)) {
         Home::App
     } else {
         Home::Other
     }
 }
 
+fn has_drive(p: &str) -> bool {
+    let b = p.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// The path as a local folder the guard may look at, `\\?\C:\...` and `\\localhost\c$\...` written as `C:\...`; `None`
+/// for any other network or device path, or a drive other than the home folder's. Those are never opened: a network
+/// path would make Windows connect to another computer, and the Codex app's folder is on the home folder's drive.
+fn local_path(path: &str, env: &Env) -> Option<String> {
+    let mut p = path.replace('/', "\\");
+    for prefix in [r"\\?\", r"\\.\"] {
+        if let Some(rest) = p.strip_prefix(prefix)
+            && has_drive(rest)
+        {
+            p = rest.to_owned();
+        }
+    }
+    for host in [r"\\localhost\", r"\\127.0.0.1\"] {
+        if p.get(..host.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(host))
+        {
+            let rest = &p[host.len()..];
+            let b = rest.as_bytes();
+            if b.len() >= 2
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b'$'
+                && (b.len() == 2 || b[2] == b'\\')
+            {
+                p = format!("{}:{}", (b[0] as char).to_ascii_uppercase(), &rest[2..]);
+            }
+        }
+    }
+    if p.starts_with(r"\\") {
+        return None;
+    }
+    if has_drive(&p) {
+        let home = env.home.as_ref()?.to_string_lossy().into_owned();
+        if has_drive(&home) && !p[..1].eq_ignore_ascii_case(&home[..1]) {
+            return None;
+        }
+    }
+    Some(p)
+}
+
 /// The value with the home folder's variables and a leading `~` put in; `None` when another variable is left (or
 /// there is no home folder).
 fn expand(value: &str, env: &Env) -> Option<String> {
     let home = env.home.as_ref()?.to_string_lossy().into_owned();
-    let mut v = value.to_owned();
-    if v == "~" || v.starts_with("~/") || v.starts_with("~\\") {
-        v = format!("{home}{}", &v[1..]);
-    }
+    let v = if value == "~" || value.starts_with("~/") || value.starts_with("~\\") {
+        format!("{home}{}", &value[1..])
+    } else {
+        value.to_owned()
+    };
     // Longest first, so `$env:HOME` is not read as `$env` and `HOME`.
     const NAMES: [&str; 10] = [
         "${env:userprofile}",
@@ -439,31 +624,42 @@ fn expand(value: &str, env: &Env) -> Option<String> {
         "%home%",
     ];
     let mut out = String::with_capacity(v.len());
-    let mut rest = v.as_str();
-    'scan: while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        for name in NAMES {
-            if lower.starts_with(name) {
-                let after = &rest[name.len()..];
-                // `$HOME` must end there (`$HOMEDRIVE` is another variable); braced and `%` forms end themselves.
-                let ends = name.ends_with('}')
-                    || name.ends_with('%')
-                    || !after
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-                if ends {
-                    out.push_str(&home);
-                    rest = after;
-                    continue 'scan;
+    let mut i = 0;
+    'scan: while i < v.len() {
+        if matches!(v.as_bytes()[i], b'$' | b'%') {
+            for name in NAMES {
+                if v.get(i..i + name.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                {
+                    let after = &v[i + name.len()..];
+                    // `$HOME` must end there (`$HOMEDRIVE` is another variable); braced and `%` forms end themselves.
+                    let ends = name.ends_with('}')
+                        || name.ends_with('%')
+                        || !after
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+                    if ends {
+                        out.push_str(&home);
+                        i += name.len();
+                        continue 'scan;
+                    }
                 }
             }
         }
-        let c = rest.chars().next()?;
+        let c = v[i..].chars().next()?;
         out.push(c);
-        rest = &rest[c.len_utf8()..];
+        i += c.len_utf8();
     }
-    let another = out.contains('$') || {
+    // `$NAME`, `${...}` or `$(...)` left over (`c$` in a share's name, before `\` or the end, is not a variable).
+    let dollar = out.char_indices().any(|(k, c)| {
+        c == '$'
+            && out[k + 1..]
+                .chars()
+                .next()
+                .is_some_and(|n| n.is_ascii_alphanumeric() || matches!(n, '_' | '{' | '(' | ':'))
+    });
+    let another = dollar || {
         // `%NAME%` left over (a lone `%` is not a variable).
         let parts: Vec<&str> = out.split('%').collect();
         parts.len() > 2
@@ -493,33 +689,43 @@ fn from_git_bash(path: &str) -> String {
 #[derive(Debug, Default, Clone)]
 struct Word {
     text: String,
-    /// How many of its first characters were outside quotes.
+    /// How many of its first characters were outside quotes (and not escaped).
     bare: usize,
-    /// Whether any part of it was in quotes.
+    /// Whether any part of it was in quotes or escaped.
     quoted: bool,
 }
 
-/// The command's statements in the order they run, each as its words. A command substitution's statements come before
-/// the statement it is in.
-fn statements(text: &str) -> Vec<Vec<Word>> {
+/// A command's parts in the order they run: statements, and subshells (`(...)`, command substitutions) whose changes
+/// stay inside them. A substitution comes before the statement it is in.
+#[derive(Debug)]
+enum Item {
+    Statement(Vec<Word>),
+    Subshell(Vec<Item>),
+}
+
+fn parse(text: &str, dialect: Dialect, depth: usize) -> Vec<Item> {
     let chars: Vec<char> = text.chars().collect();
     let mut s = Split {
         chars: &chars,
         i: 0,
-        out: Vec::new(),
+        dialect,
+        depth,
+        items: Vec::new(),
         statement: Vec::new(),
         word: None,
         heredocs: Vec::new(),
     };
     s.run();
     s.end_statement();
-    s.out
+    s.items
 }
 
 struct Split<'a> {
     chars: &'a [char],
     i: usize,
-    out: Vec<Vec<Word>>,
+    dialect: Dialect,
+    depth: usize,
+    items: Vec<Item>,
     statement: Vec<Word>,
     word: Option<Word>,
     /// Heredocs whose bodies start on the next line: the delimiter, and whether leading tabs are dropped (`<<-`).
@@ -554,40 +760,64 @@ impl Split<'_> {
     fn end_statement(&mut self) {
         self.end_word();
         if !self.statement.is_empty() {
-            self.out.push(std::mem::take(&mut self.statement));
+            self.items
+                .push(Item::Statement(std::mem::take(&mut self.statement)));
         }
     }
 
     /// The text up to the `)` that closes a `(` just read, skipping quoted text; the index after it.
     fn closing_paren(&self, from: usize) -> (String, usize) {
+        let quotes: &[char] = if self.dialect == Dialect::Cmd {
+            &['"']
+        } else {
+            &['\'', '"']
+        };
         let mut depth = 1;
         let mut quote: Option<char> = None;
         let mut j = from;
         while let Some(&c) = self.chars.get(j) {
-            match (quote, c) {
-                (Some(q), c) if c == q => quote = None,
-                (Some(_), _) => {}
-                (None, '\'' | '"') => quote = Some(c),
-                (None, '(') => depth += 1,
-                (None, ')') => {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None if quotes.contains(&c) => quote = Some(c),
+                None if c == '(' => depth += 1,
+                None if c == ')' => {
                     depth -= 1;
                     if depth == 0 {
                         return (self.chars[from..j].iter().collect(), j + 1);
                     }
                 }
-                _ => {}
+                None => {}
             }
             j += 1;
         }
         (self.chars[from..].iter().collect(), j)
     }
 
-    /// A command substitution's statements, run before the statement it is in; its output stands in the word as an
-    /// unknown value.
+    /// Text that runs as a subshell of its own; `None` past [`MAX_DEPTH`] (not read).
+    fn nested(&self, inner: &str) -> Option<Item> {
+        (self.depth + 1 < MAX_DEPTH)
+            .then(|| Item::Subshell(parse(inner, self.dialect, self.depth + 1)))
+    }
+
+    /// A command substitution: it runs before the statement it is in, and its output stands in the word as an unknown
+    /// value.
     fn substitution(&mut self, inner: &str, quoted: bool) {
-        self.out.extend(statements(inner));
+        if let Some(item) = self.nested(inner) {
+            self.items.push(item);
+        }
         for c in "$()".chars() {
             self.push(c, quoted);
+        }
+    }
+
+    /// `(...)` where a statement starts: a subshell (Bash) or a group (PowerShell, cmd).
+    fn paren(&mut self) {
+        self.end_statement();
+        let (inner, next) = self.closing_paren(self.i + 1);
+        self.i = next;
+        if let Some(item) = self.nested(&inner) {
+            self.items.push(item);
         }
     }
 
@@ -602,15 +832,57 @@ impl Split<'_> {
             Some('{') => {
                 let end = self.chars[self.i..]
                     .iter()
+                    .take(256)
                     .position(|&c| c == '}')
-                    .map_or(self.chars.len(), |p| self.i + p + 1);
-                for k in self.i..end {
-                    self.push(self.chars[k], quoted);
+                    .map(|p| self.i + p + 1);
+                match end {
+                    Some(end) => {
+                        for k in self.i..end {
+                            self.push(self.chars[k], quoted);
+                        }
+                        self.i = end;
+                    }
+                    None => {
+                        self.push('$', quoted);
+                        self.i += 1;
+                    }
                 }
-                self.i = end;
             }
             _ => {
                 self.push('$', quoted);
+                self.i += 1;
+            }
+        }
+    }
+
+    /// Bash's `` `...` `` command substitution, when it closes; otherwise a plain backtick.
+    fn backtick(&mut self, quoted: bool) {
+        match self.chars[self.i + 1..].iter().position(|&c| c == '`') {
+            Some(p) => {
+                let inner: String = self.chars[self.i + 1..self.i + 1 + p].iter().collect();
+                self.i += p + 2;
+                self.substitution(&inner, quoted);
+            }
+            None => {
+                self.push('`', quoted);
+                self.i += 1;
+            }
+        }
+    }
+
+    /// An escape character outside quotes (Bash's `\`, PowerShell's `` ` ``, cmd's `^`): a line continuation, or the
+    /// next character as it is.
+    fn escape(&mut self) {
+        match (self.at(1), self.at(2)) {
+            (Some('\n'), _) => self.i += 2,
+            (Some('\r'), Some('\n')) => self.i += 3,
+            (Some(n), _) => {
+                self.push(n, true);
+                self.i += 2;
+            }
+            (None, _) => {
+                let c = self.chars[self.i];
+                self.push(c, false);
                 self.i += 1;
             }
         }
@@ -622,6 +894,12 @@ impl Split<'_> {
         while let Some(c) = self.at(0) {
             self.i += 1;
             if c == '\'' {
+                // PowerShell: `''` inside single quotes is one quote.
+                if self.dialect == Dialect::PowerShell && self.at(0) == Some('\'') {
+                    self.push('\'', true);
+                    self.i += 1;
+                    continue;
+                }
                 return;
             }
             self.push(c, true);
@@ -632,16 +910,26 @@ impl Split<'_> {
         self.open_quote();
         self.i += 1;
         while let Some(c) = self.at(0) {
-            match c {
-                '"' => {
+            match (self.dialect, c) {
+                (Dialect::PowerShell, '"') if self.at(1) == Some('"') => {
+                    self.push('"', true);
+                    self.i += 2;
+                }
+                (_, '"') => {
                     self.i += 1;
                     return;
                 }
-                '\\' | '`' if matches!(self.at(1), Some('"' | '\\' | '`' | '$')) => {
+                (Dialect::Bash, '\\') if matches!(self.at(1), Some('"' | '\\' | '`' | '$')) => {
                     self.push(self.at(1).unwrap_or(c), true);
                     self.i += 2;
                 }
-                '$' => self.dollar(true),
+                (Dialect::Bash, '\\') if self.at(1) == Some('\n') => self.i += 2,
+                (Dialect::Bash, '`') => self.backtick(true),
+                (Dialect::PowerShell, '`') if self.at(1).is_some() => {
+                    self.push(self.at(1).unwrap_or(c), true);
+                    self.i += 2;
+                }
+                (Dialect::Bash | Dialect::PowerShell, '$') => self.dollar(true),
                 _ => {
                     self.push(c, true);
                     self.i += 1;
@@ -737,24 +1025,39 @@ impl Split<'_> {
         }
     }
 
+    fn skip_to_line_end(&mut self) {
+        while self.at(0).is_some_and(|c| c != '\n') {
+            self.i += 1;
+        }
+    }
+
     fn run(&mut self) {
+        let d = self.dialect;
         while let Some(c) = self.at(0) {
             match c {
                 '\n' => {
                     self.end_statement();
                     self.i += 1;
-                    self.heredoc_bodies();
+                    if d == Dialect::Bash {
+                        self.heredoc_bodies();
+                    }
                 }
                 ' ' | '\t' | '\r' => {
                     self.end_word();
                     self.i += 1;
                 }
-                '#' if self.word.is_none() => {
-                    while self.at(0).is_some_and(|c| c != '\n') {
-                        self.i += 1;
-                    }
+                '#' if self.word.is_none() && d != Dialect::Cmd => self.skip_to_line_end(),
+                '<' if d == Dialect::PowerShell && self.at(1) == Some('#') => {
+                    // A block comment, `<# ... #>`.
+                    let close = self.chars[self.i + 2..]
+                        .windows(2)
+                        .position(|w| w == ['#', '>'])
+                        .map_or(self.chars.len(), |p| self.i + 2 + p + 2);
+                    self.i = close;
                 }
-                '<' if self.at(1) == Some('<') && self.at(2) != Some('<') => self.heredoc(),
+                '<' if d == Dialect::Bash && self.at(1) == Some('<') && self.at(2) != Some('<') => {
+                    self.heredoc()
+                }
                 '<' | '>' => {
                     // A redirection: `2>&1` and `<&` are not statement ends.
                     self.end_word();
@@ -763,41 +1066,32 @@ impl Split<'_> {
                         self.i += 1;
                     }
                 }
-                '&' if self.at(1) == Some('>') => {
+                '&' if d == Dialect::Bash && self.at(1) == Some('>') => {
                     self.end_word();
                     self.i += 2;
                 }
-                ';' | '&' | '|' | '(' | ')' | '{' | '}' => {
+                '(' => self.paren(),
+                ';' | '&' | '|' | ')' | '{' | '}' => {
                     self.end_statement();
                     self.i += 1;
                 }
-                '\'' => self.single_quoted(),
+                '\'' if d != Dialect::Cmd => self.single_quoted(),
                 '"' => self.double_quoted(),
-                '@' if self.word.is_none() && matches!(self.at(1), Some('\'' | '"')) => {
+                '@' if d == Dialect::PowerShell
+                    && self.word.is_none()
+                    && matches!(self.at(1), Some('\'' | '"')) =>
+                {
                     let quote = self.at(1).unwrap_or('"');
                     if !self.here_string(quote) {
                         self.push('@', false);
                         self.i += 1;
                     }
                 }
-                '$' => self.dollar(false),
-                '\\' | '`' if matches!(self.at(1), Some('\n')) => self.i += 2,
-                '\\' | '`' if self.at(1) == Some('\r') && self.at(2) == Some('\n') => self.i += 3,
-                '`' => {
-                    // Bash's command substitution, when it closes; otherwise PowerShell's escape character.
-                    match self.chars[self.i + 1..].iter().position(|&c| c == '`') {
-                        Some(p) => {
-                            let inner: String =
-                                self.chars[self.i + 1..self.i + 1 + p].iter().collect();
-                            self.i += p + 2;
-                            self.substitution(&inner, false);
-                        }
-                        None => {
-                            self.push('`', false);
-                            self.i += 1;
-                        }
-                    }
-                }
+                '$' if d != Dialect::Cmd => self.dollar(false),
+                '`' if d == Dialect::Bash => self.backtick(false),
+                '\\' if d == Dialect::Bash => self.escape(),
+                '`' if d == Dialect::PowerShell => self.escape(),
+                '^' if d == Dialect::Cmd => self.escape(),
                 c => {
                     self.push(c, false);
                     self.i += 1;

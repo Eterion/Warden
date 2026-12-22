@@ -1224,11 +1224,11 @@ fn placed(f: &Found, want: &Placed) -> bool {
     f.event == want.0 && f.matcher.as_deref() == want.1 && f.handler == want.2
 }
 
-/// Where the account's hooks stand, read from its files. The routing hook is installed when both its handlers are
-/// there, the status hook when it is on every one of its events; for Codex, each of the hook's handlers must also be
-/// trusted. Each handler must be the one this Warden writes (`ours`: its `warden.exe` and data folder, the same form
-/// and flags): a hook left by another build of Warden runs something else, so it counts as not installed until
-/// Warden writes it again.
+/// Where the account's hooks stand, read from its files. The routing hook is installed when every one of its handlers
+/// is there, each on its event and matcher (route and refresh, and for Claude the guard), the status hook when it is
+/// on every one of its events; for Codex, each of the hook's handlers must also be trusted. Each handler must be the
+/// one this Warden writes (`ours`: its `warden.exe` and data folder, the same form and flags): a hook left by another
+/// build of Warden runs something else, so it counts as not installed until Warden writes it again.
 pub fn setup(provider: Provider, folder: &Path, account_id: &str, ours: &Want) -> Setups {
     let none = Setups {
         routing: Setup::NotInstalled,

@@ -159,7 +159,7 @@ fn the_codex_apps_folder_is_refused() {
     for command in [
         "CODEX_HOME=~/.codex codex exec x",
         "CODEX_HOME=\"$USERPROFILE/.codex\" codex exec x",
-        "CODEX_HOME=%USERPROFILE%\\.CODEX codex exec x",
+        "cmd /c \"set CODEX_HOME=%USERPROFILE%\\.CODEX&& codex exec x\"",
     ] {
         let reason = refusal(&f.guard("Bash", command, None)).expect(command);
         assert!(reason.contains("the Codex app's folder"), "{reason}");
@@ -190,6 +190,35 @@ fn anything_it_cannot_read_is_let_through() {
     ] {
         assert_eq!(refusal(&f.run(input, None)), None, "{input}");
     }
+}
+
+#[test]
+fn deep_nesting_a_network_path_and_long_input_end_quickly() {
+    let f = fx("guard-limits");
+    let start = std::time::Instant::now();
+    // Deeper than the guard follows: let through, without failing.
+    let deep = format!("{}x{}", "$(".repeat(50_000), ")".repeat(50_000)).replace('x', "codex exec");
+    assert_eq!(refusal(&f.guard("Bash", &deep, None)), None);
+    let long = format!("CODEX_HOME={} codex exec", "a$b%".repeat(100_000));
+    assert_eq!(refusal(&f.guard("Bash", &long, None)), None);
+    // A network path is never opened: let through.
+    assert_eq!(
+        refusal(&f.guard(
+            "Bash",
+            "CODEX_HOME='//example.com/share/x' codex exec",
+            None
+        )),
+        None
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "took {:?}",
+        start.elapsed()
+    );
+    // A subshell's export stays inside it.
+    let folder = f.codex.to_string_lossy();
+    let sub = format!("(export CODEX_HOME='{folder}'); codex exec x");
+    assert!(refusal(&f.guard("Bash", &sub, None)).is_some());
 }
 
 /// Every file in a folder and its bytes.

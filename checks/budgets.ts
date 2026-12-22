@@ -512,7 +512,7 @@ function closeWindow(pid: number): void {
 function inWindow(pid: number, steps: string[], done: string): void {
   const script = [
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
-    'Add-Type -Namespace W -Name U -MemberDefinition \'public delegate bool P(System.IntPtr h, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P f, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumChildWindows(System.IntPtr w, P f, System.IntPtr l); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; } [DllImport("user32.dll")] public static extern bool ScreenToClient(System.IntPtr h, ref PT p); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();\'',
+    'Add-Type -Namespace W -Name U -MemberDefinition \'public delegate bool P(System.IntPtr h, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P f, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumChildWindows(System.IntPtr w, P f, System.IntPtr l); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; } [DllImport("user32.dll")] public static extern bool ScreenToClient(System.IntPtr h, ref PT p); [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; } [DllImport("user32.dll")] public static extern bool GetClientRect(System.IntPtr h, out RC r); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();\'',
     // Screen and client coordinates alike in physical pixels, for a posted click.
     '[void][W.U]::SetProcessDPIAware()',
     `$target = ${pid}; $script:win = [IntPtr]::Zero`,
@@ -556,11 +556,15 @@ function openMemoryPage(pid: number): void {
     [
       '$link = $null; for ($i = 0; $i -lt 60 -and -not $link; $i++) { $link = $root.FindFirst($T, (New-Object System.Windows.Automation.AndCondition((& $named "Memory"), (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink))))); if (-not $link) { Start-Sleep -Milliseconds 500 } }',
       'if (-not $link) { throw "the sidebar link to the Memory page was not found" }',
-      '$script:page = [IntPtr]::Zero; [W.U]::EnumChildWindows($script:win, { param($h, $l) $c = New-Object System.Text.StringBuilder 64; [void][W.U]::GetClassName($h, $c, 64); if ($c.ToString() -eq "Chrome_RenderWidgetHostHWND") { $script:page = $h }; $true }, [IntPtr]::Zero) | Out-Null',
-      'if ($script:page -eq [IntPtr]::Zero) { throw "the window has no Chrome_RenderWidgetHostHWND to click" }',
-      '$r = $link.Current.BoundingRectangle; $pt = New-Object W.U+PT; $pt.X = [int]($r.X + $r.Width / 2); $pt.Y = [int]($r.Y + $r.Height / 2); [void][W.U]::ScreenToClient($script:page, [ref]$pt); $at = [IntPtr](($pt.Y -shl 16) -bor ($pt.X -band 0xFFFF))',
+      '$script:pages = [System.Collections.Generic.List[IntPtr]]::new(); [W.U]::EnumChildWindows($script:win, { param($h, $l) $c = New-Object System.Text.StringBuilder 64; [void][W.U]::GetClassName($h, $c, 64); if ($c.ToString() -eq "Chrome_RenderWidgetHostHWND") { $script:pages.Add($h) }; $true }, [IntPtr]::Zero) | Out-Null',
+      'if ($script:pages.Count -ne 1) { throw "the window has $($script:pages.Count) Chrome_RenderWidgetHostHWND windows, not one to click" }',
+      '$page = $script:pages[0]',
+      '$r = $link.Current.BoundingRectangle; $pt = New-Object W.U+PT; $pt.X = [int]($r.X + $r.Width / 2); $pt.Y = [int]($r.Y + $r.Height / 2)',
+      'if (-not [W.U]::ScreenToClient($page, [ref]$pt)) { throw "the link could not be placed in the page" }',
+      '$rc = New-Object W.U+RC; if (-not [W.U]::GetClientRect($page, [ref]$rc) -or $pt.X -lt 0 -or $pt.Y -lt 0 -or $pt.X -ge $rc.R -or $pt.Y -ge $rc.B) { throw "the link is outside the page at $($pt.X),$($pt.Y)" }',
+      '$at = [IntPtr](($pt.Y -shl 16) -bor ($pt.X -band 0xFFFF))',
       // The pointer moves there, then the left button goes down (MK_LBUTTON) and up.
-      '[void][W.U]::PostMessage($script:page, 0x200, [IntPtr]::Zero, $at); [void][W.U]::PostMessage($script:page, 0x201, [IntPtr]1, $at); [void][W.U]::PostMessage($script:page, 0x202, [IntPtr]::Zero, $at)',
+      'foreach ($m in @(@(0x200, 0), @(0x201, 1), @(0x202, 0))) { if (-not [W.U]::PostMessage($page, $m[0], [IntPtr]$m[1], $at)) { throw "the click could not be posted" } }',
       '$chart = $null; for ($i = 0; $i -lt 60 -and -not $chart; $i++) { $chart = $root.FindFirst($T, (& $named "Memory over the day")); if (-not $chart) { Start-Sleep -Milliseconds 500 } }',
       'if (-not $chart) { throw "the Memory page did not show its chart" }',
       '"the Memory page"',

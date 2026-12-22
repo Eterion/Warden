@@ -273,7 +273,9 @@ pub fn open_window(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window(WINDOW) {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        if !handle.state::<Core>().behind {
+            let _ = w.set_focus();
+        }
         return;
     }
     let core = handle.state::<Core>();

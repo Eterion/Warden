@@ -658,6 +658,94 @@ fn bash_c_reads_only_its_script() {
 }
 
 #[test]
+fn quoting_follows_each_shell_s_rules() {
+    let f = fx("guard-quoting");
+    let w = f.warden.as_str();
+    let cases: Vec<(Dialect, String, Option<&str>, Option<Refusal>)> = vec![
+        // A quoted PowerShell assignment is only a string.
+        (
+            PowerShell,
+            format!("'$env:CODEX_HOME={w}'; codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            format!("\"$env:CODEX_HOME = {w}\"; codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            format!("$env:CODEX_HOME='{w}'; codex exec hi"),
+            None,
+            None,
+        ),
+        // PowerShell's call operator on an assignment's right.
+        (
+            PowerShell,
+            s("$result = & 'codex.exe' exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            s("$result = & \"C:\\Users\\<name>\\tools\\codex.cmd\" exec"),
+            None,
+            NO_HOME,
+        ),
+        (PowerShell, s("$result=& 'codex' exec"), None, NO_HOME),
+        (PowerShell, s("Get-Date &"), None, None),
+        // `env` reads assignments with their quotes taken out.
+        (Bash, s("env 'CODEX_HOME=' codex exec hi"), Some(w), NO_HOME),
+        (
+            Bash,
+            s("env \"CODEX_HOME=$HOME/.codex\" codex exec"),
+            Some(w),
+            APP,
+        ),
+        (Bash, format!("env 'CODEX_HOME={w}' codex exec"), None, None),
+        // `exec -c` empties the environment.
+        (Bash, s("exec -c codex exec hi"), Some(w), NO_HOME),
+        (Bash, s("exec -cl codex exec hi"), Some(w), NO_HOME),
+        (Bash, s("exec -ca name codex exec"), Some(w), NO_HOME),
+        (Bash, s("exec -a name codex exec"), Some(w), None),
+        // Bash finds a quoted wrapper; PowerShell and cmd do not.
+        (
+            Bash,
+            s("'env' -u CODEX_HOME codex exec hi"),
+            Some(w),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            s("\"/usr/bin/env\" -u CODEX_HOME codex exec"),
+            Some(w),
+            NO_HOME,
+        ),
+        (Bash, s("'nohup' codex exec"), None, NO_HOME),
+        (PowerShell, s("'env' codex exec"), None, None),
+        // `start`: cmd's takes a quoted title first, PowerShell's is `Start-Process`.
+        (PowerShell, s("start 'codex.exe'"), None, NO_HOME),
+        (
+            PowerShell,
+            s("start -WorkingDirectory . codex"),
+            None,
+            NO_HOME,
+        ),
+        (Cmd, s("start \"title\" codex exec"), None, NO_HOME),
+        (Bash, s("start \"\" codex exec"), None, NO_HOME),
+    ];
+    for (dialect, command, inherited, want) in cases {
+        assert_eq!(
+            f.check(dialect, &command, inherited),
+            want,
+            "{dialect:?}: {command} (inherited {inherited:?})"
+        );
+    }
+}
+
+#[test]
 fn deep_nesting_and_long_input_end_quickly_without_failing() {
     let f = fx("guard-limits");
     let deep = format!("{}codex exec{}", "$(".repeat(100_000), ")".repeat(100_000));

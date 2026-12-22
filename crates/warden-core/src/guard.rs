@@ -386,8 +386,11 @@ fn analyse(
     };
     if dialect == Dialect::PowerShell {
         // `$env:CODEX_HOME = value`, `$env:CODEX_HOME='value'`.
+        // The variable and the `=` must be outside quotes: `'$env:CODEX_HOME=x'` is only a string.
         if let Some((name, after)) = ps_env(&first.text)
             && is_codex_home(name)
+            && first.bare >= first.text.len() - after.len() + usize::from(after.starts_with('='))
+            && !words.get(i + 1).is_some_and(|w| w.text == "=" && w.quoted)
         {
             let value = match after.strip_prefix('=') {
                 Some(v) if !v.is_empty() || words.get(i + 1).is_none() => Some(v.to_owned()),
@@ -464,10 +467,11 @@ enum EnvArg {
 }
 
 /// `env`'s argument at `i`: its assignments (`NAME=value`), `-i`, `-u NAME` (also `-uNAME`, `--unset=NAME`), `-C`,
-/// `-S` and their long forms.
+/// `-S` and their long forms. `env` reads its arguments after the shell took the quotes out, so `'NAME=value'` is an
+/// assignment too.
 fn env_option(words: &[Word], i: usize, prefix: &mut Option<Home>, env: &Env) -> EnvArg {
     let w = &words[i];
-    if let Some((name, value)) = assignment(w) {
+    if let Some((name, value)) = loose_assignment(w) {
         if is_codex_home(name) {
             *prefix = Some(classify(value, env));
         }
@@ -563,13 +567,23 @@ fn program(
             return;
         };
         let name = program_name(&w.text);
-        let Some((positionals, takes_value)) = wrapper(&name).filter(|_| !w.quoted) else {
+        // Bash finds a program whatever its quotes (`'env'`); in PowerShell a quoted word is a string, and in cmd a
+        // quoted name is not a built-in.
+        let name = if dialect == Dialect::PowerShell && name == "start" {
+            // PowerShell's alias for `Start-Process`.
+            "start-process".to_owned()
+        } else {
+            name
+        };
+        let Some((positionals, takes_value)) =
+            wrapper(&name).filter(|_| dialect == Dialect::Bash || !w.quoted)
+        else {
             break;
         };
         called = true;
         i += 1;
         if name == "start" && words.get(i).is_some_and(|w| w.quoted) {
-            // `start "title" program`
+            // cmd's `start "title" program`
             i += 1;
         }
         let lower = matches!(name.as_str(), "start" | "start-process");
@@ -606,14 +620,17 @@ fn program(
                 // A lookup, not a run.
                 return;
             }
+            let cluster = flag.len() > 1 && flag.starts_with('-') && !flag.starts_with("--");
+            if name == "exec" && cluster && flag.contains('c') {
+                // `exec -c` starts the program with an empty environment.
+                prefix = Some(Home::Unset);
+            }
             if flag.starts_with('-')
                 || (matches!(name.as_str(), "start" | "call") && flag.starts_with('/'))
             {
-                i += if takes_value.contains(&flag.as_str()) {
-                    2
-                } else {
-                    1
-                };
+                let value = takes_value.contains(&flag.as_str())
+                    || (name == "exec" && cluster && flag.ends_with('a'));
+                i += if value { 2 } else { 1 };
             } else {
                 break;
             }
@@ -1001,6 +1018,27 @@ impl Split<'_> {
                 return;
             }
             self.statement.push(w);
+        }
+    }
+
+    /// Whether a PowerShell `&` here is the call operator, not the background operator: where a command starts, at the
+    /// start of a statement or on the right of an assignment (`$x = & 'codex.exe'`, `$x=& ...`).
+    fn ps_call_position(&self) -> bool {
+        let is_op = |w: &Word| {
+            !w.quoted
+                && matches!(
+                    w.text.as_str(),
+                    "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "??="
+                )
+        };
+        match &self.word {
+            None => self.statement.last().is_none_or(is_op),
+            Some(w) => {
+                !w.quoted
+                    && self.statement.is_empty()
+                    && (w.text.starts_with('$') || w.text.starts_with('['))
+                    && w.text.ends_with('=')
+            }
         }
     }
 
@@ -1416,11 +1454,9 @@ impl Split<'_> {
                     self.end_statement(Sep::Seq);
                     self.i += 2;
                 }
-                '&' if d == Dialect::PowerShell
-                    && self.statement.is_empty()
-                    && self.word.is_none() =>
-                {
+                '&' if d == Dialect::PowerShell && self.ps_call_position() => {
                     // The call operator: the next word is a command, even quoted.
+                    self.end_word();
                     self.push('&', false);
                     self.end_word();
                     self.i += 1;

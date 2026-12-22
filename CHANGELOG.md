@@ -2,6 +2,12 @@
 
 What changed in each Warden release, newest first.
 
+## 0.5.0
+
+### New
+
+- Warden now stops your main account's Claude sessions from starting Codex on the Codex app's account: before each shell command, it refuses one that would run `codex` without `CODEX_HOME`, or with the Codex app's folder, and says which of your Warden Codex accounts to use instead. Warden adds this to main's routing hook when it starts.
+
 ## 0.4.1
 
 ### Fixes and improvements

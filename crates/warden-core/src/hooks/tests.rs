@@ -1254,3 +1254,99 @@ fn an_already_broken_config_toml_keeps_its_text_through_install_and_removal() {
     .expect("remove");
     assert_eq!(fs::read_to_string(&config).expect("read"), "model = \n");
 }
+
+#[test]
+fn main_s_routing_hook_guards_its_commands_in_claude_only() {
+    let f = fx("claude-guard");
+    let path = f.folder.join(CLAUDE_SETTINGS);
+    fs::write(&path, CLAUDE_SETTINGS_FIXTURE).expect("write");
+    install(Provider::Claude, &f.folder, "main", &f.hook).expect("install");
+    let v: Value = serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+    let groups = v["hooks"][GUARD_EVENT].as_array().expect("guard group");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["matcher"], GUARD_MATCHER);
+    assert_eq!(GUARD_MATCHER, crate::guard::TOOLS.join("|"));
+    let guard = &groups[0]["hooks"][0];
+    let data = f.hook.data_dir.to_string_lossy().into_owned();
+    assert_eq!(guard["command"], "/opt/warden/warden.exe");
+    assert_eq!(
+        guard["args"],
+        serde_json::json!(["guard", "--account", "main", "--data-dir", data])
+    );
+    assert_eq!(guard["timeout"], GUARD_TIMEOUT_SEC);
+    assert!(
+        guard.get("async").is_none(),
+        "Claude Code waits for its answer"
+    );
+    let all = want(&f, true, true);
+    assert_eq!(
+        setup(Provider::Claude, &f.folder, "main", &all).routing,
+        Setup::Installed
+    );
+    assert_eq!(
+        outdated(Provider::Claude, &f.folder, "main", &all),
+        (false, false)
+    );
+
+    // Unhooked, the whole routing hook goes, the guard with it.
+    remove(Provider::Claude, &f.folder, "main", &f.hook.data_dir).expect("remove");
+    assert_eq!(
+        fs::read_to_string(&path).expect("read"),
+        CLAUDE_SETTINGS_FIXTURE
+    );
+
+    // Codex reads no guard.
+    assert!(guard_handler(Provider::Codex, &f.hook, "a3").is_none());
+    let other = f.folder.join("other");
+    fs::create_dir_all(&other).expect("mkdir");
+    install(Provider::Codex, &other, "a3", &f.hook).expect("install");
+    let v: Value =
+        serde_json::from_str(&fs::read_to_string(other.join(CODEX_HOOKS)).expect("read"))
+            .expect("json");
+    assert!(v["hooks"].get(GUARD_EVENT).is_none());
+}
+
+#[test]
+fn an_earlier_routing_hook_without_the_guard_is_outdated_and_a_moved_guard_is_not_in_place() {
+    let f = fx("claude-guard-upgrade");
+    let path = f.folder.join(CLAUDE_SETTINGS);
+    let all = want(&f, true, true);
+    // An earlier build's routing hook: route and refresh, no guard.
+    let as_json = |h: &Handler| {
+        let mut v = serde_json::json!({ "type": "command", "command": h.command, "args": h.args, "timeout": h.timeout });
+        if h.is_async {
+            v["async"] = Value::Bool(true);
+        }
+        v
+    };
+    let [route, refresh] = handlers(Provider::Claude, &f.hook, "main");
+    let earlier = serde_json::json!({
+        "hooks": { ROUTE_EVENT: [ { "hooks": [ as_json(&route), as_json(&refresh) ] } ] }
+    });
+    fs::write(&path, earlier.to_string()).expect("write");
+    assert_eq!(
+        setup(Provider::Claude, &f.folder, "main", &all).routing,
+        Setup::NotInstalled
+    );
+    assert!(outdated(Provider::Claude, &f.folder, "main", &all).0);
+    install(Provider::Claude, &f.folder, "main", &f.hook).expect("repair");
+    assert_eq!(
+        setup(Provider::Claude, &f.folder, "main", &all).routing,
+        Setup::Installed
+    );
+
+    // The guard under another matcher does not guard the commands it should.
+    let mut v: Value =
+        serde_json::from_str(&fs::read_to_string(&path).expect("read")).expect("json");
+    v["hooks"][GUARD_EVENT][0]["matcher"] = Value::from("Bash");
+    fs::write(&path, v.to_string()).expect("write");
+    assert_eq!(
+        setup(Provider::Claude, &f.folder, "main", &all).routing,
+        Setup::NotInstalled
+    );
+    assert!(outdated(Provider::Claude, &f.folder, "main", &all).0);
+
+    // No routing handler at all is missing, not outdated: it stays for Repair.
+    fs::write(&path, "{}").expect("write");
+    assert!(!outdated(Provider::Claude, &f.folder, "main", &all).0);
+}

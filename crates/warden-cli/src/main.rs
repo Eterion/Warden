@@ -4,6 +4,7 @@
 //! warden route [--account <id>] [--data-dir <folder>]          the routing hook: where to run work, when it changed
 //! warden refresh [--if-stale] [--account <id>] [--data-dir <folder>]   reads every account's usage once
 //! warden event --account <id> [--data-dir <folder>]            the status hook: sends the session's event to Warden
+//! warden guard [--account <id>] [--data-dir <folder>]          main's routing hook, before each command: refuses `codex` on the Codex app's folder
 //! ```
 //!
 //! `warden route` reads the hook's input (JSON on stdin, for the session id), Warden's saved settings and readings,
@@ -18,6 +19,11 @@
 //! `warden event` reads the hook's event from stdin, keeps only what `warden_core::pipe::HookEvent` keeps (never
 //! the prompt, tool input or output, or messages) and sends it to the running core over the per-user pipe. It always
 //! exits 0, within a second however the core behaves, at once when Warden is not running, and prints nothing.
+//!
+//! `warden guard` reads Claude's `PreToolUse` input (the Bash, PowerShell or Monitor command) and refuses the command
+//! when it would start `codex` on the Codex app's folder ([`warden_core::guard`]), naming the Codex account Warden's
+//! advice gives delegated work. It reads the command only for that: nothing of it is printed, logged or kept, and
+//! nothing is written. Anything it cannot read lets the command through; it always exits 0.
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -63,6 +69,11 @@ enum Command {
         account: String,
         data_dir: Option<PathBuf>,
     },
+    Guard {
+        data_dir: Option<PathBuf>,
+        #[cfg(debug_assertions)]
+        home: Option<PathBuf>,
+    },
 }
 
 fn parse(args: &[String]) -> Option<Command> {
@@ -79,7 +90,7 @@ fn parse(args: &[String]) -> Option<Command> {
             "--data-dir" => data_dir = Some(PathBuf::from(it.next()?)),
             "--if-stale" if cmd == "refresh" => if_stale = true,
             #[cfg(debug_assertions)]
-            "--home" if cmd == "route" || cmd == "refresh" || cmd == "unhook" => {
+            "--home" if matches!(cmd.as_str(), "route" | "refresh" | "unhook" | "guard") => {
                 home = Some(PathBuf::from(it.next()?))
             }
             _ => return None,
@@ -107,6 +118,12 @@ fn parse(args: &[String]) -> Option<Command> {
         "event" => Some(Command::Event {
             account: account?,
             data_dir,
+        }),
+        // The account is accepted (the hook names it); the guard is the same for any.
+        "guard" => Some(Command::Guard {
+            data_dir,
+            #[cfg(debug_assertions)]
+            home,
         }),
         _ => None,
     }
@@ -328,6 +345,42 @@ fn send_event(account: String, data_dir: &Path) {
     let _ = rx.recv_timeout(pipe::SEND_TIMEOUT);
 }
 
+/// The guard: Claude's refusal when the command would start `codex` on the Codex app's folder, otherwise nothing. The
+/// account it names comes from the saved settings and readings, read only for a refusal.
+fn guard(data_dir: Option<&Path>, home: Option<&Path>) {
+    let input = read_input();
+    let Some((tool, command)) = warden_core::guard::hook_command(&input) else {
+        return;
+    };
+    let mut env = detect::Env::from_process();
+    if let Some(home) = home {
+        env.home = Some(home.to_owned());
+    }
+    let Some(refusal) = warden_core::guard::check(&command, env.codex_home.as_deref(), &env) else {
+        return;
+    };
+    let account = data_dir.and_then(|dir| {
+        let mut settings: Settings = read_json(dir, SETTINGS_FILE);
+        if settings.version != 2 {
+            return None;
+        }
+        settings.normalise();
+        settings.retain_warden_folders(&env, dir);
+        let readings: Readings = read_json(dir, READINGS_FILE);
+        routing::codex_account(&settings, &readings, now_ms())
+    });
+    let text = warden_core::guard::refusal_output(
+        refusal,
+        tool == "PowerShell",
+        account
+            .as_ref()
+            .map(|a| (a.label.as_str(), a.folder.as_path())),
+    );
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
+
 /// Uninstall can run before the desktop process closes. It removes hooks, and the block and skill copies that keep
 /// Warden's accounts in step with main, only: no login reads, renewal, readings writes or server lock. The live server
 /// reports missing hooks; it does not reinstall them. Its syncs with main are stopped first (`in-step.stop`, and the
@@ -421,7 +474,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = parse(&args) else {
         eprintln!(
-            "usage: warden route [--account <id>] [--data-dir <folder>]\n       warden refresh [--if-stale] [--account <id>] [--data-dir <folder>]\n       warden event --account <id> [--data-dir <folder>]\n       warden unhook [--data-dir <folder>]"
+            "usage: warden route [--account <id>] [--data-dir <folder>]\n       warden refresh [--if-stale] [--account <id>] [--data-dir <folder>]\n       warden event --account <id> [--data-dir <folder>]\n       warden guard [--account <id>] [--data-dir <folder>]\n       warden unhook [--data-dir <folder>]"
         );
         return ExitCode::from(2);
     };
@@ -429,7 +482,8 @@ fn main() -> ExitCode {
     let home = match &cmd {
         Command::Route { home, .. }
         | Command::Refresh { home, .. }
-        | Command::Unhook { home, .. } => home.clone(),
+        | Command::Unhook { home, .. }
+        | Command::Guard { home, .. } => home.clone(),
         Command::Event { .. } => None,
     };
     #[cfg(not(debug_assertions))]
@@ -437,11 +491,17 @@ fn main() -> ExitCode {
     let (Command::Route { data_dir, .. }
     | Command::Refresh { data_dir, .. }
     | Command::Event { data_dir, .. }
-    | Command::Unhook { data_dir, .. }) = &cmd;
-    let Some(data_dir) = data_dir
+    | Command::Unhook { data_dir, .. }
+    | Command::Guard { data_dir, .. }) = &cmd;
+    let data_dir = data_dir
         .clone()
-        .or_else(warden_core::store::default_data_dir)
-    else {
+        .or_else(warden_core::store::default_data_dir);
+    if matches!(cmd, Command::Guard { .. }) {
+        // Without a data folder the guard still refuses; it only cannot name an account.
+        guard(data_dir.as_deref(), home.as_deref());
+        return ExitCode::SUCCESS;
+    }
+    let Some(data_dir) = data_dir else {
         if matches!(cmd, Command::Unhook { .. }) {
             return ExitCode::FAILURE;
         }
@@ -465,6 +525,7 @@ fn main() -> ExitCode {
             send_event(account, &data_dir);
             ExitCode::SUCCESS
         }
+        Command::Guard { .. } => ExitCode::SUCCESS,
     }
 }
 
@@ -523,6 +584,21 @@ mod tests {
                 data_dir: Some("D".into())
             })
         );
+        // The guard takes the account its hook names, and needs none.
+        for args in [
+            &["guard", "--account", "main", "--data-dir", "D"][..],
+            &["guard", "--data-dir", "D"][..],
+        ] {
+            assert_eq!(
+                parse(&s(args)),
+                Some(Command::Guard {
+                    #[cfg(debug_assertions)]
+                    home: None,
+                    data_dir: Some("D".into())
+                })
+            );
+        }
+        assert_eq!(parse(&s(&["guard", "--if-stale"])), None);
         // The status hook names its account.
         assert_eq!(parse(&s(&["event"])), None);
         assert_eq!(parse(&s(&["route", "--if-stale"])), None);
@@ -557,8 +633,8 @@ mod tests {
     }
 
     #[test]
-    fn home_is_only_a_debug_route_refresh_and_unhook_option() {
-        for command in ["route", "refresh", "unhook"] {
+    fn home_is_only_a_debug_route_refresh_unhook_and_guard_option() {
+        for command in ["route", "refresh", "unhook", "guard"] {
             let parsed = parse(&s(&[command, "--home", "fixture-home"]));
             #[cfg(debug_assertions)]
             assert!(matches!(
@@ -567,6 +643,7 @@ mod tests {
                     Command::Route { home: Some(_), .. }
                         | Command::Refresh { home: Some(_), .. }
                         | Command::Unhook { home: Some(_), .. }
+                        | Command::Guard { home: Some(_), .. }
                 )
             ));
             #[cfg(not(debug_assertions))]

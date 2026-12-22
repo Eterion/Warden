@@ -1,4 +1,4 @@
-//! Rule: the status hook's prompts and tool inputs are never kept.
+//! Rule: the hooks' prompts, tool inputs and commands are never kept (the status hook's events, the guard's commands).
 //!
 //! Put [`canary_text`] in an event's prompt and tool input, send the events, then pass everything Warden gives back
 //! or writes (API responses, the log, saved files) to [`assert_not_kept`].
@@ -21,7 +21,7 @@ pub fn assert_not_kept(place: &str, haystack: &str, canary: &str) {
     let piece: String = marker.chars().take(8).collect();
     assert!(
         !haystack.contains(&piece),
-        "rule broken: a prompt or tool input from the status hook appears in {place}"
+        "rule broken: a prompt or tool input from a hook appears in {place}"
     );
 }
 

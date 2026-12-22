@@ -2,7 +2,9 @@
 //!
 //! - The routing hook: one group of two command handlers on `UserPromptSubmit`: `warden route`, whose output reaches
 //!   the model, and `warden refresh --if-stale` as an async handler (the CLI does not wait for it), which reads usage
-//!   again when the saved readings are old.
+//!   again when the saved readings are old. In a Claude account (main), a second group on `PreToolUse` for Bash,
+//!   PowerShell and Monitor runs `warden guard`, which refuses a command that would start `codex` on the Codex app's
+//!   folder ([`crate::guard`]).
 //! - The status hook: one async `warden event` handler on each session event ([`status_events`]), which keeps only
 //!   what [`crate::pipe::HookEvent`] keeps and sends it to the core over the per-user pipe.
 //!
@@ -32,6 +34,11 @@ pub const ROUTE_EVENT: &str = "UserPromptSubmit";
 pub const ROUTE_TIMEOUT_SEC: u64 = 10;
 /// Seconds the CLIs give the background refresh (one usage request per account).
 pub const REFRESH_TIMEOUT_SEC: u64 = 60;
+/// The hook event the guard runs on, and the tools it runs for (its group's matcher).
+pub const GUARD_EVENT: &str = "PreToolUse";
+pub const GUARD_MATCHER: &str = "Bash|PowerShell|Monitor";
+/// Seconds Claude Code gives `warden guard` before giving up on it (and running the command).
+pub const GUARD_TIMEOUT_SEC: u64 = 10;
 /// Seconds the CLIs give the status hook (`warden event` itself gives up after one); it runs in the background.
 pub const STATUS_TIMEOUT_SEC: u64 = 5;
 /// The first Claude Code that runs a hook's program directly (`args`, the exec form): 2.1.139. On an older Claude
@@ -75,7 +82,11 @@ const CLAUDE_SETTINGS: &str = "settings.json";
 const CODEX_HOOKS: &str = "hooks.json";
 const CODEX_CONFIG: &str = "config.toml";
 /// The parts of a hook's command line that mark it as one of the routing hook's handlers.
-const MARKS: [&str; 2] = [" route --account ", " refresh --if-stale "];
+const MARKS: [&str; 3] = [
+    " route --account ",
+    " refresh --if-stale ",
+    " guard --account ",
+];
 /// The part of a hook's command line that marks it as the status hook.
 const STATUS_MARK: &str = " event --account ";
 /// The part of an earlier build's status hook (`curl` to the local server), still recognised so it can be repaired
@@ -245,7 +256,7 @@ fn handler(
             #[cfg(debug_assertions)]
             if sub
                 .first()
-                .is_some_and(|s| matches!(*s, "route" | "refresh"))
+                .is_some_and(|s| matches!(*s, "route" | "refresh" | "guard"))
                 && let Some(home) = &tool.home
             {
                 args.extend(["--home".into(), home.to_string_lossy().into_owned()]);
@@ -271,7 +282,7 @@ fn handler(
             #[cfg(debug_assertions)]
             let line = if sub
                 .first()
-                .is_some_and(|s| matches!(*s, "route" | "refresh"))
+                .is_some_and(|s| matches!(*s, "route" | "refresh" | "guard"))
                 && let Some(home) = &tool.home
             {
                 format!("{line} --home {}", q(home))
@@ -311,6 +322,21 @@ pub fn handlers(provider: Provider, tool: &HookTool, account_id: &str) -> [Handl
     ]
 }
 
+/// The guard's handler for an account: `warden guard`, which Claude Code waits for before running a command. Claude
+/// only: `None` for Codex, whose tool input it does not read.
+pub fn guard_handler(provider: Provider, tool: &HookTool, account_id: &str) -> Option<Handler> {
+    (provider == Provider::Claude).then(|| {
+        handler(
+            provider,
+            tool,
+            &["guard"],
+            account_id,
+            GUARD_TIMEOUT_SEC,
+            false,
+        )
+    })
+}
+
 /// The status hook's handler for an account: `warden event` in the background, with a short timeout.
 pub fn status_handler(provider: Provider, tool: &HookTool, account_id: &str) -> Handler {
     handler(
@@ -343,18 +369,32 @@ fn is_ours(line: &str) -> bool {
     is_route(line) || is_status(line)
 }
 
-/// The groups to write for the hooks wanted: each event with its handlers, in order.
-fn groups(provider: Provider, want: &Want, account_id: &str) -> Vec<(&'static str, Vec<Handler>)> {
+/// One hook group to write: its event, its matcher (the tools a tool event's group runs for) and its handlers.
+type Group = (&'static str, Option<&'static str>, Vec<Handler>);
+
+/// The groups to write for the hooks wanted, in order.
+fn groups(provider: Provider, want: &Want, account_id: &str) -> Vec<Group> {
     let mut out = Vec::new();
     let Some(tool) = &want.tool else {
         return out;
     };
     if want.route {
-        out.push((ROUTE_EVENT, handlers(provider, tool, account_id).to_vec()));
+        out.push((
+            ROUTE_EVENT,
+            None,
+            handlers(provider, tool, account_id).to_vec(),
+        ));
+        if let Some(guard) = guard_handler(provider, tool, account_id) {
+            out.push((GUARD_EVENT, Some(GUARD_MATCHER), vec![guard]));
+        }
     }
     if want.status {
         for event in status_events(provider) {
-            out.push((*event, vec![status_handler(provider, tool, account_id)]));
+            out.push((
+                *event,
+                None,
+                vec![status_handler(provider, tool, account_id)],
+            ));
         }
     }
     out
@@ -614,7 +654,12 @@ fn strip_json(root: &mut Value) -> bool {
 
 /// Adds a hook as a group of its own at the end of the event's list (so the user's own groups keep their places,
 /// which Codex's trust keys depend on). Returns the group's index.
-fn add_json(root: &mut Value, event: &str, handlers: &[Handler]) -> io::Result<usize> {
+fn add_json(
+    root: &mut Value,
+    event: &str,
+    matcher: Option<&str>,
+    handlers: &[Handler],
+) -> io::Result<usize> {
     let bad = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -646,13 +691,18 @@ fn add_json(root: &mut Value, event: &str, handlers: &[Handler]) -> io::Result<u
             v
         })
         .collect();
-    groups.push(serde_json::json!({ "hooks": list }));
+    groups.push(match matcher {
+        Some(m) => serde_json::json!({ "matcher": m, "hooks": list }),
+        None => serde_json::json!({ "hooks": list }),
+    });
     Ok(groups.len() - 1)
 }
 
-/// A handler in a JSON hook file: its event, the handler as written there, and its group and handler index.
+/// A handler in a JSON hook file: its event, its group's matcher, the handler as written there, and its group and
+/// handler index.
 struct Found {
     event: String,
+    matcher: Option<String>,
     handler: Handler,
     group: usize,
     index: usize,
@@ -679,6 +729,7 @@ fn every_handler(root: &Value) -> Vec<(Found, Value)> {
                     found.push((
                         Found {
                             event: event.clone(),
+                            matcher: g.get("matcher").and_then(Value::as_str).map(str::to_owned),
                             handler,
                             group: gi,
                             index: hi,
@@ -714,7 +765,7 @@ fn strip_json_text(text: &str) -> io::Result<Option<String>> {
 fn install_json(
     ledger: &mut Ledger,
     path: &Path,
-    groups: &[(&'static str, Vec<Handler>)],
+    groups: &[Group],
 ) -> io::Result<(Vec<usize>, Value, Value)> {
     let current = read_text(path)?;
     let mut v = parse_json(current.as_deref())?;
@@ -725,7 +776,7 @@ fn install_json(
         .transpose()?;
     let indexes = groups
         .iter()
-        .map(|(event, handlers)| add_json(&mut v, event, handlers))
+        .map(|(event, matcher, handlers)| add_json(&mut v, event, *matcher, handlers))
         .collect::<io::Result<Vec<usize>>>()?;
     let new = to_text(&v, current.as_deref())?;
     write_ours(ledger, path, current.as_deref(), stripped, new)?;
@@ -1084,7 +1135,7 @@ fn sync_once(
         let (indexes, before, after) = install_json(&mut ledger, &hooks_file, &groups)?;
         if let Some(config) = config {
             let mut entries: Vec<(String, String)> = Vec::new();
-            for ((event, handlers), group) in groups.iter().zip(indexes) {
+            for ((event, _, handlers), group) in groups.iter().zip(indexes) {
                 for (hi, h) in handlers.iter().enumerate() {
                     let hash = codex_trusted_hash(event, h);
                     for k in trust_keys(&hooks_file, event, group, hi) {
@@ -1146,15 +1197,31 @@ fn remove(provider: Provider, folder: &Path, account_id: &str, data_dir: &Path) 
     result
 }
 
-/// What this Warden writes as an account's hooks: `ours`'s tool, both hooks.
-fn expected(provider: Provider, ours: &Want, account_id: &str) -> (Vec<Handler>, Option<Handler>) {
+/// One of the routing hook's handlers as Warden writes it: its event, its group's matcher and the handler.
+type Placed = (&'static str, Option<&'static str>, Handler);
+
+/// What this Warden writes as an account's hooks: `ours`'s tool, the routing hook's handlers each with its event and
+/// matcher, and the status hook's handler.
+fn expected(provider: Provider, ours: &Want, account_id: &str) -> (Vec<Placed>, Option<Handler>) {
     match &ours.tool {
-        Some(tool) => (
-            handlers(provider, tool, account_id).to_vec(),
-            Some(status_handler(provider, tool, account_id)),
-        ),
+        Some(tool) => {
+            let mut route: Vec<Placed> = handlers(provider, tool, account_id)
+                .into_iter()
+                .map(|h| (ROUTE_EVENT, None, h))
+                .collect();
+            route.extend(
+                guard_handler(provider, tool, account_id)
+                    .map(|h| (GUARD_EVENT, Some(GUARD_MATCHER), h)),
+            );
+            (route, Some(status_handler(provider, tool, account_id)))
+        }
         None => (Vec::new(), None),
     }
+}
+
+/// Whether a handler found in the file is one Warden writes, in its place (event and matcher).
+fn placed(f: &Found, want: &Placed) -> bool {
+    f.event == want.0 && f.matcher.as_deref() == want.1 && f.handler == want.2
 }
 
 /// Where the account's hooks stand, read from its files. The routing hook is installed when both its handlers are
@@ -1199,12 +1266,12 @@ pub fn setup(provider: Provider, folder: &Path, account_id: &str, ours: &Want) -
     let (route_want, status_want) = expected(provider, ours, account_id);
     let route: Vec<&Found> = found
         .iter()
-        .filter(|f| f.event == ROUTE_EVENT && is_route(&f.handler.line()))
+        .filter(|f| is_route(&f.handler.line()))
         .collect();
     let route_complete = !route_want.is_empty()
         && route_want
             .iter()
-            .all(|h| route.iter().any(|f| f.handler == *h));
+            .all(|w| route.iter().any(|f| placed(f, w)));
     let status: Vec<&Found> = found
         .iter()
         .filter(|f| is_status(&f.handler.line()))
@@ -1222,7 +1289,8 @@ pub fn setup(provider: Provider, folder: &Path, account_id: &str, ours: &Want) -
 
 /// Which of Warden's own hooks in an account's files are outdated: written by an earlier build (another
 /// `warden.exe` or data folder, another form or flags, `curl` for the status hook) rather than as this Warden writes
-/// them now. `(routing, status)`; Warden repairs a hook that is outdated and switched on.
+/// them now, or an earlier build's routing hook without one of today's handlers (the guard). `(routing, status)`;
+/// Warden repairs a hook that is outdated and switched on.
 pub fn outdated(provider: Provider, folder: &Path, account_id: &str, ours: &Want) -> (bool, bool) {
     let (hooks_file, _) = files(provider, folder);
     let Some(v) = read_text(&hooks_file)
@@ -1233,15 +1301,22 @@ pub fn outdated(provider: Provider, folder: &Path, account_id: &str, ours: &Want
         return (false, false);
     };
     let (route_want, status_want) = expected(provider, ours, account_id);
+    let found = find_json(&v);
     let mut out = (false, false);
-    for f in find_json(&v) {
+    let mut any_route = false;
+    for f in &found {
         let line = f.handler.line();
         if is_route(&line) {
-            out.0 |= !(f.event == ROUTE_EVENT && route_want.contains(&f.handler));
+            any_route = true;
+            out.0 |= !route_want.iter().any(|w| placed(f, w));
         } else if is_status(&line) {
             out.1 |= status_want.as_ref() != Some(&f.handler);
         }
     }
+    out.0 |= any_route
+        && !route_want
+            .iter()
+            .all(|w| found.iter().any(|f| placed(f, w)));
     out
 }
 

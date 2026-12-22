@@ -759,6 +759,12 @@ fn codex_for_claude<'a>(settings: &'a Settings, decision: &Decision) -> Option<&
         .or_else(|| runnable.first().copied())
 }
 
+/// The Codex account Warden's advice gives a delegated Claude run as `CODEX_HOME` now ([`codex_for_claude`]), which
+/// `warden guard`'s refusal names.
+pub fn codex_account(settings: &Settings, readings: &Readings, now: i64) -> Option<AccountConfig> {
+    codex_for_claude(settings, &decide(settings, readings, now)).cloned()
+}
+
 pub fn readings_are_stale(settings: &Settings, readings: &Readings, now: i64) -> bool {
     let limit = (i64::from(settings.usage_interval_min) + 1) * 60_000;
     readings
@@ -786,7 +792,7 @@ impl Shell {
 
     /// A literal string in this shell: single quotes, which keep backslashes and spaces as they are. PowerShell takes
     /// its typographic single quotes as quotes too, so there a quote of any kind inside is doubled.
-    fn literal(self, s: &str) -> String {
+    pub(crate) fn literal(self, s: &str) -> String {
         match self {
             Shell::Bash => format!("'{}'", s.replace('\'', "'\\''")),
             Shell::PowerShell => {

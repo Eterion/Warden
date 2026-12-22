@@ -746,6 +746,134 @@ fn quoting_follows_each_shell_s_rules() {
 }
 
 #[test]
+fn assignments_and_exports_are_read_as_each_shell_reads_them() {
+    let f = fx("guard-assign");
+    let w = f.warden.as_str();
+    let spaced = f.home.join(".warden").join("codex work");
+    std::fs::create_dir_all(&spaced).expect("mkdir");
+    let spaced = spaced.to_string_lossy().into_owned();
+    let cases: Vec<(Dialect, String, Option<&str>, Option<Refusal>)> = vec![
+        // PowerShell runs the command on an assignment's right, CODEX_HOME's too.
+        (
+            PowerShell,
+            s("$env:CODEX_HOME = codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            s("$env:CODEX_HOME = & 'codex.exe' exec"),
+            None,
+            NO_HOME,
+        ),
+        (PowerShell, s("$env:CODEX_HOME=codex exec"), Some(w), None),
+        (
+            PowerShell,
+            format!("$env:CODEX_HOME = '{w}'; codex exec"),
+            None,
+            None,
+        ),
+        (PowerShell, s("$env:CODEX_HOME; codex exec"), None, NO_HOME),
+        // Bash's `export -n` and `declare +x` keep a shell variable only.
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}'; export -n CODEX_HOME; codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}'; export -n CODEX_HOME; export CODEX_HOME; codex exec"),
+            None,
+            None,
+        ),
+        (
+            Bash,
+            s("export -n CODEX_HOME; codex exec"),
+            Some(w),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            s("export -n CODEX_HOME; export CODEX_HOME; codex exec"),
+            Some(w),
+            None,
+        ),
+        (
+            Bash,
+            s("declare +x CODEX_HOME; codex exec"),
+            Some(w),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("export -n CODEX_HOME='{w}'; codex exec"),
+            None,
+            NO_HOME,
+        ),
+        (
+            Bash,
+            s("export -n CODEX_HOME; CODEX_HOME=x; codex exec"),
+            Some(w),
+            NO_HOME,
+        ),
+        // cmd's `set` takes the rest of the statement as one assignment.
+        (
+            Cmd,
+            format!("set OTHER=x CODEX_HOME={w}& codex exec hi"),
+            None,
+            NO_HOME,
+        ),
+        (
+            Cmd,
+            format!("set CODEX_HOME={spaced}&& codex exec"),
+            None,
+            None,
+        ),
+        (
+            Cmd,
+            format!("set \"CODEX_HOME={spaced}\" && codex exec"),
+            None,
+            None,
+        ),
+        (Cmd, s("set CODEX_HOME =x&& codex exec"), Some(w), None),
+        (
+            Cmd,
+            s("set /p CODEX_HOME=Folder? && codex exec"),
+            None,
+            None,
+        ),
+        (
+            Bash,
+            format!("cmd /c \"set OTHER=x CODEX_HOME={w}& codex exec hi\""),
+            None,
+            NO_HOME,
+        ),
+        // PowerShell's `&` calls a quoted wrapper or shell.
+        (PowerShell, s("& 'env.exe' codex exec hi"), None, NO_HOME),
+        (
+            PowerShell,
+            s("& 'bash.exe' -c 'codex exec hi'"),
+            None,
+            NO_HOME,
+        ),
+        (
+            PowerShell,
+            format!("& 'env.exe' 'CODEX_HOME={w}' codex exec"),
+            None,
+            None,
+        ),
+    ];
+    for (dialect, command, inherited, want) in cases {
+        assert_eq!(
+            f.check(dialect, &command, inherited),
+            want,
+            "{dialect:?}: {command} (inherited {inherited:?})"
+        );
+    }
+}
+
+#[test]
 fn deep_nesting_and_long_input_end_quickly_without_failing() {
     let f = fx("guard-limits");
     let deep = format!("{}codex exec{}", "$(".repeat(100_000), ")".repeat(100_000));

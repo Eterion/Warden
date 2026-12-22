@@ -385,35 +385,21 @@ fn analyse(
         return;
     };
     if dialect == Dialect::PowerShell {
-        // `$env:CODEX_HOME = value`, `$env:CODEX_HOME='value'`.
-        // The variable and the `=` must be outside quotes: `'$env:CODEX_HOME=x'` is only a string.
-        if let Some((name, after)) = ps_env(&first.text)
-            && is_codex_home(name)
-            && first.bare >= first.text.len() - after.len() + usize::from(after.starts_with('='))
-            && !words.get(i + 1).is_some_and(|w| w.text == "=" && w.quoted)
-        {
-            let value = match after.strip_prefix('=') {
-                Some(v) if !v.is_empty() || words.get(i + 1).is_none() => Some(v.to_owned()),
-                Some(_) => words.get(i + 1).map(|w| w.text.clone()),
-                None if after.is_empty() && words.get(i + 1).is_some_and(|w| w.text == "=") => {
-                    Some(
-                        words
-                            .get(i + 2)
-                            .map_or_else(String::new, |w| w.text.clone()),
-                    )
-                }
-                None => None,
-            };
-            if let Some(value) = value {
-                vars.env = classify(&value, env);
-            }
-            return;
-        }
-        // `$result = command`: the command on the right runs.
+        // `$result = command`: the command on the right runs first, on the environment as it was. For
+        // `$env:CODEX_HOME = value` (`$env:CODEX_HOME='value'`), the value is then CODEX_HOME's. A quoted
+        // `'$env:CODEX_HOME=x'` is only a string.
+        let home = ps_env(&first.text).is_some_and(|(name, _)| is_codex_home(name));
         if let Some(rest) = ps_assignment(&words[i..]) {
             if depth + 1 < MAX_DEPTH {
                 analyse(&rest, dialect, vars, env, refusal, depth + 1);
             }
+            if home {
+                vars.env = classify(rest.first().map_or("", |w| w.text.as_str()), env);
+            }
+            return;
+        }
+        if home {
+            // Only read.
             return;
         }
     }
@@ -423,8 +409,9 @@ fn analyse(
 /// PowerShell's `$name = ...` (also `[type]$name`, `+=` and the like, `$name=...` in one word): what is on the right,
 /// which PowerShell runs as a command.
 fn ps_assignment(words: &[Word]) -> Option<Vec<Word>> {
+    // The variable and the operator are outside quotes; the value may be quoted (`$x='y'`).
     let first = words.first()?;
-    if first.quoted || !(first.text.starts_with('$') || first.text.starts_with('[')) {
+    if first.bare == 0 || !(first.text.starts_with('$') || first.text.starts_with('[')) {
         return None;
     }
     for (k, w) in words.iter().enumerate().take(3) {
@@ -433,6 +420,9 @@ fn ps_assignment(words: &[Word]) -> Option<Vec<Word>> {
             "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "??="
         ) && !w.quoted
         {
+            if words[..k].iter().any(|w| w.quoted) {
+                return None;
+            }
             return Some(words[k + 1..].to_vec());
         }
         if let Some(eq) = w.text.find('=') {
@@ -567,17 +557,17 @@ fn program(
             return;
         };
         let name = program_name(&w.text);
-        // Bash finds a program whatever its quotes (`'env'`); in PowerShell a quoted word is a string, and in cmd a
-        // quoted name is not a built-in.
+        // Bash finds a program whatever its quotes (`'env'`); in PowerShell a quoted word is a string unless `&`
+        // calls it (`& 'env.exe'`), and in cmd a quoted name is not a built-in.
         let name = if dialect == Dialect::PowerShell && name == "start" {
             // PowerShell's alias for `Start-Process`.
             "start-process".to_owned()
         } else {
             name
         };
-        let Some((positionals, takes_value)) =
-            wrapper(&name).filter(|_| dialect == Dialect::Bash || !w.quoted)
-        else {
+        let Some((positionals, takes_value)) = wrapper(&name).filter(|_| {
+            dialect == Dialect::Bash || !w.quoted || (dialect == Dialect::PowerShell && called)
+        }) else {
             break;
         };
         called = true;
@@ -656,24 +646,37 @@ fn program(
             }
         }
         ("export" | "declare" | "typeset", Dialect::Bash) => {
-            let exports = name == "export"
-                || args
-                    .iter()
-                    .any(|w| w.text.starts_with('-') && w.text.contains('x'));
+            // `export`, `declare -x`: in the environment; `export -n`, `declare +x`: a shell variable only.
+            let mut exports = name == "export";
+            let mut unexports = false;
+            for w in args {
+                if let Some(flags) = w.text.strip_prefix('-').filter(|f| !f.is_empty()) {
+                    exports |= flags.contains('x');
+                    unexports |= name == "export" && flags.contains('n');
+                } else if let Some(flags) = w.text.strip_prefix('+') {
+                    unexports |= flags.contains('x');
+                }
+            }
             for w in args {
                 if let Some((n, value)) = assignment(w) {
                     if is_codex_home(n) {
                         let home = classify(value, env);
                         vars.shell = Some(home);
-                        if exports {
+                        if unexports {
+                            vars.env = Home::Unset;
+                        } else if exports {
                             vars.env = home;
                         }
                     }
-                } else if name == "export"
-                    && is_codex_home(&w.text)
-                    && let Some(home) = vars.shell
-                {
-                    vars.env = home;
+                } else if is_codex_home(&w.text) {
+                    if unexports {
+                        if vars.shell.is_none() && vars.env != Home::Unset {
+                            vars.shell = Some(vars.env);
+                        }
+                        vars.env = Home::Unset;
+                    } else if exports && let Some(home) = vars.shell {
+                        vars.env = home;
+                    }
                 }
             }
         }
@@ -684,10 +687,22 @@ fn program(
             }
         }
         ("set", Dialect::Cmd) => {
-            for (n, value) in args.iter().filter_map(loose_assignment) {
-                if is_codex_home(n) {
-                    vars.env = classify(value, env);
-                }
+            // cmd's `set` takes the rest of the statement as one assignment: the name up to the first `=` (spaces
+            // and all), the value after it. With `/a` or `/p` the value is worked out or typed in: not known.
+            let flagged = args.first().is_some_and(|w| w.text.starts_with('/'));
+            let text = args[usize::from(flagged)..]
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if let Some((n, value)) = text.split_once('=')
+                && is_codex_home(n)
+            {
+                vars.env = if flagged {
+                    Home::Other
+                } else {
+                    classify(value, env)
+                };
             }
         }
         ("remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir", Dialect::PowerShell) => {

@@ -55,6 +55,8 @@ struct Core {
     data_dir: PathBuf,
     /// The window's place as it moves and changes size, saved when it closes and when Warden quits.
     place: std::sync::Mutex<Option<Place>>,
+    /// `--behind`: the window opens under every other window without taking focus, and draws even while covered.
+    behind: bool,
 }
 
 /// What the page may ask of Tauri: its window's controls, the folder picker and Quit. Only the app's own page (the
@@ -295,6 +297,12 @@ pub fn open_window(handle: &AppHandle) {
         &screens,
     )
     .map(|p| window_state::opening(p, &screens));
+    // Chromium treats a covered window as hidden, which would pause the page; `--behind` keeps it drawing.
+    let disabled = if core.behind {
+        "msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion"
+    } else {
+        "msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+    };
     let built = WebviewWindowBuilder::new(handle, WINDOW, WebviewUrl::CustomProtocol(own.clone()))
         .title("Warden")
         .inner_size(1280.0, 800.0)
@@ -302,15 +310,17 @@ pub fn open_window(handle: &AppHandle) {
         .center()
         // Shown once it is in its place, so it does not jump.
         .visible(saved.is_none())
+        .focused(!core.behind)
+        .always_on_bottom(core.behind)
         .decorations(false)
         .data_directory(core.webview_dir.clone())
         // This replaces the defaults from wry 0.55.1 (including autoplay). Recheck them when upgrading wry.
         // WebView2 appends WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS but it cannot undo a switch already supplied.
         // A GPU raster comparison needs a build without --disable-gpu-rasterization here.
         // Raster on the CPU to avoid large GPU raster caches while keeping GPU compositing.
-        .additional_browser_args(concat!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection ",
-            "--autoplay-policy=no-user-gesture-required --disable-gpu-rasterization"
+        .additional_browser_args(&format!(
+            "--disable-features={disabled} \
+             --autoplay-policy=no-user-gesture-required --disable-gpu-rasterization"
         ))
         // The window shows only Warden's own page; links elsewhere and new windows are refused.
         .on_navigation(move |url| url.origin() == own.origin())
@@ -331,7 +341,9 @@ pub fn open_window(handle: &AppHandle) {
             let _ = window.maximize();
         }
         let _ = window.show();
-        let _ = window.set_focus();
+        if !core.behind {
+            let _ = window.set_focus();
+        }
     }
     *lock_place(&core) = saved;
     follow_place(handle, &window);
@@ -592,6 +604,7 @@ fn start_app(
         webview_dir,
         data_dir: place_dir,
         place: std::sync::Mutex::new(None),
+        behind: args.behind,
     });
 
     if self_update {

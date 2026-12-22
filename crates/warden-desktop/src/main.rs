@@ -27,6 +27,9 @@ pub struct Args {
     pub ui_dir: Option<PathBuf>,
     /// Started by Windows at sign-in: with Keep running in the tray on, start in the tray without a window.
     pub autostart: bool,
+    /// The window opens behind the other windows without taking focus, and draws as if it were seen: the budgets'
+    /// windows measure what an open window costs without covering the user's work.
+    pub behind: bool,
     #[cfg(debug_assertions)]
     pub no_hooks: bool,
     #[cfg(debug_assertions)]
@@ -84,6 +87,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         data_dir: None,
         ui_dir: None,
         autostart: false,
+        behind: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -96,6 +100,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--data-dir" => out.data_dir = Some(PathBuf::from(value()?)),
             "--ui-dir" => out.ui_dir = Some(PathBuf::from(value()?)),
             autostart::AUTOSTART_ARG => out.autostart = true,
+            "--behind" => out.behind = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -134,7 +139,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "warden-desktop: {e}\nusage: warden-desktop [--data-dir <folder>] [--ui-dir <folder>] [--autostart]"
+                "warden-desktop: {e}\nusage: warden-desktop [--data-dir <folder>] [--ui-dir <folder>] [--autostart] [--behind]"
             );
             return ExitCode::from(2);
         }
@@ -203,6 +208,7 @@ mod tests {
                 data_dir: None,
                 ui_dir: None,
                 autostart: false,
+                behind: false,
             })
         );
         assert_eq!(
@@ -215,8 +221,10 @@ mod tests {
                 data_dir: Some("d".into()),
                 ui_dir: Some("u".into()),
                 autostart: true,
+                behind: false,
             })
         );
+        assert_eq!(a(&["--behind"]).map(|x| x.behind), Ok(true));
         assert!(a(&["--what"]).is_err());
         // The desktop app has no port.
         assert_eq!(
@@ -234,6 +242,8 @@ mod tests {
         };
         assert!(a(&[]).is_empty());
         assert!(a(&["--autostart"]).is_empty());
+        // The budgets' window behind the others is not one Windows should start.
+        assert!(a(&["--behind"]).is_empty());
         let dir = std::env::temp_dir().join("other warden");
         let got = a(&["--data-dir", &dir.to_string_lossy()]);
         assert_eq!(got, ["--data-dir", &dir.to_string_lossy()]);
@@ -325,6 +335,7 @@ mod tests {
             data_dir: Some("relative data".into()),
             ui_dir: Some("relative ui".into()),
             autostart: true,
+            behind: false,
         };
         let cwd = std::env::current_dir().expect("cwd");
         assert_eq!(
@@ -349,6 +360,7 @@ mod tests {
             data_dir: Some(dir.clone()),
             ui_dir: Some(dir.join("ui")),
             autostart: false,
+            behind: false,
         };
         let mut again = args.options();
         again.push(autostart::AUTOSTART_ARG.to_owned());

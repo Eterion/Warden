@@ -512,7 +512,9 @@ function closeWindow(pid: number): void {
 function inWindow(pid: number, steps: string[], done: string): void {
   const script = [
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
-    'Add-Type -Namespace W -Name U -MemberDefinition \'public delegate bool P(System.IntPtr h, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P f, System.IntPtr l); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);\'',
+    'Add-Type -Namespace W -Name U -MemberDefinition \'public delegate bool P(System.IntPtr h, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P f, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumChildWindows(System.IntPtr w, P f, System.IntPtr l); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; } [DllImport("user32.dll")] public static extern bool ScreenToClient(System.IntPtr h, ref PT p); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();\'',
+    // Screen and client coordinates alike in physical pixels, for a posted click.
+    '[void][W.U]::SetProcessDPIAware()',
     `$target = ${pid}; $script:win = [IntPtr]::Zero`,
     '[W.U]::EnumWindows({ param($h, $l) $p = 0; [void][W.U]::GetWindowThreadProcessId($h, [ref]$p); $t = New-Object System.Text.StringBuilder 64; [void][W.U]::GetWindowText($h, $t, 64); if ($p -eq $target -and $t.ToString() -eq "Warden") { $script:win = $h }; $true }, [IntPtr]::Zero) | Out-Null',
     'if ($script:win -eq [IntPtr]::Zero) { throw "the desktop window was not found" }',
@@ -543,14 +545,22 @@ function waitForMemoryCard(pid: number): void {
   );
 }
 
-/** Opens the window's Memory page as a user would: its sidebar link, invoked; then waits for the page's chart. */
+/**
+ * Opens the window's Memory page as a user would: a click on its sidebar link, then waits for the page's chart. The click
+ * is posted to the page's own window, not UI Automation's Invoke: Invoke lets the window it clicks take the foreground,
+ * and the window opened `--behind` must not take the user's focus.
+ */
 function openMemoryPage(pid: number): void {
   inWindow(
     pid,
     [
       '$link = $null; for ($i = 0; $i -lt 60 -and -not $link; $i++) { $link = $root.FindFirst($T, (New-Object System.Windows.Automation.AndCondition((& $named "Memory"), (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Hyperlink))))); if (-not $link) { Start-Sleep -Milliseconds 500 } }',
       'if (-not $link) { throw "the sidebar link to the Memory page was not found" }',
-      '$link.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()',
+      '$script:page = [IntPtr]::Zero; [W.U]::EnumChildWindows($script:win, { param($h, $l) $c = New-Object System.Text.StringBuilder 64; [void][W.U]::GetClassName($h, $c, 64); if ($c.ToString() -eq "Chrome_RenderWidgetHostHWND") { $script:page = $h }; $true }, [IntPtr]::Zero) | Out-Null',
+      'if ($script:page -eq [IntPtr]::Zero) { throw "the window has no Chrome_RenderWidgetHostHWND to click" }',
+      '$r = $link.Current.BoundingRectangle; $pt = New-Object W.U+PT; $pt.X = [int]($r.X + $r.Width / 2); $pt.Y = [int]($r.Y + $r.Height / 2); [void][W.U]::ScreenToClient($script:page, [ref]$pt); $at = [IntPtr](($pt.Y -shl 16) -bor ($pt.X -band 0xFFFF))',
+      // The pointer moves there, then the left button goes down (MK_LBUTTON) and up.
+      '[void][W.U]::PostMessage($script:page, 0x200, [IntPtr]::Zero, $at); [void][W.U]::PostMessage($script:page, 0x201, [IntPtr]1, $at); [void][W.U]::PostMessage($script:page, 0x202, [IntPtr]::Zero, $at)',
       '$chart = $null; for ($i = 0; $i -lt 60 -and -not $chart; $i++) { $chart = $root.FindFirst($T, (& $named "Memory over the day")); if (-not $chart) { Start-Sleep -Milliseconds 500 } }',
       'if (-not $chart) { throw "the Memory page did not show its chart" }',
       '"the Memory page"',
@@ -599,7 +609,8 @@ async function measureDesktop(): Promise<{
     mkdirSync(data, { recursive: true });
     writeFileSync(join(data, 'settings.json'), JSON.stringify({ ...settings, version: 2 }));
     prepare?.(data);
-    const child = spawn(exe, ['--data-dir', data, ...args], {
+    // Behind the other windows and without focus, so measuring never covers what the user is doing.
+    const child = spawn(exe, ['--data-dir', data, '--behind', ...args], {
       stdio: ['ignore', 'ignore', 'pipe'],
       env: scratchEnv(scratch),
     });

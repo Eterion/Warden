@@ -167,7 +167,10 @@ fn a_value_it_cannot_expand_is_let_through() {
 fn network_paths_are_never_opened() {
     let f = fx("guard-network");
     for path in [
-        r"\\example.com\share\.codex",
+        r"\\<server>\share\.codex",
+        r#""\\<server>\share\folder""#,
+        r" \\<server>\share ",
+        r"\??\UNC\<server>\share",
         "//example.com/share/.codex",
         r"\\?\UNC\example.com\share",
         r"\\.\pipe\codex",
@@ -465,6 +468,193 @@ fn text_that_only_mentions_codex_is_let_through() {
         ),
         NO_HOME
     );
+}
+
+#[test]
+fn pipelines_and_background_commands_keep_their_changes() {
+    let f = fx("guard-pipes");
+    let w = &f.warden;
+    f.all(&[
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}' | cat; codex exec hi"),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}' & codex exec hi"),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("{{ export CODEX_HOME='{w}'; }} | cat; codex exec"),
+            NO_HOME,
+        ),
+        (
+            Bash,
+            format!("{{ export CODEX_HOME='{w}'; }}; codex exec"),
+            None,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}'; echo x | codex exec"),
+            None,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}' &&\ncodex exec"),
+            None,
+        ),
+        (
+            Bash,
+            format!("export CODEX_HOME='{w}' || true; codex exec"),
+            None,
+        ),
+        (
+            Bash,
+            format!("cat x |\nexport CODEX_HOME='{w}'; codex exec"),
+            NO_HOME,
+        ),
+        (Bash, s("echo x | codex exec"), NO_HOME),
+        (Bash, s("echo x |& codex exec"), NO_HOME),
+        (
+            Cmd,
+            format!("set CODEX_HOME={w}| more & codex exec"),
+            NO_HOME,
+        ),
+        (Cmd, format!("(set CODEX_HOME={w}) && codex exec"), None),
+        (
+            PowerShell,
+            format!("($env:CODEX_HOME = '{w}'); codex exec"),
+            None,
+        ),
+        (
+            PowerShell,
+            format!("$env:CODEX_HOME = '{w}'; 'x' | codex exec"),
+            None,
+        ),
+    ]);
+    // A Bash subshell's changes stay inside it, a clear too.
+    assert_eq!(
+        f.check(
+            Bash,
+            &format!("export CODEX_HOME='{w}'; (unset CODEX_HOME); codex exec hi"),
+            None
+        ),
+        None
+    );
+    assert_eq!(
+        f.check(
+            Bash,
+            &format!("export CODEX_HOME='{w}'; (unset CODEX_HOME; codex exec hi)"),
+            None
+        ),
+        NO_HOME
+    );
+}
+
+#[test]
+fn redirections_are_not_part_of_the_command() {
+    let f = fx("guard-redirect");
+    let w = &f.warden;
+    f.all(&[
+        (Bash, s(">output.log codex exec hi"), NO_HOME),
+        (Bash, s("2>err.log codex exec"), NO_HOME),
+        (Bash, s("< in.txt codex exec"), NO_HOME),
+        (Bash, s("&>all.log codex exec"), NO_HOME),
+        (Bash, s("codex exec > out.log 2>&1"), NO_HOME),
+        (Bash, format!("CODEX_HOME='{w}' >out.log codex exec"), None),
+        (Bash, s("echo hi > codex"), None),
+        (Bash, s("echo hi >| codex"), None),
+        (Bash, s("cat < codex"), None),
+        (Bash, s("diff <(codex exec a) b"), NO_HOME),
+        (PowerShell, s("codex exec *> all.log"), NO_HOME),
+        (PowerShell, s("2>$null codex exec"), NO_HOME),
+        (PowerShell, s("Get-Date > codex"), None),
+        (Cmd, s("2>nul codex exec"), NO_HOME),
+    ]);
+}
+
+#[test]
+fn powershell_runs_what_an_assignment_s_right_side_names() {
+    let f = fx("guard-ps-assign");
+    let w = &f.warden;
+    f.all(&[
+        (PowerShell, s("$result = codex exec hi"), NO_HOME),
+        (PowerShell, s("$result=codex exec hi"), NO_HOME),
+        (PowerShell, s("[string]$out = codex exec"), NO_HOME),
+        (PowerShell, s("$log += codex exec"), NO_HOME),
+        (PowerShell, s("$env:OTHER = codex exec"), NO_HOME),
+        (PowerShell, s("$x = $y = codex exec"), NO_HOME),
+        (PowerShell, s("$x = 'codex'"), None),
+        (PowerShell, s("\"codex\" | Out-File names.txt"), None),
+        (PowerShell, s("& 'codex' exec"), NO_HOME),
+        (
+            PowerShell,
+            format!("$env:CODEX_HOME = '{w}'; $out = codex exec"),
+            None,
+        ),
+    ]);
+}
+
+#[test]
+fn env_and_wrapper_options_are_read() {
+    let f = fx("guard-env");
+    let w = f.warden.as_str();
+    let cases: Vec<(String, Option<&str>, Option<Refusal>)> = vec![
+        (s("env --unset=CODEX_HOME codex exec"), Some(w), NO_HOME),
+        (s("env -uCODEX_HOME codex exec"), Some(w), NO_HOME),
+        (s("env --unset CODEX_HOME codex exec"), Some(w), NO_HOME),
+        (s("env -iu OTHER codex exec"), Some(w), NO_HOME),
+        (s("env -u OTHER codex exec"), Some(w), None),
+        (s("env -C /tmp codex exec"), None, NO_HOME),
+        (
+            format!("env --chdir=/tmp CODEX_HOME='{w}' codex exec"),
+            None,
+            None,
+        ),
+        (s("env -S 'codex exec hi'"), None, NO_HOME),
+        (
+            format!("env -S \"CODEX_HOME='{w}' codex exec\""),
+            None,
+            None,
+        ),
+        (
+            s("env --split-string='-u CODEX_HOME codex'"),
+            Some(w),
+            NO_HOME,
+        ),
+        (s("env -- codex exec"), None, NO_HOME),
+        (s("nice -n 10 codex exec"), None, NO_HOME),
+        (s("timeout 60 codex exec"), None, NO_HOME),
+        (s("timeout -s KILL 60 codex exec"), None, NO_HOME),
+        (s("sudo -u someone codex exec"), None, NO_HOME),
+        (s("exec -a name codex exec"), None, NO_HOME),
+    ];
+    for (command, inherited, want) in cases {
+        assert_eq!(
+            f.check(Bash, &command, inherited),
+            want,
+            "{command} (inherited {inherited:?})"
+        );
+    }
+    assert_eq!(
+        f.check(PowerShell, "Start-Process -WorkingDirectory . codex", None),
+        NO_HOME
+    );
+}
+
+#[test]
+fn bash_c_reads_only_its_script() {
+    let f = fx("guard-bash-c");
+    f.all(&[
+        (Bash, s("bash -c 'echo \"$1\"' _ '; codex exec hi'"), None),
+        (Bash, s("bash -c 'codex exec' name arg"), NO_HOME),
+        (Bash, s("bash -o pipefail -c 'codex exec'"), NO_HOME),
+        (Bash, s("bash -c -- 'codex exec'"), NO_HOME),
+        (Bash, s("bash -c -e 'codex exec'"), NO_HOME),
+        (Bash, s("powershell -Command codex exec hi"), NO_HOME),
+    ]);
 }
 
 #[test]

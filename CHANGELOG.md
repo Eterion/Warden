@@ -2,6 +2,17 @@
 
 What changed in each Warden release, newest first.
 
+## 0.6.0
+
+### New
+
+- News, a new page in the sidebar: once a day Warden reads Claude's and Codex's official changelogs and shows what is worth your time, what you must do by a date, what else is new, your installed versions with the update command, and a few tips. The picks come from one short Claude run a day on one of your other accounts, only when something is new; without one, the page shows the plain changelog. The sidebar counts what is new since you last looked.
+- The Overview lists your own skills above Memory: each one's slash name and a line of what it is. Set the line with `short-description` under `metadata` in the skill's `SKILL.md`.
+
+### Fixes and improvements
+
+- The app is about an eighth smaller.
+
 ## 0.5.0
 
 ### New

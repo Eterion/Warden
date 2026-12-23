@@ -25,6 +25,7 @@ const WEEKDAY_TIME = new Intl.DateTimeFormat('en', {
   hourCycle: 'h23',
 });
 const DAY_MONTH = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short' });
+const DAY_LONG_MONTH_YEAR = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'long', year: 'numeric' });
 const DAY_MONTH_YEAR = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** "12:10" when it is today, "Fri 05:00" within the week, "14 Nov" further away. Local time, 24-hour. */
@@ -37,6 +38,36 @@ export function resetTime(at: number, now: number): string {
   const parts = DAY_MONTH.formatToParts(t);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
   return `${part('day')} ${part('month')}`;
+}
+
+/** "18 Dec", with the year when it is not this year's; `long` spells the month out ("16 February"). Local time. */
+export function dayText(at: number | Date, now: number, long = false): string {
+  const t = new Date(at);
+  const parts = (long ? DAY_LONG_MONTH_YEAR : DAY_MONTH_YEAR).formatToParts(t);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+  const year = t.getFullYear() === new Date(now).getFullYear() ? '' : ` ${part('year')}`;
+  return `${part('day')} ${part('month')}${year}`;
+}
+
+/** "Checked today at 08:10", "Checked yesterday at 08:10", "Checked 18 Dec at 08:10", or "Not checked yet". */
+export function checkedText(at: number | null, now: number): string {
+  if (at === null) return 'Not checked yet';
+  const days = calendarDays(at, now);
+  const day = days >= 0 ? 'today' : days === -1 ? 'yesterday' : dayText(at, now);
+  return `Checked ${day} at ${HOUR_MINUTE.format(new Date(at))}`;
+}
+
+/** The last day to act, "By 16 February", of a yyyy-MM-dd. */
+export function byText(day: string, now: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return `By ${dayText(new Date(y, m - 1, d), now, true)}`;
+}
+
+/** Whether version `a` is older than `b` ("2.1.9" is older than "2.1.10"). */
+export function olderVersion(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(/[.+-]/).map((n) => Number.parseInt(n, 10) || 0)) as [number[], number[]];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
 }
 
 /** Whether a reset expires within the warning window: at most `warnDays` days (of 24 hours) from now. */

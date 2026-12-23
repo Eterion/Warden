@@ -1,7 +1,7 @@
 // Made-up states for the rendered accessibility check and its screenshots: the UI is served by `vite preview`
 // with this standing in for the local server's API (docs/api.md). No real account is read.
 
-import type { Account, Bin, Candidate, Session, State } from '../../ui/src/api.ts';
+import type { Account, Bin, Candidate, News, NewsItem, Session, State } from '../../ui/src/api.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -132,6 +132,155 @@ export function normalState(now: number): State {
     activity: activity(now),
     desktop: null,
     update: null,
+    skills: [
+      {
+        name: 'deploy',
+        line: 'Build, test and ship the site, then watch it for errors',
+        description: 'Build, test and ship the site, then watch it for errors. Asks before anything goes live.',
+      },
+      {
+        name: 'standup',
+        line: "Yesterday's work from git and the calendar, ready to paste into the team's morning thread",
+        description:
+          "Collects yesterday's commits, reviews and meetings and writes them up as three short lines for the team's morning thread.",
+      },
+    ],
+    news: { unseen: 3, checking: false, checkedAt: now - 2 * HOUR, pickedAt: now - 2 * HOUR },
+  };
+}
+
+/** The local day `days` from now, as yyyy-MM-dd. */
+function dayFrom(now: number, days: number): string {
+  const t = new Date(now + days * 24 * HOUR);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * News: 'picked' as on a normal day; 'plain' when nothing could be picked, so the changelog itself shows and why;
+ * 'none' before the first check.
+ */
+export function newsState(now: number, kind: 'picked' | 'plain' | 'none'): News {
+  const DAY = 24 * HOUR;
+  const item = (i: Partial<NewsItem> & Pick<NewsItem, 'entry' | 'provider' | 'title'>, days: number): NewsItem => ({
+    at: now - days * DAY,
+    addedAt: now - (days < 2 ? 2 * HOUR : days * DAY),
+    text: null,
+    command: null,
+    by: null,
+    ...i,
+  });
+  const entry = (id: string, provider: 'claude' | 'codex', days: number, title: string, summary: string | null) => ({
+    id,
+    provider,
+    at: now - days * DAY,
+    title,
+    summary,
+  });
+  const picked = kind === 'picked';
+  return {
+    checkedAt: kind === 'none' ? null : now - 2 * HOUR,
+    seenAt: kind === 'none' ? null : now - DAY,
+    problem: kind === 'plain' ? 'No Claude account besides main has room to pick now.' : null,
+    pickFailed: kind === 'plain',
+    picks: picked
+      ? [
+          item(
+            {
+              entry: 'claude/auto-mode-needs-an-update',
+              provider: 'claude',
+              title: 'Update Claude Code to keep auto mode',
+              text: 'Auto mode stops in versions older than 3.2.0, in delegated runs too. You have 3.1.4.',
+              command: 'claude update',
+              by: dayFrom(now, 40),
+            },
+            5,
+          ),
+          item(
+            {
+              entry: 'codex/github-release-1',
+              provider: 'codex',
+              title: 'Set the effort for a single Codex run',
+              text: 'codex exec and codex review now take the effort as an option, so a quick check can cost less than a full review.',
+              command: 'codex exec --effort low',
+            },
+            0,
+          ),
+          item(
+            {
+              entry: 'claude-code/v3.2.1',
+              provider: 'claude',
+              title: 'One session can now run 64 subagents at once',
+              text: 'The limit was 20. Set your own if big fan-outs fill the memory.',
+              command: 'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS',
+            },
+            7,
+          ),
+        ]
+      : [],
+    also: picked
+      ? [
+          item(
+            {
+              entry: 'codex/github-release-1',
+              provider: 'codex',
+              title: 'Start a new session or open settings while a turn is running, without stopping it',
+            },
+            0,
+          ),
+          item(
+            { entry: 'claude/projects-message', provider: 'claude', title: 'Projects can now message each other' },
+            2,
+          ),
+        ]
+      : [],
+    tips: picked
+      ? [
+          item(
+            {
+              entry: 'claude-code/v3.2.1',
+              provider: 'claude',
+              title: '/changelog',
+              text: 'Lists what changed in Claude Code since your last update.',
+              command: '/changelog',
+            },
+            7,
+          ),
+          item(
+            {
+              entry: 'codex/github-release-1',
+              provider: 'codex',
+              title: 'Settings while a turn is running',
+              text: 'Codex opens them without stopping the turn.',
+              command: '/settings',
+            },
+            1,
+          ),
+        ]
+      : [],
+    entries:
+      kind === 'none'
+        ? []
+        : [
+            entry('codex/github-release-1', 'codex', 0, 'Codex CLI 1.4.0', 'Set the effort of a single run.'),
+            entry('claude/projects-message', 'claude', 2, 'Projects can message each other', null),
+            entry(
+              'claude/auto-mode-needs-an-update',
+              'claude',
+              5,
+              'Auto mode soon needs a newer Claude Code',
+              'In 40 days auto mode stops in versions older than 3.2.0, in the CLI and in scripts, whatever starts them and wherever they run.',
+            ),
+            entry('claude-code/v3.2.1', 'claude', 7, 'Claude Code 3.2.1', 'Added /changelog.'),
+          ],
+    versions: [
+      {
+        provider: 'claude',
+        installed: kind === 'plain' ? null : '3.1.4',
+        lastRun: false,
+        newest: kind === 'none' ? null : '3.2.1',
+      },
+      { provider: 'codex', installed: '1.4.0', lastRun: true, newest: kind === 'none' ? null : '1.4.0' },
+    ],
   };
 }
 

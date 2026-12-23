@@ -217,6 +217,10 @@ impl Desktop for DesktopSide {
         fallback::open_folder(folder)
     }
 
+    fn open_link(&self, url: &str) -> io::Result<()> {
+        fallback::open_link(url)
+    }
+
     fn install_update(&self) -> io::Result<()> {
         let updates = self
             .handle
@@ -593,6 +597,10 @@ fn start_app(
         })),
         route_exe,
         memory: Arc::new(warden_server::procs::SystemMemory::new()),
+        news: (
+            Arc::new(warden_core::news::Changelogs::new()),
+            Arc::new(fallback::pick_news),
+        ),
     })
     .map_err(|e| format!("Warden could not start its core: {e}"))?;
     handle

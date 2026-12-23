@@ -65,6 +65,7 @@ import {
 } from '../sessions';
 import { act, apply, store, usedAccounts } from '../store';
 import MemoryCard from './MemoryCard.vue';
+import SkillsCard from './SkillsCard.vue';
 
 const accounts = computed(() => usedAccounts(store.state));
 
@@ -777,6 +778,7 @@ function sessionAccount(s: Session): Account | undefined {
 
       <!-- The right column (under the rest in a narrow window): today's memory, then the limit resets while there are any. -->
       <div class="flex min-w-0 grow basis-84 flex-col gap-4">
+        <SkillsCard />
         <MemoryCard />
         <WWidget
           v-if="resets.length || every.length"

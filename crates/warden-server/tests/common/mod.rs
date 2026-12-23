@@ -217,12 +217,84 @@ impl warden_core::codex_resets::ResetsEndpoint for FakeResetsEndpoint {
     }
 }
 
+/// Stands in for the changelogs News reads and for the run that picks from them.
+pub struct FakeNews {
+    /// Each request: its address and the `ETag` sent.
+    pub asked: Mutex<Vec<(String, Option<String>)>>,
+    /// Each address's text; one that is not here answers `HTTP 404`.
+    pub pages: Mutex<std::collections::HashMap<String, String>>,
+    /// Each picking run: the CLI, the account's folder, the folder it ran in and its message.
+    pub picks: Mutex<Vec<(PathBuf, PathBuf, PathBuf, String)>>,
+    pub answer: Mutex<Result<String, String>>,
+}
+
+impl Default for FakeNews {
+    fn default() -> FakeNews {
+        FakeNews {
+            asked: Mutex::default(),
+            pages: Mutex::default(),
+            picks: Mutex::default(),
+            answer: Mutex::new(Ok(r#"{"picks":[]}"#.into())),
+        }
+    }
+}
+
+impl FakeNews {
+    pub fn page(&self, url: &str, text: &str) {
+        self.pages
+            .lock()
+            .expect("lock")
+            .insert(url.to_owned(), text.to_owned());
+    }
+
+    /// Claude's changelog with one entry published now, and its page with a summary.
+    pub fn claude_entry(&self, name: &str, title: &str, summary: &str) {
+        let day = warden_core::time::now_ms().div_euclid(86_400_000);
+        let (y, m, d) = warden_core::time::civil_from_days(day);
+        let month = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ][usize::try_from(m - 1).expect("month")];
+        let link = format!("https://claude.com/changelog/{name}");
+        self.page(
+            warden_core::news::FEEDS[0].url,
+            &format!("<rss><channel><item><title>{title}</title><link>{link}</link><pubDate>{d} {month} {y} 00:00:00 GMT</pubDate></item></channel></rss>"),
+        );
+        self.page(
+            &link,
+            &format!("<meta name=\"description\" content=\"{summary}\"/>"),
+        );
+    }
+}
+
+impl warden_core::news::NewsSource for FakeNews {
+    fn get(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        _max: u64,
+    ) -> Result<warden_core::news::Got, String> {
+        self.asked
+            .lock()
+            .expect("lock")
+            .push((url.to_owned(), etag.map(str::to_owned)));
+        if etag == Some("same") {
+            return Ok(warden_core::news::Got::Same);
+        }
+        let text = self.pages.lock().expect("lock").get(url).cloned();
+        Ok(warden_core::news::Got::Text {
+            text: text.ok_or("HTTP 404")?,
+            etag: Some("same".into()),
+        })
+    }
+}
+
 pub struct Fixture {
     pub home: Dir,
     pub data: Dir,
     pub endpoint: Arc<FakeEndpoint>,
     pub sign_in_server: Arc<FakeSignInServer>,
     pub resets: Arc<FakeResetsEndpoint>,
+    pub news: Arc<FakeNews>,
     pub log: Arc<Mutex<String>>,
     pub sign_ins: Arc<Mutex<Vec<(Provider, PathBuf, PathBuf)>>>,
     /// The `warden` binary the routing hook is written to run; it need not exist unless a test runs the hook.
@@ -250,6 +322,7 @@ impl Fixture {
             data,
             endpoint: Arc::new(FakeEndpoint::default()),
             resets: Arc::new(FakeResetsEndpoint::default()),
+            news: Arc::new(FakeNews::default()),
             sign_in_server,
             log: Arc::new(Mutex::new(String::new())),
             sign_ins: Arc::new(Mutex::new(Vec::new())),
@@ -291,6 +364,7 @@ impl Fixture {
     ) -> Running {
         let log = Arc::clone(&self.log);
         let sign_ins = Arc::clone(&self.sign_ins);
+        let news = Arc::clone(&self.news);
         let running = start(
             Config {
                 data_dir: self.data.path().to_owned(),
@@ -314,6 +388,22 @@ impl Fixture {
                 }),
                 desktop,
                 memory,
+                news: (
+                    self.news.clone(),
+                    Arc::new(move |cli, folder, cwd, message, _stopped| {
+                        news.picks.lock().expect("lock").push((
+                            cli.to_owned(),
+                            folder.to_owned(),
+                            cwd.to_owned(),
+                            message.to_owned(),
+                        ));
+                        let text = news.answer.lock().expect("lock").clone()?;
+                        Ok(warden_core::fallback::PickAnswer {
+                            text,
+                            tokens: (2_000, 700),
+                        })
+                    }),
+                ),
             },
             0,
         )

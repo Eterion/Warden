@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A small grey pill beside an account's name ("Not used").
+// A small grey pill beside a name ("Not used", "New") or, as a count, at the end of a nav item (News).
 </script>
 
 <template>

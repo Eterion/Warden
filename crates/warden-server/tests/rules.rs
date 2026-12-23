@@ -112,7 +112,8 @@ fn the_codex_apps_folder_is_left_alone() {
 }
 
 #[test]
-fn only_the_usage_endpoint_the_sign_in_server_codex_resets_and_github_releases_are_allowed() {
+fn only_the_usage_endpoint_the_sign_in_server_codex_resets_github_releases_and_the_changelogs_are_allowed()
+ {
     hosts::assert_only_known_hosts(ALLOWED_OUTBOUND_HOSTS);
     hosts::assert_request_allowed(
         "https://github.com/Eterion/Warden/releases/latest/download/latest.json",
@@ -136,6 +137,10 @@ fn only_the_usage_endpoint_the_sign_in_server_codex_resets_and_github_releases_a
         warden_core::codex_resets::REDEEM_URL,
         ALLOWED_OUTBOUND_HOSTS,
     );
+    // News: the changelogs' feeds.
+    for feed in warden_core::news::FEEDS {
+        hosts::assert_request_allowed(feed.url, ALLOWED_OUTBOUND_HOSTS);
+    }
 }
 
 /// The policy constant only; `server_listens_on_loopback_only` checks the address the server really listens on.
@@ -1149,6 +1154,66 @@ fn prompts_and_tool_inputs_never_kept() {
             assert_not_kept(file, &saved, canary);
         }
     }
+}
+
+/// The daily pick of News is given the changelogs' entries, versions and the skills' names and lines: nothing about a
+/// project, session, account or folder. News asks only the changelogs' own hosts, and only what is allowed.
+#[test]
+fn the_daily_pick_gets_nothing_private() {
+    let f = Fixture::new();
+    f.news.claude_entry("a", "A public entry", "What it is.");
+    common::write(&f.home.path().join("bin/claude.cmd"), "@echo off");
+    let (label, project, prompt) = (
+        canary_text("label"),
+        canary_text("project"),
+        canary_text("prompt"),
+    );
+    let email = "private-person@example.com";
+    let folder = f.claude_folder(".claude-private-folder", email, "private-token");
+    common::write(&f.home.path().join(".claude/CLAUDE.md"), &prompt);
+    common::write(
+        &f.home.path().join(".claude/skills/take/SKILL.md"),
+        &format!("---\ndescription: Take it. {prompt}\n---\n{prompt}\n"),
+    );
+    let server = f.start();
+    let addr = server.addr;
+    let body = serde_json::json!({ "provider": "claude", "folder": folder, "label": label });
+    assert_eq!(
+        call(addr, "POST", "/api/accounts", Some(&body.to_string())).status,
+        200
+    );
+    let id = call(addr, "GET", "/api/state", None).json()["accounts"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let cwd = f.home.path().join(&project);
+    let event = serde_json::json!({ "session_id": "private-session", "hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": cwd });
+    assert!(common::hook_event(f.data.path(), &id, &event));
+    assert_eq!(call(addr, "POST", "/api/news/check", None).status, 200);
+    eventually("a pick", || !f.news.picks.lock().expect("lock").is_empty());
+    server.stop();
+
+    let picks = f.news.picks.lock().expect("lock");
+    let message = &picks[0].3;
+    assert!(message.contains("A public entry") && message.contains("/take (Take it)"));
+    for canary in [&label, &project, &prompt] {
+        assert_not_kept("the daily pick's message", message, canary);
+    }
+    for private in [email, "private-", f.home.path().to_str().expect("path")] {
+        assert!(
+            !message.contains(private),
+            "rule broken: the daily pick is given {private}"
+        );
+    }
+    for (url, _) in f.news.asked.lock().expect("lock").iter() {
+        hosts::assert_request_allowed(url, ALLOWED_OUTBOUND_HOSTS);
+        hosts::assert_request_allowed(url, &["claude.com", "learn.chatgpt.com", "github.com"]);
+    }
+    // It has no tool to act with, and none of the user's setup.
+    let args = warden_core::fallback::pick_args();
+    let tools = args.iter().position(|a| *a == "--tools").expect("--tools");
+    assert_eq!(args[tools + 1], "", "rule broken: the daily pick has tools");
+    assert!(args.contains(&"--safe-mode") && args.contains(&"--strict-mcp-config"));
 }
 
 #[test]

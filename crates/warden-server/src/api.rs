@@ -113,6 +113,12 @@ struct UseResetBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct OpenNewsBody {
+    entry: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetupBody {
     accounts: Vec<AddBody>,
     #[serde(default)]
@@ -217,6 +223,15 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
                 return Ok(Some(
                     serde_json::to_value(app.memory_day(query(url, "date"))?).unwrap_or_default(),
                 ));
+            }
+            ("GET", ["news"]) => {
+                return Ok(Some(serde_json::to_value(app.news()).unwrap_or_default()));
+            }
+            ("POST", ["news", "check"]) => app.check_news(),
+            ("POST", ["news", "seen"]) => app.news_seen(),
+            ("POST", ["news", "open"]) => {
+                let b: OpenNewsBody = self::body(body)?;
+                app.open_news(&b.entry)?;
             }
             ("POST", ["logs", "open"]) => app.open_log_folder()?,
             ("POST", ["update", "install"]) => app.install_update()?,

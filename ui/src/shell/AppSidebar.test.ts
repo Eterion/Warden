@@ -387,13 +387,22 @@ describe('AppSidebar', () => {
     bar.unmount();
   });
 
-  it('links Overview and Memory, marking the page shown, which stays marked under Settings', async () => {
+  it('links Overview, Memory and News, marking the page shown, which stays marked under Settings', async () => {
     const bar = mount(AppSidebar);
     const current = () => bar.findAll('nav a[aria-current=page]').map((a) => a.text());
     expect(bar.findAll('nav a').map((a) => [a.text(), a.attributes('href')])).toEqual([
       ['Overview', '#'],
       ['Memory', '#/memory'],
+      ['News', '#/news'],
     ]);
+    // How many items are new, while some are.
+    store.state = state([]);
+    store.state.news.unseen = 2;
+    await flushPromises();
+    expect(bar.get('a[href="#/news"]').text()).toBe('News 2 new');
+    store.state.news.unseen = 0;
+    await flushPromises();
+    expect(bar.get('a[href="#/news"]').text()).toBe('News');
     go('memory');
     await flushPromises();
     expect(current()).toEqual(['Memory']);
@@ -406,6 +415,12 @@ describe('AppSidebar', () => {
     expect(current()).toEqual(['Memory']);
     closeModal();
     expect(location.hash).toBe('#/memory');
+    go('news');
+    await flushPromises();
+    expect(current()).toEqual(['News']);
+    openSettings();
+    closeModal();
+    expect(location.hash).toBe('#/news');
     go('');
     await flushPromises();
     expect(current()).toEqual(['Overview']);

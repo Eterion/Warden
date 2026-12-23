@@ -1,5 +1,6 @@
 //! The server's state and everything it does with accounts: reading usage, checking identity, changing settings.
 
+use crate::news::{self, NewsSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -21,6 +22,7 @@ use warden_core::pipe::Message;
 use warden_core::routing;
 use warden_core::secret::Secret;
 use warden_core::sessions::{self, Activity, Event, EventKind, Session, Sessions};
+use warden_core::skills::{self, Skill};
 use warden_core::store::{
     self, AccountConfig, AccountReading, IdentityUpdate, MemoryFilter, MemoryScale, READINGS_FILE,
     Readings, SETTINGS_FILE, Settings, Theme, UsageUpdate, WorkHours,
@@ -60,6 +62,8 @@ pub trait Desktop: Send + Sync {
     fn set_start_with_windows(&self, on: bool) -> io::Result<()>;
     /// Opens a folder in Explorer ("Open log folder").
     fn open_folder(&self, folder: &Path) -> io::Result<()>;
+    /// Opens a changelog's page in the user's browser (News).
+    fn open_link(&self, url: &str) -> io::Result<()>;
     /// Installs the downloaded update and starts Warden again ("Install and restart"); Warden closes for it.
     fn install_update(&self) -> io::Result<()>;
 }
@@ -94,7 +98,7 @@ pub struct SettingsPatch {
     /// value that is not a boolean.
     #[serde(default, deserialize_with = "strict_bool")]
     pub show_quiet_sessions: Option<bool>,
-    /// Whether Overview and Memory animate when switching pages.
+    /// Whether Overview, Memory and News animate when switching pages.
     #[serde(default, deserialize_with = "strict_bool")]
     pub page_transitions: Option<bool>,
     /// The accounts whose limit resets the Overview's list leaves out: ids of accounts Warden knows (main is `main`).
@@ -196,6 +200,8 @@ struct Inner {
     /// Warden accounts whose Remove failed while they were switched on: the failed removal stays said, whatever a sync
     /// does meanwhile, until a removal succeeds or the account's switch changes.
     failed_removals: HashSet<String>,
+    /// Main's own skills, for the Overview: read at start and when they change.
+    skills: Vec<Skill>,
     /// Why main's instructions and skills are not watched for changes, shown on every switched-on Warden account;
     /// `None` while they are.
     main_watch_problem: Option<String>,
@@ -273,6 +279,8 @@ pub struct App {
     memory_sample: Mutex<(u64, bool)>,
     /// Wakes the Memory page's long poll when a sample lands or the server stops.
     memory_changed: Condvar,
+    /// News, with a lock of its own: never held while the state's is taken.
+    pub(crate) news: news::Desk,
 }
 
 type CodexSender = std::sync::mpsc::Sender<notify::Result<notify::Event>>;
@@ -425,6 +433,9 @@ pub struct StateView {
     /// Sessions to show, in no order (the UI sorts them).
     sessions: Vec<Session>,
     activity: Vec<ActivityView>,
+    /// Main's own skills, by name.
+    skills: Vec<Skill>,
+    news: NewsSummary,
     desktop: Option<DesktopView>,
     /// A newer Warden, found by the desktop app; `null` when there is nothing newer and in the demo server.
     update: Option<UpdateView>,
@@ -570,6 +581,7 @@ impl App {
         let tools = detect::tools(&env);
         // Memory days past their time go now; today's is read back.
         let recorder = memory::Recorder::new(&data_dir, now_ms());
+        let news = news::Desk::new(&data_dir)?;
         let app = App {
             inner: Mutex::new(Inner {
                 settings,
@@ -594,6 +606,7 @@ impl App {
                 hooked: HashSet::new(),
                 sync_problems: HashMap::new(),
                 failed_removals: HashSet::new(),
+                skills: skills::own_skills(&env),
                 main_watch_problem: None,
                 rewatch_main: false,
                 in_step_stopped: false,
@@ -635,6 +648,7 @@ impl App {
             memory_wake: Condvar::new(),
             memory_sample: Mutex::new((0, false)),
             memory_changed: Condvar::new(),
+            news,
         };
         // The sessions the CLIs' own lists hold, before the hooks' pipe opens and before the first usage reading: the
         // first answer already has every session Warden can know about at start, each under its main session again
@@ -767,6 +781,8 @@ impl App {
                     bins: a.clone(),
                 })
                 .collect(),
+            skills: inner.skills.clone(),
+            news: self.news.summary(),
             desktop: inner.start_with_windows.map(|on| DesktopView {
                 start_with_windows: on,
             }),
@@ -1556,6 +1572,7 @@ impl App {
         self.poke_codex();
         self.poke_hooks();
         poke(&self.main_wake);
+        self.news.stop();
     }
 
     /// Wakes the Codex watcher so it notices a change in the accounts (or the stop).
@@ -2149,6 +2166,46 @@ impl App {
                 (self.log)(&format!("could not open the log folder: {e}"));
                 ApiError(500, "Warden could not open the log folder.".into())
             })
+    }
+
+    pub(crate) fn desktop(&self) -> Option<&Arc<dyn Desktop>> {
+        self.desktop.as_ref()
+    }
+
+    pub(crate) fn setup_done(&self) -> bool {
+        self.lock().settings.setup_done
+    }
+
+    /// News changed: the window reads its count, and an open News page itself, again.
+    pub(crate) fn news_changed(&self) {
+        self.touch_sessions(&mut self.lock());
+    }
+
+    /// Main's own skills, as last read.
+    pub(crate) fn own_skills(&self) -> Vec<Skill> {
+        self.lock().skills.clone()
+    }
+
+    /// The account the daily pick runs on, its label and folder: the first Claude account of Warden's, in Warden's
+    /// order, that can take work now; never main. `Err`: why there is none, in plain words.
+    pub(crate) fn account_for_news(&self) -> Result<(String, PathBuf), String> {
+        let inner = self.lock();
+        let claude: Vec<&AccountConfig> = inner
+            .settings
+            .accounts
+            .iter()
+            .filter(|a| a.provider == Provider::Claude && a.enabled)
+            .collect();
+        if claude.is_empty() {
+            return Err("Picking needs a Claude account besides main, and none is in use.".into());
+        }
+        routing::decide(&inner.settings, &inner.readings, now_ms())
+            .order
+            .iter()
+            .filter(|r| r.can_work)
+            .find_map(|r| claude.iter().find(|a| a.id == r.account_id))
+            .map(|a| (a.label.clone(), a.folder.clone()))
+            .ok_or_else(|| "No Claude account besides main has room to pick now.".into())
     }
 
     /// The desktop app's updater reports a newer Warden, its download, or nothing newer.
@@ -3012,6 +3069,16 @@ impl App {
 
     // ---- In step with main ----------------------------------------------------------------------------------------
 
+    /// Reads main's own skills again, for the Overview.
+    fn read_skills(&self) {
+        let now = skills::own_skills(&self.env);
+        let mut inner = self.lock();
+        if inner.skills != now {
+            inner.skills = now;
+            self.touch_sessions(&mut inner);
+        }
+    }
+
     fn in_step_lock(&self) -> MutexGuard<'_, ()> {
         self.in_step
             .lock()
@@ -3695,8 +3762,9 @@ fn watch_main_with(
         app.set_main_watch_problem((!failed.is_empty()).then(|| failed.join(" ")));
         // Watching first, then syncing: nothing changed in between is missed. At start at once, switched-off accounts
         // too; after main's folder or its skills came, went or was replaced, once things settle, so a folder renamed
-        // aside and made again syncs once, from the new one.
+        // aside and made again syncs once, from the new one. The Overview's list of skills is read at the same moments.
         let mut due = if first {
+            app.read_skills();
             app.sync_with_main(true);
             None
         } else {
@@ -3719,6 +3787,7 @@ fn watch_main_with(
             };
             let Some(event) = got else {
                 due = None;
+                app.read_skills();
                 app.sync_with_main(false);
                 continue;
             };

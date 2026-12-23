@@ -1,5 +1,5 @@
 // Which page shows and which modal is open, kept in the address (# for the Overview, #/memory for today's memory,
-// #/memory/2026-11-20 for a past day's; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add, or
+// #/memory/2026-11-20 for a past day's; #/news; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add, or
 // #/add-account for Add account on its own, from the sidebar), so each state has its own link and the back button goes
 // back to it. A modal opens over the page it was opened on, which stays underneath.
 
@@ -8,7 +8,7 @@ import { computed, ref, watch } from 'vue';
 
 export const SECTIONS = ['app', 'appearance', 'accounts'] as const;
 export type Section = (typeof SECTIONS)[number];
-export type Page = 'overview' | 'memory';
+export type Page = 'overview' | 'memory' | 'news';
 
 const hash = ref(typeof location === 'undefined' ? '' : location.hash);
 if (typeof window !== 'undefined') useEventListener(window, 'hashchange', () => (hash.value = location.hash));
@@ -37,7 +37,7 @@ const pageNow = computed<PageAt>(() => {
   const [first, second] = parts.value;
   if (MODALS.includes(first ?? '')) return lastPage.value;
   if (first === 'memory') return { page: 'memory', day: second && realDay(second) ? second : null };
-  return { page: 'overview', day: null };
+  return { page: first === 'news' ? 'news' : 'overview', day: null };
 });
 // At once, so a modal opened right after a page change keeps that page under it.
 watch(pageNow, (p) => (lastPage.value = p), { immediate: true, flush: 'sync' });
@@ -92,7 +92,7 @@ export function takeSettingsReturn(): HTMLElement | null {
 function pageHash(): string {
   const p = lastPage.value;
   if (p.page === 'memory') return p.day ? `#/memory/${p.day}` : '#/memory';
-  return '';
+  return p.page === 'news' ? '#/news' : '';
 }
 
 export function closeModal(): void {

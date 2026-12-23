@@ -523,7 +523,7 @@ pub fn version_at_least(version: &str, min: &str) -> bool {
     compare_versions(v, min) != std::cmp::Ordering::Less
 }
 
-fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     let parts = |s: &str| {
         s.split('.')
             .map(|p| p.parse::<u64>().unwrap_or(0))

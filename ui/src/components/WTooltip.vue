@@ -9,8 +9,11 @@ import { useTemplateRef } from 'vue';
 import { usePortalTarget } from './portal';
 
 defineOptions({ inheritAttrs: false });
-/** `disabled`: nothing shows (its trigger stays as it is, so a control that only sometimes explains itself keeps its focus). */
-const props = defineProps<{ text: string; asChild?: boolean; disabled?: boolean }>();
+/**
+ * `disabled`: nothing shows (its trigger stays as it is, so a control that only sometimes explains itself keeps its focus).
+ * `side`: where it is drawn while there is room (above, unless said).
+ */
+const props = defineProps<{ text: string; asChild?: boolean; disabled?: boolean; side?: 'top' | 'left' }>();
 
 const trigger = useTemplateRef<{ $el: Node | null }>('trigger');
 const to = usePortalTarget(trigger);
@@ -33,6 +36,7 @@ const to = usePortalTarget(trigger);
       </TooltipTrigger>
       <TooltipPortal :to="to">
         <TooltipContent
+          :side="props.side"
           :side-offset="6"
           class="z-50 max-w-80 rounded-md bg-primary px-2.5 py-1.5 text-12 text-on-primary shadow-modal"
         >

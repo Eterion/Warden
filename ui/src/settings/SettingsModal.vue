@@ -99,7 +99,7 @@ const INDEX: {
   {
     s: 'appearance',
     label: 'Page transitions',
-    help: 'Fade when switching between Overview and Memory.',
+    help: 'Fade when switching between Overview, Memory and News.',
     keys: 'animation motion fade',
   },
   {

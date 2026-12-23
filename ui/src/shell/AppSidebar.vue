@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// The full-height sidebar: Warden, Overview and Memory, the accounts in use with their weekly bars (and Add account beside their
+// The full-height sidebar: Warden, Overview, Memory and News (with how many items are new), the accounts in use with their weekly bars (and Add account beside their
 // heading), a newer Warden's download or "Install and restart", and Settings and the theme button at the bottom.
 // In the desktop app, Warden's name opens the app menu and the row around it moves the window.
 // In a window too short for all of it, the sidebar scrolls on its own (`relative`, so nothing positioned inside reaches
 // past it).
-import { ChevronDown, LayoutDashboard, MemoryStick, Moon, Plus, Power, Settings, Sun } from '@lucide/vue';
+import { ChevronDown, LayoutDashboard, MemoryStick, Moon, Newspaper, Plus, Power, Settings, Sun } from '@lucide/vue';
 import {
   DropdownMenuGroup,
   DropdownMenuLabel,
@@ -21,6 +21,7 @@ import UsageBar from '../components/UsageBar.vue';
 import WIconButton from '../components/WIconButton.vue';
 import WMenuContent from '../components/WMenuContent.vue';
 import WMenuItem from '../components/WMenuItem.vue';
+import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { desktop, quit } from '../desktop';
 import { limitView, loginIdle } from '../format';
@@ -41,6 +42,9 @@ const accounts = computed(() =>
     return { account: a, week, busy, aria: week ? `Week ${week.percent}% used` : 'Weekly limit not read yet' };
   }),
 );
+
+/** The items picked since News was last opened. */
+const unseen = computed(() => store.state?.news.unseen ?? 0);
 
 const { activeTheme, switchTheme } = useThemeSwitch();
 const themeButtons = {
@@ -142,6 +146,12 @@ function onMenuClosed(): void {
     <nav aria-label="Main" class="flex flex-col gap-0.5 pt-2">
       <NavItem href="#" :icon="LayoutDashboard" :current="route.page.value === 'overview'">Overview</NavItem>
       <NavItem href="#/memory" :icon="MemoryStick" :current="route.page.value === 'memory'">Memory</NavItem>
+      <NavItem href="#/news" :icon="Newspaper" :current="route.page.value === 'news'">
+        News
+        <WTag v-if="unseen" class="ml-auto tabular-nums" data-news-count
+          >{{ unseen }}<span class="sr-only"> new</span></WTag
+        >
+      </NavItem>
     </nav>
 
     <div class="flex items-center justify-between gap-2 pt-4 pb-0.5 pl-2">

@@ -1,4 +1,5 @@
-//! Time as milliseconds since the Unix epoch, and the one timestamp format the inputs use (RFC 3339).
+//! Time as milliseconds since the Unix epoch, and the timestamp formats the inputs use (RFC 3339, and RFC 2822 in RSS
+//! feeds).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -63,6 +64,25 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<i64> {
     Some(secs * 1000 + millis)
 }
 
+/// Parses an RSS feed's RFC 2822 date (`Tue, 22 Dec 2026 17:09:39 GMT`, `… +0100`) into milliseconds since the epoch.
+pub fn parse_rfc2822_ms(s: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let s = s.split_once(',').map_or(s, |(_, rest)| rest);
+    let parts: Vec<&str> = s.split_whitespace().collect();
+    let &[day, month, year, clock, zone] = parts.as_slice() else {
+        return None;
+    };
+    let month = MONTHS.iter().position(|m| *m == month)? + 1;
+    let zone = match zone {
+        "GMT" | "UT" | "UTC" | "Z" => "Z".to_owned(),
+        z if z.len() == 5 && z.is_ascii() => format!("{}:{}", &z[..3], &z[3..]),
+        _ => return None,
+    };
+    parse_rfc3339_ms(&format!("{year}-{month:02}-{day:0>2}T{clock}{zone}"))
+}
+
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -125,6 +145,27 @@ pub fn local_offset_s(at_ms: i64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_the_dates_of_feeds() {
+        let at = parse_rfc3339_ms("2026-12-22T17:09:39Z");
+        assert!(at.is_some());
+        assert_eq!(parse_rfc2822_ms("Tue, 22 Dec 2026 17:09:39 GMT"), at);
+        assert_eq!(parse_rfc2822_ms("22 Dec 2026 18:09:39 +0100"), at);
+        assert_eq!(
+            parse_rfc2822_ms("Tue, 1 Dec 2026 00:00:00 GMT"),
+            parse_rfc3339_ms("2026-12-01T00:00:00Z")
+        );
+        for bad in [
+            "",
+            "yesterday",
+            "Tue, 22 Foo 2026 17:09:39 GMT",
+            "Tue, 22 Dec 2026 17:09:39 +é1",
+            "Tue, 22 Dec 2026 17:09 GMT",
+        ] {
+            assert_eq!(parse_rfc2822_ms(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn parses_utc_and_offsets() {

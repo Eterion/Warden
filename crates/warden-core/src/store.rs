@@ -146,7 +146,7 @@ pub struct Settings {
     /// Sessions header. A value of the wrong type loads as `true`, never failing the file.
     #[serde(deserialize_with = "lenient_true")]
     pub show_quiet_sessions: bool,
-    /// Whether Overview and Memory animate when switching pages, set in Settings › Appearance. A missing or invalid
+    /// Whether Overview, Memory and News animate when switching pages, set in Settings › Appearance. A missing or invalid
     /// value defaults to `true`.
     #[serde(deserialize_with = "lenient_true")]
     pub page_transitions: bool,

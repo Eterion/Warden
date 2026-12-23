@@ -1,6 +1,6 @@
 //! Rule: outbound calls go only to Anthropic's usage and sign-in servers, ChatGPT's backend for Codex accounts' banked
-//! resets, and GitHub for the installed app's updates (the release manifest and installer, and the asset hosts GitHub
-//! sends the download on to).
+//! resets, GitHub for the installed app's updates (the release manifest and installer, and the asset hosts GitHub
+//! sends the download on to), and the sites of the official changelogs News reads (GitHub's among them).
 
 /// The usage endpoint's host.
 pub const USAGE_ENDPOINT_HOST: &str = "api.anthropic.com";
@@ -14,16 +14,21 @@ pub const UPDATE_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
-/// Panics unless `allowed` holds exactly the usage, sign-in and resets hosts and the update hosts, each once.
+/// Where Claude's and Codex's own changelogs are read (Claude Code's releases are on `github.com`).
+pub const NEWS_HOSTS: &[&str] = &["claude.com", "learn.chatgpt.com"];
+
+/// Panics unless `allowed` holds exactly the usage, sign-in and resets hosts, the update hosts and the changelogs'
+/// hosts, each once.
 pub fn assert_only_known_hosts(allowed: &[&str]) {
     let mut expected = vec![USAGE_ENDPOINT_HOST, SIGN_IN_HOST, RESETS_HOST];
     expected.extend(UPDATE_HOSTS);
+    expected.extend(NEWS_HOSTS);
     expected.sort_unstable();
     let mut got = allowed.to_vec();
     got.sort_unstable();
     assert!(
         got == expected,
-        "rule broken: allowed outbound hosts are {allowed:?}, expected only the usage, sign-in and resets servers and the update hosts {UPDATE_HOSTS:?}"
+        "rule broken: allowed outbound hosts are {allowed:?}, expected only the usage, sign-in and resets servers, the update hosts {UPDATE_HOSTS:?} and the changelogs' {NEWS_HOSTS:?}"
     );
 }
 
@@ -60,6 +65,7 @@ mod tests {
     fn known() -> Vec<&'static str> {
         let mut all = vec![SIGN_IN_HOST, RESETS_HOST];
         all.extend(UPDATE_HOSTS.iter().rev());
+        all.extend(NEWS_HOSTS);
         all.push(USAGE_ENDPOINT_HOST);
         all
     }
@@ -95,6 +101,21 @@ mod tests {
     fn another_chatgpt_host_is_caught() {
         let mut hosts = known();
         hosts[1] = "api.chatgpt.com";
+        assert_only_known_hosts(&hosts);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule broken")]
+    fn a_missing_changelog_host_is_caught() {
+        let hosts: Vec<&str> = known().into_iter().filter(|h| *h != "claude.com").collect();
+        assert_only_known_hosts(&hosts);
+    }
+
+    #[test]
+    #[should_panic(expected = "rule broken")]
+    fn another_news_site_is_caught() {
+        let mut hosts = known();
+        hosts.push("news.example.com");
         assert_only_known_hosts(&hosts);
     }
 

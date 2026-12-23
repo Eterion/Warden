@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // A row of a `WList`. Plain, it holds whatever the caller lays out (wrapping when narrow); with `action` the whole row
-// is a button that emits `select`, a little taller, lit on hover.
-const props = defineProps<{ action?: boolean }>();
+// is a button that emits `select`, a little taller, lit on hover; with `plain` the caller lays out the whole row, its
+// padding too.
+const props = defineProps<{ action?: boolean; plain?: boolean }>();
 const emit = defineEmits<{ select: [] }>();
 </script>
 
@@ -15,6 +16,7 @@ const emit = defineEmits<{ select: [] }>();
     >
       <slot />
     </button>
+    <slot v-else-if="props.plain" />
     <div v-else class="flex flex-wrap items-center gap-3 px-4 py-3">
       <slot />
     </div>

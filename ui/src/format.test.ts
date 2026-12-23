@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Main, Problem, State } from './api';
 import {
+  byText,
+  checkedText,
   distance,
   keepsLine,
+  olderVersion,
   markText,
   reserveText,
   IDLE_LOGIN,
@@ -696,5 +699,31 @@ describe('limit resets', () => {
       ['5-hour reset', false],
     ]);
     expect(rows(14).map((r) => r[1])).toEqual([true, true, false]);
+  });
+});
+
+describe('News wording', () => {
+  const now = new Date(2026, 11, 23, 9, 0).getTime();
+  const at = (y: number, m: number, d: number, h = 8, min = 10) => new Date(y, m - 1, d, h, min).getTime();
+
+  it('says when the changelogs were checked', () => {
+    expect(checkedText(null, now)).toBe('Not checked yet');
+    expect(checkedText(at(2026, 12, 23), now)).toBe('Checked today at 08:10');
+    expect(checkedText(at(2026, 12, 22, 23, 50), now)).toBe('Checked yesterday at 23:50');
+    expect(checkedText(at(2026, 12, 18), now)).toBe('Checked 18 Dec at 08:10');
+    expect(checkedText(at(2025, 12, 18), now)).toBe('Checked 18 Dec 2025 at 08:10');
+  });
+
+  it('names the last day to act, with the year when it is not this one', () => {
+    expect(byText('2026-12-31', now)).toBe('By 31 December');
+    expect(byText('2027-02-16', now)).toBe('By 16 February 2027');
+  });
+
+  it('compares versions by their numbers', () => {
+    expect(olderVersion('2.1.9', '2.1.10')).toBe(true);
+    expect(olderVersion('2.1.10', '2.1.9')).toBe(false);
+    expect(olderVersion('2.1', '2.1.0')).toBe(false);
+    expect(olderVersion('0.166.0', '0.180.0')).toBe(true);
+    expect(olderVersion('1.0.0', '1.0.0')).toBe(false);
   });
 });

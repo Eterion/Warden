@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Settings, Appearance: the theme and whether Overview and Memory animate when switching pages.
+// Settings, Appearance: the theme and whether Overview, Memory and News animate when switching pages.
 import { Monitor, Moon, Sun } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { api, type Theme } from '../api';
@@ -47,7 +47,7 @@ async function run(f: () => ReturnType<typeof api.settings>): Promise<void> {
         <div class="flex min-w-0 flex-auto flex-col gap-0.5">
           <label for="page-transitions" class="cursor-pointer text-14 font-medium">Page transitions</label>
           <span class="text-13 text-tertiary"
-            >Fade when switching between Overview and Memory. Turn off to switch instantly.</span
+            >Fade when switching between Overview, Memory and News. Turn off to switch instantly.</span
           >
         </div>
         <WSwitch id="page-transitions" v-model="pageTransitions" label="Page transitions" />

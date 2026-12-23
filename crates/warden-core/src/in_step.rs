@@ -278,7 +278,7 @@ const FILE_SHARE_DELETE: u32 = 0x4;
 
 /// Why an entry could not be opened as what it was expected to be.
 #[derive(Debug)]
-enum Open {
+pub(crate) enum Open {
     Missing,
     /// A link, a junction or any other reparse point: the entry itself was opened, never what it leads to.
     Link,
@@ -322,7 +322,7 @@ fn is_link(meta: &fs::Metadata) -> bool {
 /// Opens an entry as it is on disk, never what a link leads to, and checks it by its own handle: a folder (`folder`) is
 /// held, so while the handle is open nobody can rename, remove or replace it, nor a folder above it; a file is opened
 /// to be read through the same handle.
-fn open_entry(path: &Path, folder: bool) -> Result<fs::File, Open> {
+pub(crate) fn open_entry(path: &Path, folder: bool) -> Result<fs::File, Open> {
     open_shared(path, folder, !folder)
 }
 
@@ -373,7 +373,7 @@ fn open_shared(path: &Path, folder: bool, others_write: bool) -> Result<fs::File
 }
 
 /// Folders held open (see [`open_entry`]) for as long as this lives.
-struct Held {
+pub(crate) struct Held {
     _folders: Vec<fs::File>,
 }
 
@@ -393,7 +393,7 @@ fn hold_path(path: &Path) -> Result<Held, (PathBuf, Open)> {
 }
 
 /// Reads a file through its own handle: `Ok(None)` when it holds more than `max` bytes.
-fn read_entry(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Open> {
+pub(crate) fn read_entry(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Open> {
     let file = open_entry(path, false)?;
     let mut bytes = Vec::new();
     file.take(max + 1)
@@ -425,14 +425,14 @@ fn said(e: &io::Error) -> String {
 
 /// A test's own step, run between Warden checking what is on disk and using it, to change it underneath.
 #[cfg(test)]
-type Step = Box<dyn FnMut(&str)>;
+pub(crate) type Step = Box<dyn FnMut(&str)>;
 
 #[cfg(test)]
 thread_local! {
-    static BETWEEN: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static BETWEEN: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
 }
 
-fn between(point: &str) {
+pub(crate) fn between(point: &str) {
     #[cfg(test)]
     BETWEEN.with(|step| {
         if let Some(step) = step.borrow_mut().as_mut() {
@@ -511,14 +511,14 @@ fn check_account(env: &Env, account: &Path) -> Result<Held, Refused> {
 }
 
 /// Why main's folder is not read, and whether that is a link on the way to it.
-struct MainRefused {
+pub(crate) struct MainRefused {
     link: bool,
     why: String,
 }
 
 /// Main's folder, held from the root down while it is read: `None` when it is known not to be there; refused when it
 /// is a link or junction or reached through one, or cannot be opened.
-fn hold_main(env: &Env) -> Result<Option<(PathBuf, Held)>, MainRefused> {
+pub(crate) fn hold_main(env: &Env) -> Result<Option<(PathBuf, Held)>, MainRefused> {
     let main = env.default_folder(Provider::Claude).ok_or(MainRefused {
         link: false,
         why: "Warden could not find main's folder.".into(),
@@ -1002,7 +1002,7 @@ fn is_skill_md(rel: &Path) -> bool {
 // ---- A Codex account's SKILL.md ---------------------------------------------------------------------------------
 
 /// The file that makes a folder a skill, for Claude Code and Codex alike.
-const SKILL_MD: &str = "SKILL.md";
+pub(crate) const SKILL_MD: &str = "SKILL.md";
 /// The longest name Codex takes for a skill.
 const CODEX_MAX_NAME: usize = 64;
 
@@ -1090,7 +1090,7 @@ pub fn adapt_for_codex(name: &str, text: &str) -> Result<Option<String>, String>
 
 /// Where a frontmatter key stands.
 #[derive(Debug)]
-enum Key {
+pub(crate) enum Key {
     Missing,
     /// There with nothing in it (`name:`, `''`, `~`), at this line.
     Empty(usize),
@@ -1213,7 +1213,7 @@ fn unread(what: &str) -> String {
 }
 
 /// A line `key: value` with a plain key (no quotes, no indicator first), split at its colon.
-fn plain_key(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn plain_key(line: &str) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
     let colon = (0..bytes.len())
         .find(|&i| bytes[i] == b':' && matches!(bytes.get(i + 1), None | Some(b' ' | b'\t')))?;
@@ -1234,7 +1234,13 @@ fn plain_start(text: &str) -> bool {
 
 /// What a key's value is: on the key's line (`value`, after the colon), the lines indented below it in `below`, the key
 /// itself indented by `base`.
-fn scalar(key: &str, value: &str, below: &[&str], at: usize, base: usize) -> Result<Key, String> {
+pub(crate) fn scalar(
+    key: &str,
+    value: &str,
+    below: &[&str],
+    at: usize,
+    base: usize,
+) -> Result<Key, String> {
     let v = value.trim_start_matches([' ', '\t']);
     // After a closing quote, only a comment.
     let ends = |(text, rest): (String, &str)| {
@@ -1335,7 +1341,7 @@ fn block(key: &str, header: &str, below: &[&str], base: usize) -> Option<Result<
 }
 
 /// A value as Codex takes it: its whitespace run together, on one line.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -1417,7 +1423,7 @@ fn codex_name(folder: &str) -> Result<String, String> {
 
 /// The first paragraph of a skill's text, as Claude Code takes it for a missing description: the first lines holding
 /// text, up to a blank one, run together on one line as Codex reads it.
-fn first_paragraph(body: &str) -> Result<String, String> {
+pub(crate) fn first_paragraph(body: &str) -> Result<String, String> {
     let paragraph: Vec<&str> = body
         .lines()
         .skip_while(|l| l.trim().is_empty())
@@ -1690,9 +1696,9 @@ fn entries(skills: &Path) -> io::Result<Vec<Entry>> {
 }
 
 /// What main's `skills` holds, as far as it could be read.
-struct MainSkills {
+pub(crate) struct MainSkills {
     /// The plain skill folders to copy, by name.
-    copy: Vec<(String, PathBuf)>,
+    pub(crate) copy: Vec<(String, PathBuf)>,
     /// Skills there that cannot be copied now (a link, or unreadable): their copies stay as they are.
     kept: Vec<String>,
     /// Whether main's `skills` was read whole (or is known not to be there): only then does a copy whose skill is not
@@ -1727,7 +1733,7 @@ impl MainSkills {
 
 /// The skills to copy from main: each plain folder in its `skills`, by name, less the app's and hidden ones. A link,
 /// or anything that cannot be read, is reported and keeps what the account has.
-fn main_skills(main: &Path) -> MainSkills {
+pub(crate) fn main_skills(main: &Path) -> MainSkills {
     let dir = main.join(SKILLS);
     let held = match open_entry(&dir, true) {
         Ok(held) => held,

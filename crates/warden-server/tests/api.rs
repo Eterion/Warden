@@ -7,6 +7,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use std::net::SocketAddr;
+use warden_core::model::Provider;
 
 fn add(addr: SocketAddr, provider: &str, folder: &std::path::Path, label: &str) -> Value {
     let body = json!({ "provider": provider, "folder": folder, "label": label }).to_string();
@@ -848,6 +849,8 @@ struct FakeDesktop {
     opened: std::sync::Mutex<Vec<std::path::PathBuf>>,
     /// How many times "Install and restart" reached the desktop app.
     installs: std::sync::atomic::AtomicUsize,
+    /// The changelog pages asked to open in the browser.
+    links: std::sync::Mutex<Vec<String>>,
 }
 
 impl warden_server::app::Desktop for FakeDesktop {
@@ -866,6 +869,11 @@ impl warden_server::app::Desktop for FakeDesktop {
 
     fn open_folder(&self, folder: &std::path::Path) -> std::io::Result<()> {
         self.opened.lock().expect("lock").push(folder.to_owned());
+        Ok(())
+    }
+
+    fn open_link(&self, url: &str) -> std::io::Result<()> {
+        self.links.lock().expect("lock").push(url.to_owned());
         Ok(())
     }
 
@@ -1830,7 +1838,6 @@ fn the_resets_filter_is_checked_saved_and_forgets_removed_accounts() {
 #[test]
 fn memory_settings_are_checked_atomically_and_saved() {
     use warden_core::memory::{self, Day, Kind, Series, SeriesInfo};
-    use warden_core::model::Provider;
 
     let f = Fixture::new();
     let dir = f.data.path().join(memory::DIR);
@@ -2162,5 +2169,300 @@ fn a_failed_resets_read_is_asked_again_on_the_next_interval_reading() {
             .map(Vec::len),
         Some(1)
     );
+    server.stop();
+}
+
+/// Main's own skill at `name`, saying `line`.
+fn own_skill(f: &Fixture, name: &str, line: &str) {
+    common::write(
+        &f.home
+            .path()
+            .join(".claude/skills")
+            .join(name)
+            .join("SKILL.md"),
+        &format!("---\ndescription: Longer.\nmetadata:\n  short-description: {line}\n---\n"),
+    );
+}
+
+#[test]
+fn mains_own_skills_are_in_the_state_and_follow_their_files() {
+    let f = Fixture::new();
+    own_skill(&f, "deploy", "Ship it");
+    own_skill(&f, "synced/docs", "The app's own");
+    let server = f.start();
+    let addr = server.addr;
+    assert_eq!(
+        state(addr)["skills"],
+        json!([{ "name": "deploy", "line": "Ship it", "description": "Longer." }])
+    );
+    own_skill(&f, "take", "Take it");
+    eventually("a new skill", || {
+        state(addr)["skills"].as_array().map(Vec::len) == Some(2)
+    });
+    assert_eq!(state(addr)["skills"][1]["name"], "take");
+    server.stop();
+}
+
+/// A server with one Claude account of Warden's, that can work, and its own CLI.
+fn news_server(
+    f: &Fixture,
+    desktop: Option<std::sync::Arc<FakeDesktop>>,
+) -> warden_server::Running {
+    common::write(&f.home.path().join("bin/claude.cmd"), "@echo off");
+    let folder = f.claude_folder(".claude-work", "work@example.com", "work-token");
+    let server =
+        f.start_with(desktop.map(|d| d as std::sync::Arc<dyn warden_server::app::Desktop>));
+    let body = json!({ "provider": "claude", "folder": folder, "label": "Work" }).to_string();
+    assert_eq!(
+        call(server.addr, "POST", "/api/accounts", Some(&body)).status,
+        200
+    );
+    let setup = json!({ "accounts": [], "skip": true }).to_string();
+    assert_eq!(
+        call(server.addr, "POST", "/api/setup", Some(&setup)).status,
+        200
+    );
+    server
+}
+
+/// Asks for a check and waits until it is over: News, then.
+fn check_news(addr: std::net::SocketAddr) -> Value {
+    assert_eq!(call(addr, "POST", "/api/news/check", None).status, 200);
+    eventually("the check", || state(addr)["news"]["checking"] == false);
+    call(addr, "GET", "/api/news", None).json()
+}
+
+#[test]
+fn news_is_read_picked_from_and_opened_by_its_entries() {
+    let f = Fixture::new();
+    own_skill(&f, "take", "Take a work item");
+    f.news.claude_entry(
+        "effort-starts-over",
+        "Your effort level starts over",
+        "It starts at medium.",
+    );
+    *f.news.answer.lock().expect("lock") = Ok(r#"{"picks":[{"n":1,"title":"Set your effort again","text":"It starts at medium.","command":null,"by":null}]}"#.into());
+    let desktop = std::sync::Arc::new(FakeDesktop::default());
+    let server = news_server(&f, Some(desktop.clone()));
+    let addr = server.addr;
+    let empty = call(addr, "GET", "/api/news", None).json();
+    assert_eq!(
+        (&empty["checkedAt"], &empty["entries"]),
+        (&Value::Null, &json!([]))
+    );
+
+    let news = check_news(addr);
+    assert_eq!(news["entries"][0]["id"], "claude/effort-starts-over");
+    assert_eq!(news["entries"][0]["summary"], "It starts at medium.");
+    let pick = &news["picks"][0];
+    assert_eq!(pick["title"], "Set your effort again");
+    assert_eq!(pick["entry"], "claude/effort-starts-over");
+    assert_eq!(news["versions"][0]["provider"], "claude");
+    // The other changelogs did not answer; the page says so, and the count is there.
+    assert_eq!(
+        news["problem"],
+        "Warden could not read one of the changelogs."
+    );
+    assert_eq!(state(addr)["news"]["unseen"], 1);
+    {
+        let picks = f.news.picks.lock().expect("lock");
+        let (cli, folder, cwd, message) = &picks[0];
+        assert_eq!(cli.file_name().and_then(|n| n.to_str()), Some("claude.cmd"));
+        assert_eq!(folder, &f.home.path().join(".claude-work"));
+        assert_eq!(cwd, &f.data.path().join("news"));
+        assert!(message.contains("Your effort level starts over\nIt starts at medium.\n"));
+        assert!(message.contains("/take (Take a work item)"));
+    }
+
+    // Opened: nothing is new any more, and a page opens at the address Warden builds, only for what News shows.
+    assert_eq!(call(addr, "POST", "/api/news/seen", None).status, 200);
+    assert_eq!(state(addr)["news"]["unseen"], 0);
+    let open = |entry: &str| {
+        let body = json!({ "entry": entry }).to_string();
+        call(addr, "POST", "/api/news/open", Some(&body)).status
+    };
+    assert_eq!(open("claude/effort-starts-over"), 200);
+    for unknown in ["claude/another", "https://example.com/", "claude/../x", ""] {
+        assert_eq!(open(unknown), 404, "{unknown}");
+    }
+    assert_eq!(
+        *desktop.links.lock().expect("lock"),
+        ["https://claude.com/changelog/effort-starts-over"]
+    );
+
+    // Asked again: the unchanged changelog is asked with its ETag, and a day has one pick.
+    f.news.claude_entry("another", "Another", "One more.");
+    let news = check_news(addr);
+    assert_eq!(news["picks"].as_array().map(Vec::len), Some(1));
+    assert!(
+        f.news
+            .asked
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|(url, etag)| url == warden_core::news::FEEDS[0].url
+                && etag.as_deref() == Some("same"))
+    );
+    assert_eq!(f.news.picks.lock().expect("lock").len(), 1);
+    server.stop();
+
+    // Kept over a restart.
+    let server = f.start();
+    let news = call(server.addr, "GET", "/api/news", None).json();
+    assert_eq!(news["picks"][0]["title"], "Set your effort again");
+    // The demo opens nothing.
+    assert_eq!(
+        call(
+            server.addr,
+            "POST",
+            "/api/news/open",
+            Some(r#"{"entry":"claude/effort-starts-over"}"#)
+        )
+        .status,
+        400
+    );
+    server.stop();
+}
+
+#[test]
+fn news_drops_what_is_over_even_when_no_changelog_changed() {
+    use warden_core::news::{Entry, FEEDS, Item, NEWS_FILE, News};
+    const DAY: i64 = 86_400_000;
+    let f = Fixture::new();
+    let now = warden_core::time::now_ms();
+    let entry = |name: &str, days: i64| Entry {
+        id: format!("claude/{name}"),
+        provider: Provider::Claude,
+        at: now - days * DAY,
+        title: name.into(),
+        notes: "x".into(),
+        read: true,
+    };
+    let by = |title: &str, by: &str| Item {
+        entry: "claude/new".into(),
+        provider: Provider::Claude,
+        at: now - 60 * DAY,
+        added_at: now - 60 * DAY,
+        title: title.into(),
+        text: None,
+        command: None,
+        by: Some(by.into()),
+    };
+    let saved = News {
+        etags: FEEDS
+            .iter()
+            .map(|f| (f.id.to_owned(), "same".to_owned()))
+            .collect(),
+        entries: vec![entry("new", 1), entry("old", 40)],
+        picks: vec![by("Over", "2026-01-02"), by("Ahead", "2999-01-02")],
+        ..News::default()
+    };
+    warden_core::store::save(f.data.path(), NEWS_FILE, &saved).expect("save");
+    let server = f.start();
+    let news = check_news(server.addr);
+    assert_eq!(news["problem"], Value::Null);
+    let titles = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .expect("list")
+            .iter()
+            .map(|i| i["title"].as_str().expect("title").to_owned())
+            .collect()
+    };
+    assert_eq!(titles(&news["entries"]), ["new"]);
+    assert_eq!(titles(&news["picks"]), ["Ahead"]);
+    server.stop();
+}
+
+#[test]
+fn news_gives_the_codex_version_of_the_last_run_on_any_account() {
+    let f = Fixture::new();
+    common::write(&f.home.path().join("bin/codex.cmd"), "@echo off");
+    let server = f.start();
+    for (name, day, version) in [
+        (".codex-one", "2026/12/01", "0.180.0"),
+        (".codex-two", "2026/12/02", "0.166.0"),
+    ] {
+        let folder = f.codex_folder(name, &format!("{name}@example.com"), name);
+        let at = day.replace('/', "-");
+        common::write(
+            &folder.join(format!("sessions/{day}/rollout-{at}T10-00-00-a.jsonl")),
+            &format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"a\",\"cli_version\":\"{version}\"}}}}\n"
+            ),
+        );
+        add(server.addr, "codex", &folder, name);
+    }
+    let versions = &call(server.addr, "GET", "/api/news", None).json()["versions"];
+    assert_eq!(
+        (&versions[0]["installed"], &versions[0]["lastRun"]),
+        (&json!("0.166.0"), &json!(true))
+    );
+    server.stop();
+}
+
+#[test]
+fn news_without_a_pick_is_the_plain_changelog_and_says_why() {
+    let f = Fixture::new();
+    f.news.claude_entry("a", "A", "What A is.");
+    // No Claude account but main.
+    common::write(&f.home.path().join("bin/claude.cmd"), "@echo off");
+    let server = f.start();
+    let news = check_news(server.addr);
+    assert_eq!(news["entries"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        news["problem"],
+        "Picking needs a Claude account besides main, and none is in use."
+    );
+    assert!(f.news.picks.lock().expect("lock").is_empty());
+    server.stop();
+
+    // A run that fails is said, and tried again only when asked.
+    let f = Fixture::new();
+    f.news.claude_entry("a", "A", "What A is.");
+    *f.news.answer.lock().expect("lock") = Err("claude took too long".into());
+    let server = news_server(&f, None);
+    let news = check_news(server.addr);
+    assert_eq!(
+        news["problem"],
+        "Today's picks did not work out on Work: claude took too long."
+    );
+    assert_eq!(news["pickFailed"], true);
+    assert_eq!(news["picks"], json!([]));
+    *f.news.answer.lock().expect("lock") = Ok(r#"{"picks":[{"n":1,"title":"Use A"}]}"#.into());
+    let news = check_news(server.addr);
+    assert_eq!(news["picks"][0]["title"], "Use A");
+    assert_eq!(news["pickFailed"], false);
+    assert_eq!(f.news.picks.lock().expect("lock").len(), 2);
+    server.stop();
+
+    // News cannot be saved: no run starts, since it could not be counted, and the next check has it.
+    let f = Fixture::new();
+    f.news.claude_entry("a", "A", "What A is.");
+    *f.news.answer.lock().expect("lock") = Ok(r#"{"picks":[{"n":1,"title":"Use A"}]}"#.into());
+    let server = news_server(&f, None);
+    let file = f.data.path().join("news.json");
+    let _ = std::fs::remove_file(&file);
+    std::fs::create_dir(&file).expect("in the way");
+    let news = check_news(server.addr);
+    assert_eq!(
+        news["problem"],
+        "Warden could not save News, so nothing is picked."
+    );
+    assert!(f.news.picks.lock().expect("lock").is_empty());
+    std::fs::remove_dir(&file).expect("out of the way");
+    let news = check_news(server.addr);
+    assert_eq!(news["picks"][0]["title"], "Use A");
+    server.stop();
+
+    // No network: said, and nothing is lost.
+    f.news.pages.lock().expect("lock").clear();
+    std::fs::remove_file(f.data.path().join("news.json")).expect("a first start");
+    let server = f.start();
+    let news = check_news(server.addr);
+    assert_eq!(
+        news["problem"],
+        "Warden could not read the changelogs: HTTP 404."
+    );
+    assert_eq!(news["checkedAt"], Value::Null);
     server.stop();
 }

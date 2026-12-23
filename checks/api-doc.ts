@@ -28,6 +28,7 @@ export interface ApiType {
 const APP = 'crates/warden-server/src/app.rs';
 const MODEL = 'crates/warden-core/src/model.rs';
 const SESSIONS = 'crates/warden-core/src/sessions.rs';
+const NEWS = 'crates/warden-server/src/news.rs';
 const MEMORY = 'crates/warden-core/src/memory.rs';
 const ROUTING = 'crates/warden-core/src/routing.rs';
 const STORE = 'crates/warden-core/src/store.rs';
@@ -79,6 +80,13 @@ export const API_TYPES: ApiType[] = [
   s(SESSIONS, 'Bin', 'Bin'),
   s(MEMORY, 'MemoryDay', 'MemoryDay'),
   s(APP, 'MemoryWait', 'MemoryWait'),
+  s('crates/warden-core/src/skills.rs', 'Skill', 'Skill'),
+  s(NEWS, 'NewsSummary', 'NewsSummary'),
+  s(NEWS, 'NewsView', 'NewsView'),
+  s(NEWS, 'EntryView', 'EntryView'),
+  s(NEWS, 'VersionView', 'VersionView'),
+  s('crates/warden-core/src/news.rs', 'Item', 'Item'),
+  s(ROUTES_FILE, 'OpenNewsBody', 'POST /api/news/open'),
   s(MEMORY, 'Summary', 'MemoryDay'),
   s(MEMORY, 'SeriesSummary', 'MemoryDay'),
   s(MEMORY, 'Gap', 'MemoryDay'),

@@ -6,6 +6,7 @@
 pub mod api;
 pub mod app;
 pub mod http;
+pub mod news;
 pub mod procs;
 
 use app::{App, Desktop, Log, SignIn};
@@ -42,6 +43,8 @@ pub struct Config {
     pub desktop: Option<Arc<dyn Desktop>>,
     /// Where memory samples come from: this computer ([`procs::SystemMemory`]), or the demo's made-up processes.
     pub memory: Arc<dyn procs::MemorySource>,
+    /// The changelogs News reads, and what runs its daily pick.
+    pub news: (Arc<dyn warden_core::news::NewsSource>, news::Picker),
 }
 
 /// The running core: the app and its background threads, without a listener.
@@ -79,8 +82,8 @@ impl Core {
 }
 
 /// Starts the core: Warden's own outdated hooks rewritten, the hooks' pipe, the usage loop, the memory sampler, the
-/// Codex log watcher, the hook file watcher and the watcher keeping the accounts in step with main's instructions and
-/// skills. Nothing listens on the network.
+/// Codex log watcher, the hook file watcher, the watcher keeping the accounts in step with main's instructions and
+/// skills, and News. Nothing listens on the network.
 pub fn start_core(config: Config) -> io::Result<Core> {
     let app = App::new(
         config.data_dir,
@@ -179,6 +182,11 @@ pub fn start_core(config: Config) -> io::Result<Core> {
         // The Warden accounts kept in step with main's instructions and skills: once now, then as they change.
         let app = Arc::clone(&app);
         threads.push(std::thread::spawn(move || app::watch_main(&app)));
+    }
+    {
+        let app = Arc::clone(&app);
+        let (source, pick) = config.news;
+        threads.push(std::thread::spawn(move || news::run(&app, &*source, &pick)));
     }
     Ok(Core {
         app,

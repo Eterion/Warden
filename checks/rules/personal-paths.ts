@@ -20,6 +20,9 @@ export const ALLOWED_HOSTS = [
   // GitHub's release asset hosts, where the update download is sent on to; github.com itself only through ALLOWED_LINKS.
   'objects.githubusercontent.com',
   'release-assets.githubusercontent.com',
+  // The official changelogs News reads (Claude Code's releases, on github.com, through ALLOWED_LINKS).
+  'claude.com',
+  'learn.chatgpt.com',
 ];
 
 /**
@@ -29,6 +32,8 @@ export const ALLOWED_HOSTS = [
  */
 export const ALLOWED_LINKS = [
   'https://github.com/Eterion/Warden', // Warden's own repository (README)
+  'https://github.com/anthropics/claude-code', // Claude Code's releases, one of the changelogs News reads
+  'https://github.com/openai/codex', // the Codex CLI's releases, another of them
   'https://github.com/rsms/inter', // Inter's licence (ui/public/licenses/)
   'http://scripts.sil.org/OFL', // the SIL Open Font License, in the same file
   'https://www.conventionalcommits.org/', // the commit message rules (AGENTS.md)

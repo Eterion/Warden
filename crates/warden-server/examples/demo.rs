@@ -12,8 +12,9 @@
 //! backend answers a Codex account's banked resets with `<usage-dir>/<token>.resets.json` (as the backend's body), or
 //! none. Using a limit reset in the app answers success after about a second (Claude's claim and Codex's redeem alike),
 //! and the stand-ins remember it until the demo stops: a used reset no longer comes back in their answers, and starting
-//! the demo again brings it back. Nothing leaves this computer, and no program is started: the CLIs on the demo's PATH
-//! (the home's `bin`) are stand-ins the driver writes, and the sign-in only prints.
+//! the demo again brings it back. News comes from made-up changelogs and a made-up pick, checked once at start. Nothing
+//! leaves this computer, and no program is started: the CLIs on the demo's PATH (the home's `bin`) are stand-ins the
+//! driver writes, and the sign-in only prints.
 //!
 //! Memory comes from made-up processes (each hooked session a made-up CLI of its own with three processes under it,
 //! one beside the demo for its window), and a few made-up past days are written to the data folder at start: no real
@@ -448,6 +449,154 @@ fn parse(args: &[String]) -> Result<Args, String> {
     })
 }
 
+/// Stands in for the changelogs News reads: a few made-up entries of the last days, each on its own changelog.
+struct DemoChangelogs;
+
+/// A made-up entry: its changelog, its name there, how many days ago, its title and its text.
+const DEMO_NEWS: [(&str, &str, i64, &str, &str); 8] = [
+    (
+        "codex-cli",
+        "rust-v1.4.0",
+        0,
+        "1.4.0",
+        "In Codex's own changelog too.",
+    ),
+    (
+        "codex",
+        "github-release-1",
+        0,
+        "Codex CLI Release: 1.4.0",
+        "<h2>New Features</h2><ul><li>Set the effort of a single run with <code>--effort low</code>, <code>medium</code> or <code>high</code> in <code>codex exec</code> and <code>codex review</code>, so that a quick check costs less than a full review.</li><li>Open settings while a turn is running.</li></ul>",
+    ),
+    (
+        "claude",
+        "effort-starts-over",
+        1,
+        "Your effort level starts over on the new models",
+        "The new models start at medium effort, whatever you set for the ones before.",
+    ),
+    (
+        "claude",
+        "auto-mode-needs-an-update",
+        2,
+        "Auto mode soon needs a newer Claude Code",
+        "In 30 days auto mode stops in versions older than 3.2.0, in the CLI and in scripts.",
+    ),
+    (
+        "claude-code",
+        "v3.2.1",
+        2,
+        "v3.2.1",
+        "<ul><li>Added <code>/changelog</code>, which lists what changed since your last update</li><li>Changed how many subagents a session can run at once from 20 to 64; set <code>CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS</code> for your own limit</li><li>Fixed a crash</li></ul>",
+    ),
+    (
+        "claude",
+        "projects-message-each-other",
+        3,
+        "Projects can message each other",
+        "One project can now send a message to another of yours.",
+    ),
+    (
+        "claude",
+        "api-keys-in-the-console",
+        4,
+        "API keys move in the Console",
+        "Keys are now under Settings.",
+    ),
+    (
+        "codex",
+        "one-allowance",
+        6,
+        "One allowance for chat and Codex",
+        "<p>Messages in the app now use up the same limit as Codex.</p>",
+    ),
+];
+
+impl warden_core::news::NewsSource for DemoChangelogs {
+    fn get(
+        &self,
+        url: &str,
+        _etag: Option<&str>,
+        _max: u64,
+    ) -> Result<warden_core::news::Got, String> {
+        // A moment, so the page's busy state shows.
+        std::thread::sleep(Duration::from_millis(300));
+        let text = match warden_core::news::FEEDS.iter().find(|f| f.url == url) {
+            Some(feed) => DEMO_NEWS
+                .iter()
+                .filter(|e| e.0 == feed.id)
+                .map(|&(_, name, ago, title, text)| demo_entry(feed.id, name, ago, title, text))
+                .collect(),
+            None => DEMO_NEWS
+                .iter()
+                .find(|e| url.ends_with(e.1))
+                .map(|e| format!("<meta name=\"description\" content=\"{}\"/>", e.4))
+                .ok_or("HTTP 404")?,
+        };
+        Ok(warden_core::news::Got::Text { text, etag: None })
+    }
+}
+
+/// A made-up entry as its feed has it.
+fn demo_entry(feed: &str, name: &str, ago: i64, title: &str, text: &str) -> String {
+    let day = warden_core::time::parse_date(&memory::today(now_ms())).unwrap_or(0) - ago;
+    let (y, m, d) = warden_core::time::civil_from_days(day);
+    if feed == "claude-code" || feed == "codex-cli" {
+        let text = text.replace('<', "&lt;").replace('>', "&gt;");
+        return format!(
+            "<entry><title>{title}</title><updated>{y}-{m:02}-{d:02}T00:00:00Z</updated><link href=\"/{name}\"/><content type=\"html\">{text}</content></entry>"
+        );
+    }
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][usize::try_from(m - 1).unwrap_or(0)];
+    let content = if feed == "codex" {
+        format!("<content:encoded><![CDATA[{text}]]></content:encoded>")
+    } else {
+        String::new()
+    };
+    format!(
+        "<item><title>{title}</title><link>/#/{name}</link><pubDate>{d} {month} {y} 00:00:00 GMT</pubDate>{content}</item>"
+    )
+}
+
+/// Stands in for the run that picks News: a made-up answer about the made-up entries, numbered as its message has them.
+fn demo_pick(message: &str) -> String {
+    let n = |title: &str| {
+        message
+            .lines()
+            .find(|l| l.starts_with('[') && l.ends_with(title))
+            .and_then(|l| l[1..].split(']').next()?.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let by = memory::today(now_ms() + 28 * 24 * 60 * 60 * 1000);
+    let (codex, effort, auto, code, projects, one) = (
+        n("Codex CLI 1.4.0"),
+        n("on the new models"),
+        n("a newer Claude Code"),
+        n("Claude Code 3.2.1"),
+        n("message each other"),
+        n("chat and Codex"),
+    );
+    serde_json::json!({
+        "picks": [
+            { "n": auto, "title": "Update Claude Code to keep auto mode", "text": "Auto mode stops in versions older than 3.2.0, in delegated runs too.", "by": by },
+            { "n": codex, "title": "Set the effort for a single Codex run", "text": "codex exec and codex review now take the effort as an option, so a quick check can cost less than a full review.", "command": "codex exec --effort low" },
+            { "n": effort, "title": "Your saved effort level starts over", "text": "The new models start at medium. The level you saved before does not carry over, so set it again." },
+            { "n": code, "title": "One session can now run 64 subagents at once", "text": "The limit was 20. Set your own if big fan-outs fill the memory.", "command": "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" }
+        ],
+        "also": [
+            { "n": projects, "title": "Projects can now message each other" },
+            { "n": one, "title": "Chat and Codex share one allowance" }
+        ],
+        "tips": [
+            { "n": code, "title": "/changelog", "text": "Lists what changed in Claude Code since your last update.", "command": "/changelog" },
+            { "n": codex, "title": "Settings while a turn is running", "text": "Codex opens them without stopping the turn." }
+        ]
+    })
+    .to_string()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse(&args) {
@@ -504,11 +653,22 @@ fn main() -> ExitCode {
         route_exe: args.route_exe,
         desktop: None,
         memory,
+        news: (
+            Arc::new(DemoChangelogs),
+            Arc::new(|_cli, _folder, _cwd, message, _stopped| {
+                std::thread::sleep(USE_TAKES);
+                Ok(warden_core::fallback::PickAnswer {
+                    text: demo_pick(message),
+                    tokens: (0, 0),
+                })
+            }),
+        ),
     };
     match start(config, args.port) {
         Ok(running) => {
             // checks/demo.ts reads this line for the token.
             eprintln!("demo: open {}", running.url());
+            running.app.check_news();
             running.wait();
             ExitCode::SUCCESS
         }

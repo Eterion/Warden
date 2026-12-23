@@ -16,12 +16,14 @@ pub mod logfile;
 pub mod mainlogin;
 pub mod memory;
 pub mod model;
+pub mod news;
 pub mod pipe;
 pub mod policy;
 pub mod refresh;
 pub mod routing;
 pub mod secret;
 pub mod sessions;
+pub mod skills;
 pub mod store;
 #[doc(hidden)]
 pub mod testdir;

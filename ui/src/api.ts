@@ -136,7 +136,7 @@ export interface Settings {
   resetWarningDays: number;
   /** Whether the Overview's sessions table shows ended and not-known sessions. Set only by its switch there. */
   showQuietSessions: boolean;
-  /** Whether switching between Overview and Memory animates. Defaults to true. */
+  /** Whether switching between Overview, Memory and News animates. Defaults to true. */
   pageTransitions: boolean;
   /** Accounts whose limit resets the Overview leaves out (its filter). */
   hiddenResetAccounts: string[];
@@ -155,6 +155,67 @@ export interface WorkHours {
 
 /** A change to the settings. `keepInTray` and `startWithWindows` only in the desktop app. */
 export type SettingsPatch = Partial<Settings> & { startWithWindows?: boolean };
+
+/** One of the user's own skills: its slash name (without the slash), one line of what it is, its whole description. */
+export interface Skill {
+  name: string;
+  line: string;
+  description: string;
+}
+
+/** What the state says of News: how many picked items are new since it was last opened, and when it last changed. */
+export interface NewsSummary {
+  unseen: number;
+  checking: boolean;
+  checkedAt: number | null;
+  pickedAt: number | null;
+}
+
+/** One thing picked from a changelog entry (`entry` its id). `by`: the day to act by, yyyy-MM-dd. */
+export interface NewsItem {
+  entry: string;
+  provider: Provider;
+  at: number;
+  addedAt: number;
+  title: string;
+  text: string | null;
+  /** A command, setting or variable to copy. */
+  command: string | null;
+  by: string | null;
+}
+
+/** One changelog entry. */
+export interface NewsEntry {
+  id: string;
+  provider: Provider;
+  at: number;
+  title: string;
+  summary: string | null;
+}
+
+/** An installed CLI's version and the newest its changelog names. `lastRun`: the version its last run had. */
+export interface NewsVersion {
+  provider: Provider;
+  installed: string | null;
+  lastRun: boolean;
+  newest: string | null;
+}
+
+/** `GET /api/news`. */
+export interface News {
+  checkedAt: number | null;
+  /** When News was last opened; what was added since is new. */
+  seenAt: number | null;
+  /** Why the last check gave no feeds or no picks. */
+  problem: string | null;
+  /** There was something new to pick from and the last check could not (`problem` says why): the page shows every entry. */
+  pickFailed: boolean;
+  picks: NewsItem[];
+  also: NewsItem[];
+  tips: NewsItem[];
+  entries: NewsEntry[];
+  versions: NewsVersion[];
+}
 
 export interface State {
   hooksOff: boolean;
@@ -179,6 +240,9 @@ export interface State {
   desktop: { startWithWindows: boolean } | null;
   /** A newer Warden the desktop app found; null when there is nothing newer and in the demo in the browser. */
   update: Update | null;
+  /** Main's own skills, by name. */
+  skills: Skill[];
+  news: NewsSummary;
 }
 
 /** A newer Warden: downloading (`downloaded` the percent done, null before it starts) or ready to install. */
@@ -257,6 +321,11 @@ export const api = {
   useReset: (id: string, resetId: string) =>
     request<State>('POST', '/api/accounts/' + encodeURIComponent(id) + '/resets/use', { resetId }),
   openLogFolder: () => request<State>('POST', '/api/logs/open'),
+  news: () => request<News>('GET', '/api/news'),
+  checkNews: () => request<State>('POST', '/api/news/check'),
+  newsSeen: () => request<State>('POST', '/api/news/seen'),
+  /** Opens a changelog entry in the user's browser (desktop app only). */
+  openNews: (entry: string) => request<State>('POST', '/api/news/open', { entry }),
   installUpdate: () => request<State>('POST', '/api/update/install'),
   memoryDay: (date: string, signal?: AbortSignal) =>
     request<MemoryDay>('GET', `/api/memory/day?date=${encodeURIComponent(date)}`, undefined, signal),

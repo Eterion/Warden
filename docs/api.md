@@ -149,7 +149,7 @@ interface Settings {
   resetWarningDays: number;
   /** Whether the Overview's sessions table shows ended and not-known sessions. Defaults to `true` and is set by the switch in the Sessions header. */
   showQuietSessions: boolean;
-  /** Overview and Memory fade when switching pages. Set in Settings › Appearance. Defaults to `true`. */
+  /** Overview, Memory and News fade when switching pages. Set in Settings › Appearance. Defaults to `true`. */
   pageTransitions: boolean;
   /** The accounts (by id; main is `main`) whose limit resets the Overview's list leaves out; default none. Only accounts Warden knows now are listed. Set only by the list's filter. */
   hiddenResetAccounts: string[];
@@ -197,6 +197,85 @@ interface State {
   desktop: { startWithWindows: boolean } | null;
   /** A newer Warden the desktop app found (release builds); null when there is nothing newer and in the demo in the browser. */
   update: Update | null;
+  /** Main's own skills, by name; read at start and as they change. */
+  skills: Skill[];
+  news: NewsSummary;
+}
+
+/**
+ * One of main's own skills (a folder in `~/.claude/skills`; not the app's own `synced` ones, hidden ones, or ones with
+ * `user-invocable: false`): its slash name without the slash, one line of what it is (`short-description` under
+ * `metadata` in its `SKILL.md`, else its description's first sentence; empty when it says nothing), and its whole
+ * description (600 characters at most).
+ */
+interface Skill {
+  name: string;
+  line: string;
+  description: string;
+}
+
+/**
+ * What the state says of News, so the sidebar and an open News page know when to read `GET /api/news` again: how many
+ * picked items were added since News was last opened, whether a check runs or was asked for, when the changelogs were
+ * last read and when Claude last picked from them.
+ */
+interface NewsSummary {
+  unseen: number;
+  checking: boolean;
+  checkedAt: number | null;
+  pickedAt: number | null;
+}
+
+/** News (`GET /api/news`): what is new in Claude and Codex, from their own changelogs (see News below). */
+interface NewsView {
+  checkedAt: number | null;
+  /** When News was last opened (`POST /api/news/seen`). */
+  seenAt: number | null;
+  /** Why the last check gave no changelogs or no picks, as a sentence; the last picks stay. */
+  problem: string | null;
+  /** There was something new to pick from and the last check could not (`problem` says why): the page shows every entry. */
+  pickFailed: boolean;
+  /** Worth the user's time, those with a date to act by first; then other news, then tips. */
+  picks: Item[];
+  also: Item[];
+  tips: Item[];
+  /** Every entry of the last 30 days, newest first. */
+  entries: EntryView[];
+  /** The installed CLIs (one that is not installed is left out). */
+  versions: VersionView[];
+}
+
+/** One thing Claude picked from an entry. Plain text, made up by a model: show it as text only. */
+interface Item {
+  /** The id of the entry it comes from. */
+  entry: string;
+  provider: Provider;
+  /** When the entry was published, and when Warden added the item. */
+  at: number;
+  addedAt: number;
+  title: string;
+  text: string | null;
+  /** A command, setting or variable to copy; Warden never runs it. */
+  command: string | null;
+  /** The day the user must act by, `YYYY-MM-DD`. */
+  by: string | null;
+}
+
+/** One changelog entry; `id` is `<changelog>/<name>`, and `summary` the start of what it says. */
+interface EntryView {
+  id: string;
+  provider: Provider;
+  at: number;
+  title: string;
+  summary: string | null;
+}
+
+/** `lastRun`: `installed` comes from the newest session on a Codex account, so an update since then does not show yet. */
+interface VersionView {
+  provider: Provider;
+  installed: string | null;
+  lastRun: boolean;
+  newest: string | null;
 }
 
 /** A newer Warden: downloading (`downloaded` the percent done in steps of 5, null before it starts or while its size
@@ -340,6 +419,10 @@ interface MemoryWait extends MemoryDay {
 | `DELETE /api/accounts/{id}`                            |                                                               | `State`; Warden forgets the account. Its hooks are removed (as below), and Warden's block and skill copies taken out; the folder is otherwise left as it is. `500` when the hooks, the block or a skill copy could not be removed; the account then stays. `409` while `warden unhook` has stopped the syncs (an uninstall is taking the copies out from the account list it reads, so the account stays in it).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `POST /api/update/install`                             |                                                               | The desktop app installs the downloaded update and starts again: it closes for the installer inside the request, so a successful one gets no answer. `400` in the demo in the browser; `409` when no update is ready; `500` when the installer could not start (the update stays ready).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `POST /api/logs/open`                                  |                                                               | `State`, after the desktop app opened `logDir` in Explorer (`500` when it could not); `400` in the demo in the browser, which shows the path only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `GET /api/news`                                        |                                                               | `NewsView`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `POST /api/news/check`                                 |                                                               | `State`, at once: the check runs in the background (`news.checking`). It always reads the changelogs, and picks when today's pick has not run or gave nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /api/news/seen`                                  |                                                               | `State`; News was opened: nothing in it is new any more. What is due today is checked now.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `POST /api/news/open`                                  | `{ entry }`                                                   | `State`, after the desktop app opened that entry's page in the user's browser; `404` for an entry News does not show, `400` in the demo in the browser.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `GET /api/memory/day?date=<YYYY-MM-DD>`                |                                                               | `MemoryDay` for that local day: today's from memory (the minute being gathered included), a past day's from its file; a day with nothing gives empty lists. `400` "Give the day as YYYY-MM-DD." for a date not written so (or not a real date), `400` "That day has not come yet." for a later one. Not part of `State`: a sample changes no `revision`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `GET /api/memory/today/wait?after=<minute>&sample=<n>` |                                                               | `MemoryWait` for today, as soon as a sample newer than `sample` lands (one every 10 s), or after 50 s either way; at once without `sample` or with one the server does not hold (it started again since). Its minutes are those from `after` on and the minute being gathered (an earlier one after the clock goes back an hour), so the open Memory page asks for the minute it last had and the ones after, and puts each minute it gets in its place. After midnight it answers the new day; the page then reads that day whole. Only the open Memory page on today keeps one waiting. Not part of `State`: a sample changes no `revision`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
@@ -362,6 +445,14 @@ Only when the user confirms using a reset in the app (`POST /api/accounts/{id}/r
 
 - **Claude** (main with Warden's own sign-in, checked and renewed as for a usage reading; a Warden account with the login in its own folder, never renewed: an expired one is not sent), as the Claude CLI sends it: `POST https://api.anthropic.com/api/organizations/{organizationUuid}/reset_rate_limits` with the usage request's headers (`Authorization: Bearer`, `anthropic-beta`, the CLI's `User-Agent`, `x-app: cli`) and `Content-Type: application/json`, body `{"program": "cedar_ember", "grant_id": "<grant id>", "request_id": "<request id>"}`. The organization is the one the sign-in's `oauthAccount.organizationUuid` names (Warden's own sign-in's for main). The grant id must match `^[a-z0-9_-]{1,40}$`, the request id `^[A-Za-z0-9_-]{1,64}$` and the organization's letters, digits and `-` (1 to 64); otherwise nothing is sent. Only `result: "reset"` is a success; `already_used`, `not_limited`, `cooldown`, `ineligible` and `unavailable` are said in plain words, and nothing else from the answer is kept.
 - **Codex**, as Codex's own client redeems a banked reset (`openai/codex`, `codex-rs/backend-client`, `consume_rate_limit_reset_credit_by_id`), with the access token and account id from the account's `auth.json`: `POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume` with the list request's headers (`Authorization: Bearer`, `chatgpt-account-id`, `User-Agent: codex-cli`) and `Content-Type: application/json`, body `{"redeem_request_id": "<request id>", "credit_id": "<credit id>"}`. The credit id must be letters, digits, `_`, `-`, `.` or `:` (1 to 128). Only `code: "reset"` is a success; `nothing_to_reset`, `no_credit` and `already_redeemed` are said in plain words.
+
+## News
+
+The official public changelogs, read without any sign-in: Claude's (`https://claude.com/changelog/rss.xml`), Claude Code's releases (`https://github.com/anthropics/claude-code/releases.atom`), Codex's (`https://learn.chatgpt.com/docs/changelog/rss.xml`) and the Codex CLI's releases (`https://github.com/openai/codex/releases.atom`, without its previews; Codex's changelog has them too, but has been published without the latest ones, so one in both is taken once). They are asked once a day, from 06:00 local time on, first about three minutes after Warden starts, and when the user asks (when none can be read, as without a network, again every half hour until one is); an unchanged one is not sent again (`ETag`). Claude's gives titles only, so each new entry's own page is read for its summary (the first 64 KB, at most 60 a check).
+
+Then, when something is new, one `claude` run picks from it: at most one a day (a run that failed is tried again only when the user asks), on the first Claude account of Warden's, in Warden's order, that can take work; never main. The run has no tools and none of the user's setup (`--safe-mode`, `--tools ""`, no MCP servers, no slash commands, no saved session), in the empty folder `news` in the data folder, for three minutes at most. It is given the new entries (48 KB at most, the newest first; those left over wait for the next run), the installed and newest versions, what News already says, and the names and lines of the user's skills: nothing about projects, sessions, accounts or folders. Its answer is checked before any of it is kept: plain text, capped, each item tied to an entry it was given, a command only when it is plain, every word of it (values included) is one the entry writes, and it sets nothing about permissions, the sandbox or approvals. An answer in another form, or without one usable item, counts as a failed run and leaves the entries to pick from. A run is counted on disk before it starts; when that cannot be saved, none starts. The log says how many items were picked and the tokens used, never the text.
+
+An entry's address is built from its id, never taken from a changelog or an answer, so a link always leads to one of those changelogs. A `--no-hooks` run, and one before setup is done, checks only when asked.
 
 ## The status hook
 
@@ -399,6 +490,8 @@ In the data folder: `--data-dir`, or `%APPDATA%\Warden`, shared by the server, t
 - `session-parents.json`: which main session started each delegated run (provider, the run's session id, its main session's id, when learned), so the sessions tree is whole again after Warden restarts. Session ids only; at most 200, each kept 24 hours.
 - `memory/memory-<YYYY-MM-DD>.jsonl`: memory over time, one file a local day (a new one at local midnight), recorded every 10 s while Warden runs (window open or in the tray) and kept per minute: each series' highest value that minute. JSON lines, appended once a minute (a cut last line is skipped on reading): a series line when a series first appears that day or its names change (`MemorySeries`; the last line for a number counts), and one minute line for each minute of the day (`MemoryMinute`; a minute already written, after Warden started again within it or in the hour that repeats when daylight saving ends, is merged in memory only). Memory figures, account ids and labels, session ids, and session and project names (at most 64 characters; a word that reads like a path or a program, such as a folder in a title, becomes `…`) only; never a prompt, token, command line, path or process name. Kept 30 days (today's counted) and at most 20 MB in all (the oldest go first; checked at start and at midnight); a day holds at most 200 series, 1,440 minute lines and 6 MB. Today's minutes are also kept in memory. Each sample reads the computer's total and available memory. It takes one process snapshot if a hooked session has a known CLI or a remembered process was still running at the last snapshot. The snapshot gives process parents, start times and private memory (Windows' private bytes). Only processes linked to a session and Warden's own count. A child can inherit the session of a recently seen parent when the child's start time fits. Nothing else of another process is read. Nothing is read, written or removed through a link: a `memory` folder or day file that is a link or junction is left alone (and the failure logged once).
 - `memory/linked.json`: the saved snapshot time and up to 2,000 running process links. Each link holds a process id, start time and index into a table of series with the same fields and name masking as the day files. Warden writes it atomically when the links change and saves the latest snapshot on shutdown. An empty set removes the file. On restart a process keeps its series when both its id and start time match. For a parent found missing, only a child's start time before the saved snapshot can qualify it to inherit the link. Unreadable, invalid, oversized (over 4 MiB), or unsupported files are ignored and logged once without their contents. Links and junctions are left alone. This file has its own cap and stays out of the day API and day-file cleanup.
+- `news.json`: News: the changelogs' entries of the last 30 days (300 at most, 6,000 bytes of text each), what was picked from them (at most 12 picks and 20 others for 14 days, a dated one until its day has passed, and 6 tips for 30 days), when it was checked, picked and opened, and each changelog's `ETag` and newest version.
+- `news/`: the empty folder the picking run starts in.
 - `refresh.lock`: present while a background refresh runs.
 - `in-step.lock`: held unshared while Warden writes an account's block or skill copies: by the server for each sync, by `warden unhook` while it takes them out.
 - `in-step.stop`: left by `warden unhook`, so the running Warden keeps no account in step with main any more; cleared when Warden starts again.

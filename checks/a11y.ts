@@ -23,6 +23,7 @@ import {
   longDoingState,
   memoryDay,
   hooksState,
+  newsState,
   normalState,
   problemsState,
   quietHiddenState,
@@ -79,7 +80,11 @@ type Fixture =
   | 'memoryWarden'
   | 'memoryAllHidden'
   | 'memoryLongParent'
-  | 'memoryBandHidden';
+  | 'memoryBandHidden'
+  | 'news'
+  | 'newsPlain'
+  | 'newsNone'
+  | 'newsChecking';
 
 /** What to do on a page once it is ready, to reach a state such as a menu's modal (Playwright selectors). */
 /** `hover` rests the pointer on an element; `press` also holds the button down on it, until the page is checked. */
@@ -371,6 +376,75 @@ export const PAGES: {
     fixture: 'memoryBandHidden',
     ready: '[data-band-row="account:a2"] [role=checkbox][aria-checked=false]',
     steps: [{ waitFor: '[data-legend-band="account:a2"] .border-control' }],
+  },
+  {
+    // In the desktop app, where the entries open in the browser: a dated pick in amber, new ones tagged.
+    name: 'news',
+    path: '/?desktop#/news',
+    fixture: 'news',
+    ready: '[data-news-by]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    name: 'news-from-overview',
+    path: '/',
+    fixture: 'news',
+    ready: 'main [role=table]',
+    steps: [
+      {
+        navigateKeepingHeight: '#/news',
+        target: 'main header:has(h1)',
+        nextTarget: 'main header:has(h1:text-is("News"))',
+      },
+      { waitFor: '[data-news-by]' },
+    ],
+  },
+  {
+    name: 'news-everything-narrow',
+    path: '/?desktop#/news',
+    fixture: 'news',
+    ready: '[data-news-by]',
+    steps: [{ click: '[data-news-everything]' }, { waitFor: '#also-heading >> text=Everything' }],
+    viewport: { width: 800, height: 1240 },
+  },
+  {
+    // A copy chip from the keyboard.
+    name: 'news-copy-focus',
+    path: '/?desktop#/news',
+    fixture: 'news',
+    ready: '[data-news-by]',
+    steps: [
+      { focus: 'role=button[name="Copy codex exec --effort low"]' },
+      { focused: '[aria-label="Copy codex exec --effort low"]:focus-visible' },
+    ],
+  },
+  {
+    // Nothing could be picked: the changelog itself, and why, in grey.
+    name: 'news-plain',
+    path: '/?desktop#/news',
+    fixture: 'newsPlain',
+    ready: '[data-news-none]',
+  },
+  {
+    name: 'news-first-run',
+    path: '/#/news',
+    fixture: 'newsNone',
+    ready: '[data-version]',
+  },
+  {
+    name: 'news-checking',
+    path: '/?desktop#/news',
+    fixture: 'newsChecking',
+    ready: '[data-news-check][aria-busy=true]',
+  },
+  {
+    // A skill's whole description, from the keyboard.
+    name: 'overview-skills',
+    path: '/',
+    fixture: 'normal',
+    ready: '[data-skill]',
+    steps: [{ focus: '[data-skill=standup]' }, { waitFor: '[role=tooltip]' }],
+    viewport: { width: 1600, height: 900 },
   },
   {
     name: 'overview',
@@ -1206,6 +1280,9 @@ function fakeApi(current: () => Fixture): Plugin {
                         ? resetSuggestedState(now)
                         : normalState(now);
         if (fixture === 'hooksOff') state.hooksOff = true;
+        if (fixture.startsWith('news')) state.desktop = { startWithWindows: true };
+        if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
+        if (fixture === 'newsChecking') state.news.checking = true;
         if (fixture === 'memoryComputer') state.settings.memoryScale = 'computer';
         if (fixture === 'memoryWarden') state.settings.memoryFilter.showWarden = true;
         if (fixture === 'memoryAllHidden') {
@@ -1313,6 +1390,10 @@ function fakeApi(current: () => Fixture): Plugin {
         }
         const url = req.url ?? '';
         if (url.startsWith('/state/wait') || url.startsWith('/memory/today/wait')) return;
+        if (url === '/news') {
+          send(res, newsState(now, fixture === 'newsPlain' ? 'plain' : fixture === 'newsNone' ? 'none' : 'picked'));
+          return;
+        }
         if (url.startsWith('/memory/day')) {
           const date = /date=([\d-]+)/.exec(url)?.[1] ?? localDay(now);
           const variant =

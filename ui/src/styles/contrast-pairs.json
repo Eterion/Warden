@@ -630,6 +630,18 @@
     "use": "pressed filled chip that is off"
   },
   {
+    "fg": "chip-off-text",
+    "bg": ["panel", "press"],
+    "min": 4.5,
+    "use": "hovered copy chip on the panel"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "press-strong"],
+    "min": 4.5,
+    "use": "pressed copy chip on the panel"
+  },
+  {
     "fg": "text",
     "bg": ["panel", "press"],
     "min": 4.5,

@@ -23,7 +23,8 @@ unwrap_used = "warn"
 codegen-units = 1
 lto = true
 strip = true
-opt-level = "s"
+# Smallest: a desktop app that waits for events gains nothing from larger loops (the budgets measure its speed).
+opt-level = "z"
 
 # Keep source locations for workspace debugging without full variable/type records.
 [profile.dev]

@@ -67,6 +67,7 @@ describe('NowCard with work items', () => {
       chat({ id: 'a', name: '4110 split the bill', workItems: [4110] }),
       chat({ id: 'b', name: 'fix the hours', workItems: [4120] }),
       chat({ id: 'c', name: 'Tidy up', workItems: [] }),
+      chat({ id: 'd', name: 'order 14110', workItems: [4110] }),
     ]);
     const c = await card();
     const link = row(c, 'a').get('a[data-session-name]');
@@ -77,6 +78,8 @@ describe('NowCard with work items', () => {
     expect(row(c, 'b').get('[data-session-item]').text()).toBe('4120Opening hours');
     expect(row(c, 'b').get('a').attributes('href')).toBe('#/devops/release/4120');
     expect(row(c, 'b').get('[data-stage]').attributes('data-stage')).toBe('release');
+    // Part of a longer number is not its number.
+    expect(row(c, 'd').get('[data-session-item]').text()).toBe('4110The bill is wrong');
     // One without an item is as it always was.
     expect(row(c, 'c').find('a').exists()).toBe(false);
     expect(row(c, 'c').find('button[data-session-name]').exists()).toBe(true);
@@ -118,6 +121,29 @@ describe('NowCard with work items', () => {
     expect(row(c, 'a').classes()).toContain('grid-cols-now');
   });
 
+  it('has no column for the stage while the lines that say one are folded away', async () => {
+    server(() => view());
+    start([chat({ id: 'a', workItems: [4110] }), chat({ id: 'b', state: 'idle', workItems: [] })]);
+    const c = await card();
+    expect(row(c, 'b').classes()).toContain('grid-cols-now-stages');
+    await c.get('[data-now=working] [data-band]').trigger('click');
+    expect(row(c, 'b').classes()).toContain('grid-cols-now');
+  });
+
+  it('keeps the focus on a name that turns into a link when its item is read, and back', async () => {
+    let answer: (r: Response) => void = () => {};
+    server(() => new Promise<Response>((r) => (answer = r)));
+    start([chat({ workItems: [4110] })]);
+    const c = await card();
+    row(c, 'c1').get<HTMLElement>('button[data-session-name]').element.focus();
+    answer(new Response(JSON.stringify(view())));
+    await flushPromises();
+    expect(document.activeElement).toBe(row(c, 'c1').get('a[data-session-name]').element);
+    apply({ ...store.state!, devops: null });
+    await flushPromises();
+    expect(document.activeElement).toBe(row(c, 'c1').get('button[data-session-name]').element);
+  });
+
   it('looks as before while DevOps is not connected or cannot be read', async () => {
     const asked = server(() => view({ readAt: null, items: [] }));
     start([chat({ workItems: [4110] })], false);
@@ -150,7 +176,11 @@ describe('NowCard with work items', () => {
     expect(asked).toHaveLength(2);
     store.away = false;
     await flushPromises();
-    await c.setProps({ sessions: [] });
+    // The chosen accounts have none to show.
+    await c.setProps({ chosen: ['other'] });
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(asked).toHaveLength(3);
+    await c.setProps({ chosen: [], sessions: [] });
     vi.advanceTimersByTime(10 * 60_000);
     expect(asked).toHaveLength(3);
   });

@@ -4,7 +4,7 @@
 // work item it is for, when the caller gives one, stands under its name, and the whole line then opens it; of several
 // each is a link of its own. The list around it is the caller's, in a `now-list`.
 import { MessageSquare } from '@lucide/vue';
-import { computed } from 'vue';
+import { computed, nextTick, useTemplateRef, watch } from 'vue';
 import type { WorkItem } from '../api';
 import {
   isQuiet,
@@ -46,7 +46,19 @@ const LINKS = 3;
 /** The one item it is for, which its line opens. */
 const only = computed(() => (work.value.length === 1 ? work.value[0]! : null));
 /** Its name says the item's number already. */
-const numbered = computed(() => !!only.value && sessionName(s.value).includes(String(only.value.item.id)));
+const numbered = computed(() => !!only.value && sessionName(s.value).split(/\D+/).includes(String(only.value.item.id)));
+
+// Once its item is known the name turns from a button into a link, and back: the focus goes with it.
+const line = useTemplateRef<HTMLElement>('line');
+const nameElement = () => line.value?.querySelector<HTMLElement>('[data-session-name]');
+watch(
+  () => !!only.value,
+  async () => {
+    if (!line.value || nameElement() !== document.activeElement) return;
+    await nextTick();
+    nameElement()?.focus();
+  },
+);
 
 /** Drawn faded: a parent shown only for the sessions under it, or a session that has ended or is not known. */
 const dim = computed(() => props.row.faded || isQuiet(s.value));
@@ -72,6 +84,7 @@ const whole = computed(() =>
 
 <template>
   <li
+    ref="line"
     :class="[
       'group relative grid items-center gap-x-4 text-13',
       props.stages ? 'grid-cols-now-stages' : 'grid-cols-now',
@@ -166,7 +179,8 @@ const whole = computed(() =>
       />
     </span>
 
-    <span v-if="props.stages" class="now-first min-w-0">
+    <!-- Out of the pointer's way: the line's link lies under it. -->
+    <span v-if="props.stages" class="now-first pointer-events-none min-w-0">
       <StagePill v-if="only && !dim" short :stage="only.item.stage" :state="only.item.state" />
     </span>
 

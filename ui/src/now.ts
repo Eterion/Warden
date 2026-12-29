@@ -21,11 +21,10 @@ const NAME: Record<NowKey, string> = {
   quiet: 'Ended and not known',
 };
 
-/** The work items a session's line names: those it is for, unless the line of the one that started it says them. */
+/** The work items a session's line names: those it is for that the line of the one that started it does not say. */
 export function itemsOf(row: TreeRow, items: Map<number, WorkItem>): WorkItem[] {
-  const { workItems } = row.session;
-  if (row.parent && workItems.every((id) => row.parent!.workItems.includes(id))) return [];
-  return workItems.flatMap((id) => items.get(id) ?? []);
+  const said = row.parent?.workItems ?? [];
+  return row.session.workItems.filter((id) => !said.includes(id)).flatMap((id) => items.get(id) ?? []);
 }
 
 /** The group a session and all under it belong to: whatever is most urgent among them. */

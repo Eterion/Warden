@@ -77,6 +77,7 @@ describe('itemsOf', () => {
         session('a', { workItems: [1] }),
         session('b', { parentId: 'a', workItems: [1] }),
         session('c', { parentId: 'a', workItems: [2] }),
+        session('e', { parentId: 'a', workItems: [1, 2] }),
         // The one that started it is not here.
         session('d', { parentId: 'gone', workItems: [1] }),
       ]).sort(),
@@ -85,6 +86,7 @@ describe('itemsOf', () => {
       ['b', []],
       ['c', [2]],
       ['d', [1]],
+      ['e', [2]],
     ]);
   });
 });

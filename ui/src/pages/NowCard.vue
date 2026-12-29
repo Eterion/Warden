@@ -30,7 +30,7 @@ const filtered = computed(() =>
 const groups = computed(() => nowGroups(sessionTree(filtered.value, props.chosen.length ? live.value : undefined)));
 
 // Read only while there is a session to say it of; what goes wrong is said on the DevOps page.
-const { data } = useDevOps({ wanted: () => live.value.length > 0, older: false });
+const { data } = useDevOps({ wanted: () => filtered.value.length > 0, older: false });
 const items = computed(() => new Map(data.value?.items.map((i) => [i.id, i])));
 const waiting = computed(() => new Set(live.value.filter((s) => waitsSince(s) !== null).flatMap((s) => s.workItems)));
 /** The items a line names, each with its address in its own list on the DevOps page. */
@@ -39,15 +39,16 @@ const workOf = (r: TreeRow) =>
     item,
     href: `#/${workPath(listOf(item, waiting.value.has(item.id), store.now), item.id)}`,
   }));
-/** Whether a line has a stage to say, so the list needs a column for it. */
-const stages = computed(() =>
-  groups.value.some((g) => g.rows.some((r) => !r.faded && !isQuiet(r.session) && workOf(r).length === 1)),
-);
-
 const showQuiet = computed(() => store.state?.settings.showQuietSessions ?? true);
 const folded = ref(new Set<NowKey>());
 const error = ref<string | null>(null);
 const isFolded = (k: NowKey) => (k === 'quiet' ? !showQuiet.value : folded.value.has(k));
+/** Whether a line on screen has a stage to say, so the list needs a column for it. */
+const stages = computed(() =>
+  groups.value
+    .filter((g) => !isFolded(g.key))
+    .some((g) => g.rows.some((r) => !r.faded && !isQuiet(r.session) && workOf(r).length === 1)),
+);
 async function fold(k: NowKey, on: boolean): Promise<void> {
   if (k === 'quiet') error.value = await act(() => api.settings({ showQuietSessions: !on }));
   else if (on) folded.value.add(k);

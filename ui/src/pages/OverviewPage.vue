@@ -431,8 +431,9 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                 ></button>
                 <AccountIcon :account="a" size="lg" class="relative" />
                 <span class="relative flex min-w-0 flex-col items-start">
-                  <span class="flex max-w-full items-center gap-2">
-                    <span class="truncate text-14 font-semibold">{{ a.label }}</span>
+                  <!-- The tags go under a name that leaves them no room, and long texts wrap: nothing here is cut short. -->
+                  <span class="flex max-w-full flex-wrap items-center gap-x-2">
+                    <span class="min-w-0 text-14 font-semibold wrap-anywhere">{{ a.label }}</span>
                     <WTag v-if="mainTag(a)">{{ mainTag(a) }}</WTag>
                     <WTooltip
                       v-if="a.id === nextId"
@@ -451,12 +452,9 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                     @click.stop
                     >{{ row.signedIn }}</WTooltip
                   >
-                  <span
-                    v-else-if="a.identity"
-                    :class="['max-w-full truncate text-12', faint(a.id)]"
-                    :title="a.identity.email"
-                    >{{ a.identity.email }}</span
-                  >
+                  <span v-else-if="a.identity" :class="['max-w-full text-12 wrap-anywhere', faint(a.id)]">{{
+                    a.identity.email
+                  }}</span>
                 </span>
               </div>
 
@@ -469,7 +467,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
               >
                 <span v-if="k === 0 && row.noteText" class="sr-only">{{ row.noteText }}</span>
                 <template v-if="limit">
-                  <span class="flex items-baseline justify-between gap-x-2">
+                  <span class="flex flex-wrap items-baseline justify-between gap-x-2">
                     <span
                       :class="['text-14 font-semibold tabular-nums', row.idleTip && 'text-secondary']"
                       :aria-label="limit.used"
@@ -477,9 +475,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                       data-used
                       >{{ limit.percent }}%</span
                     >
-                    <span :class="['truncate text-12 first-letter:uppercase', faint(a.id)]" :title="limit.reset">{{
-                      limit.reset
-                    }}</span>
+                    <span :class="['text-12 first-letter:uppercase', faint(a.id)]">{{ limit.reset }}</span>
                   </span>
                   <!-- The row handles pointer clicks. Its own button handles the filter from the keyboard. -->
                   <WTooltip v-if="tip" :text="tip" as-child>

@@ -103,15 +103,20 @@ async function onKey(e: KeyboardEvent): Promise<void> {
               ? 'cursor-pointer bg-primary text-on-primary hov:bg-primary-hover press:bg-primary-press'
               : d.can
                 ? 'cursor-pointer text-text hov:bg-chip-off press:bg-press'
-                : 'cursor-default text-text opacity-40',
+                : 'cursor-default text-text',
           ]"
           @click="pick(d)"
         >
           <span class="sr-only">{{ d.title }}</span>
-          <span aria-hidden="true" :class="['text-10 font-medium', d.iso !== props.day && 'text-tertiary']">{{
-            d.letter
+          <!-- Only what a day without recordings says is faint, never its focus ring. -->
+          <span
+            aria-hidden="true"
+            :class="['text-10 font-medium', d.iso !== props.day && 'text-tertiary', !d.can && 'opacity-40']"
+            >{{ d.letter }}</span
+          >
+          <span aria-hidden="true" :class="['text-13 font-semibold tabular-nums', !d.can && 'opacity-40']">{{
+            d.number
           }}</span>
-          <span aria-hidden="true" class="text-13 font-semibold tabular-nums">{{ d.number }}</span>
           <span
             v-if="d.iso === props.today"
             aria-hidden="true"

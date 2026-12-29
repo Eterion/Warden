@@ -43,7 +43,7 @@ describe('StateIcon', () => {
     expect(svg.classes()).toContain('size-3.5');
   });
 
-  it('draws working as a still thin ring with the green arc turning on it, only the arc on the shared clock', () => {
+  it('draws working as a still thin ring with the grey arc turning on it, only the arc on the shared clock', () => {
     // Record which elements v-sync-spin puts on the shared clock.
     const synced: Element[] = [];
     Element.prototype.getAnimations = function (this: Element) {

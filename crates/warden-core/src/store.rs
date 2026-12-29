@@ -80,7 +80,7 @@ pub enum Theme {
 
 /// The app's accent colour: what can be acted on is drawn in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub enum Accent {
     #[default]
     Blue,
@@ -88,6 +88,21 @@ pub enum Accent {
     Orange,
     Rose,
     Graphite,
+}
+
+/// Only its name is an accent: serde's own enums would also take an object, `{"teal": null}`.
+impl TryFrom<String> for Accent {
+    type Error = &'static str;
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Ok(match name.as_str() {
+            "blue" => Self::Blue,
+            "teal" => Self::Teal,
+            "orange" => Self::Orange,
+            "rose" => Self::Rose,
+            "graphite" => Self::Graphite,
+            _ => return Err("not one of the accents"),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1089,6 +1104,7 @@ mod tests {
             r#"{"version":2,"reserve":30,"accent":"violet"}"#,
             r#"{"version":2,"reserve":30,"accent":3}"#,
             r#"{"version":2,"reserve":30,"accent":{}}"#,
+            r#"{"version":2,"reserve":30,"accent":{"teal":null}}"#,
         ] {
             let s: Settings = serde_json::from_str(raw).expect(raw);
             assert_eq!((s.accent, s.reserve), (Accent::Blue, 30), "{raw}");

@@ -1977,6 +1977,7 @@ fn the_accent_is_blue_until_one_of_the_others_is_picked() {
         json!("Teal"),
         json!(1),
         json!({}),
+        json!({"teal": null}),
         Value::Null,
     ] {
         let reply = call(

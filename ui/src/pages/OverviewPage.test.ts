@@ -369,6 +369,16 @@ describe('OverviewPage', () => {
     expect(row.text()).toContain('ann@example.com');
   });
 
+  it('cuts nothing in an account’s row short: its texts wrap and its tags go under the name', () => {
+    store.state = state([
+      account({ id: 'main', label: 'Main', identity: { email: 'ann@example.com', organization: null } }),
+    ]);
+    const row = cards(mount(OverviewPage))[0]!;
+    expect(row.findAll('.truncate, [title]')).toHaveLength(0);
+    const name = row.findAll('span').find((s) => s.classes('font-semibold') && s.text() === 'Main')!;
+    expect(name.element.parentElement!.classList).toContain('flex-wrap');
+  });
+
   it('shows Extra usage only for spend above zero, and leaves it out for the others', () => {
     const extra = (usedCredits: number) => ({
       readAt: NOW,
@@ -569,7 +579,10 @@ describe('OverviewPage', () => {
       said.push(document.getElementById(name.attributes('aria-describedby') ?? '')!.textContent!);
       name.element.blur();
     }
-    expect(said).toEqual(['Same task\nEditing files\nOn Main\nID 7b8c9d0e', 'Same task\nOn Main\nID c3d4e5f6']);
+    expect(said).toEqual([
+      'Same task\nIn shop\nEditing files\nOn Main\nID 7b8c9d0e',
+      'Same task\nIn shop\nOn Main\nID c3d4e5f6',
+    ]);
     page.unmount();
   });
 
@@ -717,9 +730,9 @@ describe('OverviewPage', () => {
     const [parent, child, signedIn] = sessionRows(page);
     const tips = page.findAllComponents({ name: 'WTooltip' }).map((t) => String(t.props('text')));
     expect(tips).toContain(
-      'A long session name that would wrap in a narrow table\nWaiting for your next message\nOn Second account\nID k1',
+      'A long session name that would wrap in a narrow table\nIn a-rather-long-project-name\nWaiting for your next message\nOn Second account\nID k1',
     );
-    expect(tips).toContain('Session w\nEditing files\nSigned in as someone-else@example.com\nID w');
+    expect(tips).toContain('Session w\nIn shop\nEditing files\nSigned in as someone-else@example.com\nID w');
     // Screen readers still hear who started it.
     expect(nameOf(child!)).toBe('A long session name that would wrap in a narrow table. Started by Overview design');
     // The project stands beside the name of a session nobody here started; one under another is in its parent's.

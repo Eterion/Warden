@@ -43,6 +43,10 @@ describe('MemoryDayStrip', () => {
     cell(strip, '2026-11-04').element.focus();
     await flushPromises();
     expect(said(cell(strip, '2026-11-04'))).toBe('Wednesday, 4 November\nNothing was recorded on this day.');
+    // What it says is faint; the button, with its focus ring, is not.
+    expect(cell(strip, '2026-11-04').classes()).not.toContain('opacity-40');
+    expect(cell(strip, '2026-11-04').findAll('.opacity-40')).toHaveLength(2);
+    expect(cell(strip, '2026-11-03').find('.opacity-40').exists()).toBe(false);
     strip.unmount();
     const early = open(TODAY, false);
     cell(early, '2026-11-04').element.focus();

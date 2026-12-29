@@ -60,6 +60,7 @@ const signedIn = (r: TreeRow) => `Signed in as ${r.session.signedInAs}`;
 const whole = (r: TreeRow) =>
   [
     sessionName(r.session),
+    r.session.project && `In ${r.session.project}`,
     r.session.doing,
     r.session.signedInAs ? signedIn(r) : `On ${label(r)}`,
     `ID ${r.session.id.slice(-8)}`,

@@ -413,6 +413,61 @@ fn the_devops_token_stays_in_the_credential_store() {
     server.stop();
 }
 
+/// The time worked is kept as numbers alone: no title, prompt, tool input, folder, branch, session id or account of
+/// the chats it comes from.
+#[test]
+fn the_time_worked_keeps_only_numbers() {
+    let f = Fixture::new();
+    f.devops
+        .items
+        .lock()
+        .expect("lock")
+        .push((5011, "Bug", "Active", "Wrong totals", "Ann", 0));
+    let folder = f.claude_folder(".claude-work", "ann@acme.example", "t1");
+    let transcript = folder.join("projects").join("p").join("s1.jsonl");
+    let title = serde_json::json!({ "type": "custom-title", "customTitle": "5011 Wrong totals", "sessionId": "session-one" });
+    common::write(&transcript, &format!("{title}\n"));
+    let server = f.start();
+    let addr = server.addr;
+    let body = serde_json::json!({ "provider": "claude", "folder": folder, "label": "Work" });
+    let added = call(addr, "POST", "/api/accounts", Some(&body.to_string())).json();
+    let account = added["accounts"][0]["id"].as_str().expect("id").to_owned();
+    let connect = r#"{"organization": "example", "project": "Example Project", "token": "made-up-token-made-up-token"}"#;
+    assert_eq!(call(addr, "PUT", "/api/devops", Some(connect)).status, 200);
+    for name in ["UserPromptSubmit", "PreToolUse"] {
+        let event = serde_json::json!({
+            "session_id": "session-one", "hook_event_name": name, "cwd": f.home.path().join("shop"),
+            "transcript_path": transcript, "prompt": canary_text("prompt"),
+            "tool_name": "Bash", "tool_input": { "command": canary_text("tool input") },
+        });
+        assert!(common::hook_event(f.data.path(), &account, &event));
+    }
+    server.app.count_work();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    server.app.count_work();
+    server.stop();
+    let text = std::fs::read_to_string(f.data.path().join("worked.json")).expect("saved");
+    let saved: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let keys = |v: &serde_json::Value| -> Vec<String> {
+        let mut keys: Vec<_> = v.as_object().expect("object").keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&saved), ["organization", "since", "worked"]);
+    assert_eq!(saved["organization"], "example");
+    let worked = saved["worked"].as_array().expect("worked");
+    assert_eq!(worked.len(), 1, "{text}");
+    assert_eq!(keys(&worked[0]), ["at", "numbers"]);
+    assert_eq!(worked[0]["numbers"], serde_json::json!([5011]));
+    for mark in worked[0]["at"].as_array().expect("marks") {
+        let mark = mark.as_array().expect("a mark");
+        assert!(
+            mark.len() == 2 && mark.iter().all(serde_json::Value::is_i64),
+            "{text}"
+        );
+    }
+}
+
 /// Whatever the page is asked for, every request that leaves for Azure DevOps only reads.
 #[test]
 fn warden_never_changes_anything_in_devops() {

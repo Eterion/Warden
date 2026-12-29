@@ -525,7 +525,7 @@ export const PAGES: {
     ready: '[data-item]',
   },
   {
-    // An item open beside the list, a step under the pointer.
+    // An item open beside the list, a step under the pointer: one step under its estimate, one over, one under way.
     name: 'devops-item',
     path: '/?desktop#/devops/4120',
     fixture: 'devops',
@@ -543,12 +543,13 @@ export const PAGES: {
     viewport: { width: 800, height: 700 },
   },
   {
-    // Between the two: the list at its narrowest, and one column in the panel.
+    // Between the two: the list at its narrowest, and one column in the panel. Every step has an estimate, so the
+    // whole is compared.
     name: 'devops-item-beside',
     path: '/?desktop#/devops/4110',
     fixture: 'devops',
-    ready: '[data-activity]',
-    viewport: { width: 1280, height: 900 },
+    ready: '[data-time]',
+    viewport: { width: 1280, height: 1160 },
   },
   {
     // In a short window the list and the panel each scroll on their own.
@@ -580,7 +581,15 @@ export const PAGES: {
     viewport: { width: 1600, height: 900 },
   },
   {
-    // A closed item whose pull requests wait, and a token that may not read them.
+    // One that is done: what it took in all against its estimate.
+    name: 'devops-item-done',
+    path: '/?desktop#/devops/release/4140',
+    fixture: 'devops',
+    ready: '[data-time] [data-off]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    // A closed item whose pull requests wait, and a token that may not read them. It was there before Warden counted.
     name: 'devops-item-closed',
     path: '/?desktop#/devops/release/4160',
     fixture: 'devopsNoCode',
@@ -678,6 +687,17 @@ export const PAGES: {
     path: '/?desktop#/settings/devops',
     fixture: 'devopsRefused',
     ready: '[data-devops-problem]',
+  },
+  {
+    name: 'settings-devops-another',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devops',
+    ready: '[data-devops-change]',
+    steps: [
+      { click: '[data-devops-change]' },
+      { fill: '#devops-organization', text: 'other' },
+      { waitFor: '[data-devops-another] >> text=starts the time' },
+    ],
   },
   {
     name: 'settings-devops-disconnect',

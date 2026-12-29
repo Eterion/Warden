@@ -11,6 +11,7 @@ import type {
   WorkPull,
   WorkStage,
   WorkStep,
+  WorkTime,
   WorkWho,
 } from './api';
 import { dayText, resetTime } from './format';
@@ -250,10 +251,126 @@ export function stagesOf(item: OpenedItem, pullsWaiting: number): StageView[] {
 }
 
 /** A step in full, for its tooltip. */
-export const stepText = (s: WorkStep, opens: boolean): string =>
-  [s.title, `${s.typeName} ${s.id}, ${s.state}`, whoName(s), opens ? 'Opens in Azure DevOps' : '']
+export function stepText(s: WorkStep, opens: boolean): string {
+  const time = hoursWords(stepHours(s)).replace(/^./, (c) => c.toUpperCase());
+  return [s.title, `${s.typeName} ${s.id}, ${s.state}`, whoName(s), time, opens ? 'Opens in Azure DevOps' : '']
     .filter(Boolean)
     .join('\n');
+}
+
+// ---- Its time, in hours ----
+
+export interface HoursView {
+  estimate: number | null;
+  worked: number | null;
+  /** Hours from the estimate: minus under it, plus over it, 0 on it. Null while nobody can say. */
+  off: number | null;
+}
+
+/** As shown, to a tenth, so a difference is that of the figures beside it. */
+export const tenth = (h: number): number => Math.round(h * 10) / 10;
+const HOUR = 60;
+const sum = (all: (number | null)[]): number | null => {
+  const some = all.filter((n) => n !== null);
+  return some.length ? some.reduce((a, b) => a + b, 0) : null;
+};
+
+/** `done`: it is done and all of its time was counted. Over its estimate is known before that, under it is not. */
+function hoursOf(time: Pick<WorkTime, 'estimate' | 'worked'>, done: boolean): HoursView {
+  const estimate = time.estimate === null ? null : time.estimate / HOUR;
+  const worked = time.worked === null ? null : time.worked / HOUR;
+  const off = estimate === null || worked === null ? null : tenth(tenth(worked) - tenth(estimate));
+  return { estimate, worked, off: off !== null && (done || off > 0) ? off : null };
+}
+
+/** Nothing of its time can be missing: Warden counted from its start, and one that is done has some. */
+const counted = (s: WorkStep) => !s.time.partial && (s.progress !== 'done' || s.time.worked !== null);
+const settled = (steps: WorkStep[]) => steps.every((s) => s.progress === 'done' && counted(s));
+
+/** All steps together; without an estimate until each of them has one, since the two could not be compared. */
+const together = (steps: WorkStep[]) => ({
+  worked: sum(steps.map((s) => s.time.worked)),
+  estimate: steps.every((s) => s.time.estimate !== null) ? sum(steps.map((s) => s.time.estimate)) : null,
+});
+
+export const stepHours = (s: WorkStep): HoursView => hoursOf(s.time, settled([s]));
+export const stageHours = (stage: StageView): HoursView => hoursOf(together(stage.steps), settled(stage.steps));
+
+export interface ItemHours extends HoursView {
+  /** Worked on the item itself, where some is on its steps too. */
+  itself: number | null;
+  /** The estimate is that of only so many of its steps, and is not compared with. */
+  part: { estimated: number; steps: number } | null;
+  /** What is left of the estimate while it is under way. */
+  left: number | null;
+  /** Some of its time may be missing. */
+  partial: boolean;
+}
+
+/** The whole item: its own estimate where it has one, else that of its steps, next to all the time worked on it. */
+export function itemHours(item: OpenedItem): ItemHours {
+  const { steps, time } = item;
+  const all = together(steps);
+  const estimated = steps.filter((s) => s.time.estimate !== null).length;
+  const part = time.estimate === null && estimated > 0 && estimated < steps.length;
+  const estimate = time.estimate ?? sum(steps.map((s) => s.time.estimate));
+  const worked = sum([time.worked, all.worked]);
+  const done = steps.length ? settled(steps) : item.stage === 'release';
+  const whole = steps.every(counted) && !(time.estimate !== null && time.partial);
+  const view = hoursOf({ estimate, worked }, done && whole);
+  if (part) view.off = null;
+  return {
+    ...view,
+    itself: all.worked === null || time.worked === null ? null : time.worked / HOUR,
+    part: part ? { estimated, steps: steps.length } : null,
+    left:
+      !part && whole && view.off === null && view.estimate !== null && view.worked !== null
+        ? tenth(tenth(view.estimate) - tenth(view.worked))
+        : null,
+    partial: steps.length ? steps.some((s) => s.time.partial) : time.partial,
+  };
+}
+
+export interface HoursPart {
+  kind: 'actual' | 'under' | 'over' | 'estimate';
+  hours: number;
+}
+
+/** The hours as the lengths of a bar: what it took, then what it stayed under the estimate or what is left of it, and what went over it. */
+export function hoursParts(v: HoursView): HoursPart[] {
+  const worked = tenth(v.worked ?? 0);
+  const estimate = v.estimate === null ? worked : tenth(v.estimate);
+  const parts: HoursPart[] = [
+    { kind: 'actual', hours: Math.min(worked, estimate) },
+    { kind: v.off === null ? 'estimate' : 'under', hours: tenth(estimate - worked) },
+    { kind: 'over', hours: tenth(worked - estimate) },
+  ];
+  return parts.filter((p) => p.hours > 0);
+}
+
+/** "1.4 h", "12 h". */
+export const hours = (h: number): string => (h > 0 && h < 0.05 ? '<0.1 h' : `${tenth(h)} h`);
+/** What it took, and "of" its estimate while the two are not compared: "2.9 h", "0.6 of 2 h", "– of 2 h" where none was counted. */
+export function hoursFigure(v: HoursView): [took: string, of: string] {
+  const took = v.worked === null ? '–' : hours(v.worked);
+  const alone = v.estimate === null || v.off !== null;
+  return alone ? [took, ''] : [took.replace(' h', ''), ` of ${hours(v.estimate!)}`];
+}
+/** "−6.6 h", "+0.5 h". */
+export const offText = (off: number): string => `${off < 0 ? '−' : '+'}${hours(Math.abs(off))}`;
+/** "6.6 h under", "0.5 h over", "As estimated". */
+export const offWords = (off: number): string =>
+  off === 0 ? 'As estimated' : `${hours(Math.abs(off))} ${off < 0 ? 'under' : 'over'}`;
+
+/** All of it in words, for a screen reader and a tooltip: "estimated 2 h, worked 1.5 h, 0.5 h under". */
+export const hoursWords = (v: HoursView): string =>
+  [
+    v.estimate !== null && `estimated ${hours(v.estimate)}`,
+    v.worked !== null && `worked ${hours(v.worked)}`,
+    v.off !== null && offWords(v.off).toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join(', ');
 
 /** A pull request's title without the item's number many start with, which the card already says. */
 export const pullName = (p: Pick<WorkPull, 'title'>): string => p.title.replace(/^#\d+\s*[-–—:]?\s*/, '') || p.title;

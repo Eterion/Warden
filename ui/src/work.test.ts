@@ -1,22 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import type { Session, WorkEvent, WorkItem, WorkStage } from './api';
 import { NOW } from './test/state';
-import { chat, event, openedItem, pull, step, workItem as item } from './test/work';
+import { chat, event, openedItem, pull, step, time, workItem as item } from './test/work';
 import {
   eventText,
   groupsOf,
   holderOf,
   holds,
+  hoursParts,
+  hoursWords,
   howLong,
   isLong,
+  itemHours,
   matches,
   needYou,
   pullName,
   pullTip,
   saidOf,
   sorted,
+  stageHours,
   stagesOf,
   stamp,
+  stepHours,
+  stepText,
   tabOf,
   whole,
 } from './work';
@@ -191,6 +197,75 @@ describe('work', () => {
     expect(test).toMatchObject({ key: 'test', state: 'now', one: { name: 'Test' } });
     const [plan] = stagesOf(openedItem({ stage: 'plan', steps: [step({ name: 'Analysis', stage: 'plan' })] }), 0);
     expect(plan!.one).toBeNull();
+  });
+
+  it('compares a step with its estimate once it is done, and says at once when it goes over', () => {
+    const view = (over: Parameters<typeof step>[0]) => stepHours(step(over));
+    const done = { progress: 'done' as const };
+    expect(view({ ...done, time: time(120, 90) })).toEqual({ estimate: 2, worked: 1.5, off: -0.5 });
+    // Worked out from the figures shown: 1.4 h (84 min) of 2 h (118 min) is 0.6 h under.
+    expect(view({ ...done, time: time(118, 84) }).off).toBe(-0.6);
+    expect(view({ ...done, time: time(60, 61) }).off).toBe(0);
+    expect(view({ time: time(120, 90) }).off).toBeNull();
+    expect(view({ time: time(120, 171) }).off).toBe(0.9);
+    // Some of its time may be missing: over is still over, under is not known.
+    expect(view({ ...done, time: time(120, 90, true) }).off).toBeNull();
+    expect(view({ ...done, time: time(120, 171, true) }).off).toBe(0.9);
+    expect(view({ ...done, time: time(120) }).off).toBeNull();
+    expect(view({ ...done, time: time(null, 90) })).toEqual({ estimate: null, worked: 1.5, off: null });
+  });
+
+  it('draws the hours as the parts of a bar, and says them in words', () => {
+    const drawn = (estimate: number | null, worked: number | null, progress: 'done' | 'now' = 'done') => {
+      const v = stepHours(step({ progress, time: time(estimate, worked) }));
+      return [hoursParts(v).map((p) => `${p.kind} ${p.hours}`), hoursWords(v)];
+    };
+    expect(drawn(120, 90)).toEqual([['actual 1.5', 'under 0.5'], 'estimated 2 h, worked 1.5 h, 0.5 h under']);
+    expect(drawn(120, 171)).toEqual([['actual 2', 'over 0.9'], 'estimated 2 h, worked 2.9 h, 0.9 h over']);
+    expect(drawn(60, 60)).toEqual([['actual 1'], 'estimated 1 h, worked 1 h, as estimated']);
+    expect(drawn(90, 35, 'now')).toEqual([['actual 0.6', 'estimate 0.9'], 'estimated 1.5 h, worked 0.6 h']);
+    expect(drawn(60, null, 'now')).toEqual([['estimate 1'], 'estimated 1 h']);
+    expect(drawn(null, 1, 'now')).toEqual([[], 'worked <0.1 h']);
+    expect(drawn(null, null)).toEqual([[], '']);
+    expect(stepText(step({ time: time(60, 30) }), true)).toBe(
+      'Fix\nTask 2, Active\nYou\nEstimated 1 h, worked 0.5 h\nOpens in Azure DevOps',
+    );
+    expect(stepText(step(), false)).toBe('Fix\nTask 2, Active\nYou');
+  });
+
+  it("adds up an item's hours, comparing them only when every step has an estimate and all time was counted", () => {
+    const done = { progress: 'done' as const };
+    const plan = step({ ...done, id: 2, name: 'Analysis', stage: 'plan', time: time(60, 42) });
+    const fix = step({ ...done, id: 3, time: time(120, 171) });
+    const test = step({ ...done, id: 4, name: 'Test', stage: 'test', time: time(60, 30) });
+    const of = (...steps: ReturnType<typeof step>[]) => itemHours(openedItem({ steps }));
+    expect(of(plan, fix, test)).toMatchObject({ estimate: 4, off: 0.1, left: null, part: null, partial: false });
+    // Under way: what is left, or by how much it is over already.
+    const now = { ...test, progress: 'now' as const };
+    expect(of(plan, now)).toMatchObject({ estimate: 2, off: null, left: 0.8 });
+    expect(of(fix, { ...now, time: time(30) })).toMatchObject({ estimate: 2.5, off: 0.4, left: null });
+    // One step without an estimate: the two cannot be compared.
+    expect(of(plan, fix, { ...test, time: time(null, 30) })).toMatchObject({
+      estimate: 3,
+      off: null,
+      left: null,
+      part: { estimated: 2, steps: 3 },
+    });
+    // Some time may be missing: neither under nor left.
+    expect(of({ ...plan, time: time(60, 42, true) })).toMatchObject({ off: null, left: null, partial: true });
+    expect(of(plan, { ...test, time: time(60) })).toMatchObject({ off: null, left: null, partial: false });
+    // The time on the item itself counts, and its own estimate goes before those of its steps.
+    const own = openedItem({ steps: [plan], time: time(null, 30) });
+    expect(itemHours(own)).toMatchObject({ estimate: 1, worked: 1.2, itself: 0.5, off: 0.2 });
+    expect(itemHours({ ...own, time: time(180, 30) })).toMatchObject({ estimate: 3, off: -1.8, part: null });
+    // Without steps it is done once it is released.
+    const alone = openedItem({ time: time(120, 60) });
+    expect(itemHours(alone)).toMatchObject({ worked: 1, itself: null, off: null, left: 1 });
+    expect(itemHours({ ...alone, stage: 'release' })).toMatchObject({ off: -1, left: null });
+    expect(itemHours(openedItem())).toMatchObject({ estimate: null, worked: null, partial: false });
+    // A stage is its steps together.
+    const two = stagesOf(openedItem({ steps: [fix, { ...fix, id: 5, time: time(60, 30) }] }), 0)[0]!;
+    expect(stageHours(two)).toMatchObject({ estimate: 3, off: 0.4 });
   });
 
   it('says what happened in a few words', () => {

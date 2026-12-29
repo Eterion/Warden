@@ -26,6 +26,12 @@ const token = ref('');
 const busy = ref(false);
 const error = ref<string | null>(null);
 
+/** The name typed is not the connected organisation's; DevOps does not tell case apart. */
+const another = computed(() => {
+  const typed = organization.value.trim().toLowerCase();
+  return !!now.value && !!typed && typed !== now.value.organization.toLowerCase();
+});
+
 /** Moves focus once the section has been drawn anew: what had it is gone. */
 async function focus(selector: string): Promise<void> {
   await nextTick();
@@ -111,7 +117,10 @@ async function disconnect(): Promise<void> {
         </template>
       </SettingRow>
       <SettingRow title="DevOps page">
-        <template #help>Read every two minutes while the page is open, never in the background.</template>
+        <template #help
+          >Read every two minutes while the page is open, never in the background. How long chats work on an item is
+          counted while Warden runs.</template
+        >
         <WButton data-devops-open @click="go('devops')">Open the page</WButton>
       </SettingRow>
     </SettingGroup>
@@ -119,7 +128,12 @@ async function disconnect(): Promise<void> {
     <form v-else class="flex flex-col gap-4" @submit.prevent="connect">
       <SettingGroup>
         <SettingRow title="Organisation" for="devops-organization">
-          <template #help>Its name in the address, after dev.azure.com/.</template>
+          <template #help
+            >Its name in the address, after dev.azure.com/.
+            <span role="status" data-devops-another>{{
+              another ? 'Changing it starts the time counted on your items over.' : ''
+            }}</span></template
+          >
           <WTextField
             id="devops-organization"
             v-model="organization"
@@ -189,8 +203,9 @@ async function disconnect(): Promise<void> {
         <div class="flex flex-col gap-1">
           <h2 class="text-16 font-semibold">Disconnect from DevOps?</h2>
           <span class="text-13 text-secondary"
-            >The DevOps page goes, and Warden forgets the token. To connect again you need a new one, or the old one if
-            you kept it. Nothing changes in DevOps: the token works there until you revoke it.</span
+            >The DevOps page goes, and Warden forgets the token and the time it counted on your items. To connect again
+            you need a new one, or the old one if you kept it. Nothing changes in DevOps: the token works there until
+            you revoke it.</span
           >
         </div>
         <p v-if="leaveError" role="alert" class="text-13 font-medium text-attn">{{ leaveError }}</p>

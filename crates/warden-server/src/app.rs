@@ -31,6 +31,7 @@ use warden_core::store::{
 };
 use warden_core::time::now_ms;
 use warden_core::titles;
+use warden_core::worked::Worked;
 
 /// Writes one line to the server's log (and, through `App::new`, to the data folder's rolling log file). Never given a
 /// token, prompt, tool input or message.
@@ -288,6 +289,8 @@ pub struct App {
     pub(crate) news: news::Desk,
     /// The DevOps page, with locks of its own: never held while the state's is taken.
     pub(crate) devops: devops::Desk,
+    /// The time chats worked on DevOps' items. No other lock is taken while it is held.
+    pub(crate) worked: Mutex<Worked>,
 }
 
 type CodexSender = std::sync::mpsc::Sender<notify::Result<notify::Event>>;
@@ -592,6 +595,13 @@ impl App {
         // Memory days past their time go now; today's is read back.
         let recorder = memory::Recorder::new(&data_dir, now_ms());
         let news = news::Desk::new(&data_dir)?;
+        let (mut worked, loaded) = Worked::load(&data_dir);
+        if let Err(e) = loaded {
+            log(&format!("could not load the time worked: {e}"));
+        }
+        if let Some(at) = &settings.devops {
+            worked.count_for(at.organization(), now_ms());
+        }
         let app = App {
             inner: Mutex::new(Inner {
                 settings,
@@ -660,6 +670,7 @@ impl App {
             memory_changed: Condvar::new(),
             news,
             devops: devops::Desk::default(),
+            worked: Mutex::new(worked),
         };
         // The sessions the CLIs' own lists hold, before the hooks' pipe opens and before the first usage reading: the
         // first answer already has every session Warden can know about at start, each under its main session again
@@ -2198,6 +2209,14 @@ impl App {
 
     pub(crate) fn setup_done(&self) -> bool {
         self.lock().settings.setup_done
+    }
+
+    /// The organisation whose items time is counted for, and the numbers of the chats that work now; nothing while
+    /// Warden is not connected.
+    pub(crate) fn chats_at_work(&self, now: i64) -> Option<(String, Vec<Vec<u32>>)> {
+        let inner = self.lock();
+        let at = inner.settings.devops.as_ref()?;
+        Some((at.organization().to_owned(), inner.sessions.at_work(now)))
     }
 
     /// The numbers in the names and branches of the chats there are now.

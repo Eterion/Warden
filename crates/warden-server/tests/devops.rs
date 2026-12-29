@@ -185,6 +185,71 @@ fn a_chat_belongs_to_the_item_its_branch_names() {
 }
 
 #[test]
+fn an_opened_item_says_how_long_chats_worked_on_it() {
+    let f = Fixture::new();
+    items(&f);
+    f.devops.items.lock().expect("lock").extend([
+        (5011, "Bug", "Active", "The list is slow", "Ann", 0),
+        (5012, "Task", "Active", "Fix", "Ann", 5011),
+    ]);
+    let folder = f.claude_folder(".claude-work", "ann@acme.example", "t1");
+    write(
+        &f.home.path().join("shop/.git/HEAD"),
+        "ref: refs/heads/fix/5011-slow-list\n",
+    );
+    let server = f.start();
+    let addr = server.addr;
+    let body = serde_json::json!({ "provider": "claude", "folder": folder, "label": "Work" });
+    let added = call(addr, "POST", "/api/accounts", Some(&body.to_string())).json();
+    let account = added["accounts"][0]["id"].as_str().expect("id").to_owned();
+    let send = |name: &str| {
+        let event = serde_json::json!({
+            "session_id": "s1", "hook_event_name": name, "cwd": f.home.path().join("shop"),
+        });
+        assert!(hook_event(f.data.path(), &account, &event));
+    };
+    let beats = || {
+        for _ in 0..3 {
+            server.app.count_work();
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+        }
+        server.app.count_work();
+    };
+    let file = f.data.path().join("worked.json");
+    // Nothing is counted while Warden is not connected.
+    send("UserPromptSubmit");
+    beats();
+    server.app.finish_work();
+    assert!(!file.exists());
+
+    assert_eq!(connect(addr, "example", "Example", Some(TOKEN)).status, 200);
+    let opened = || item(addr, 5011).json();
+    let before = opened();
+    assert!(before["countedSince"].is_i64());
+    assert!(before["item"]["time"]["worked"].is_null());
+    beats();
+    let after = opened();
+    // The one task the user had open has it. Both were made nobody knows when.
+    assert_eq!(after["item"]["steps"][0]["time"]["worked"], 1);
+    assert!(after["item"]["time"]["worked"].is_null());
+    assert_eq!(after["item"]["time"]["partial"], true);
+    send("Stop");
+    server.stop();
+    assert!(file.exists());
+
+    let server = f.start();
+    let addr = server.addr;
+    call(addr, "GET", "/api/devops", None);
+    let kept = item(addr, 5011).json();
+    assert_eq!(kept["item"]["steps"][0]["time"]["worked"], 1);
+    assert_eq!(kept["countedSince"], before["countedSince"]);
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 200);
+    assert!(!file.exists());
+    server.stop();
+    assert!(!file.exists());
+}
+
+#[test]
 fn the_connection_outlives_a_restart_and_reads_only_when_asked() {
     let f = Fixture::new();
     items(&f);

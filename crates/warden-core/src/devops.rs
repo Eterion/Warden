@@ -957,6 +957,14 @@ struct Fields {
     since: Option<String>,
     #[serde(rename = "Microsoft.VSTS.Common.Activity")]
     activity: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Common.ActivatedDate")]
+    begun: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Common.ResolvedDate")]
+    resolved: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Common.ClosedDate")]
+    closed: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Scheduling.OriginalEstimate")]
+    estimate: Option<f64>,
 }
 
 impl Raw {

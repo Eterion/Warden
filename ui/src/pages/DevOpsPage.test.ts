@@ -5,7 +5,7 @@ import { connectionMade } from '../devops';
 import { go } from '../route';
 import { apply, store } from '../store';
 import { account, NOW, state } from '../test/state';
-import { chat, event, openedItem, pull, step, workItem } from '../test/work';
+import { chat, event, openedItem, pull, step, time, workItem } from '../test/work';
 import DevOpsPage from './DevOpsPage.vue';
 
 const DAY = 24 * 60 * 60_000;
@@ -42,6 +42,7 @@ const opened = (id: number, over: Partial<OpenedItem> = {}): DevOpsItem => ({
     activity: [event({ state: 'Ready for test', handedTo: { name: 'Tess Lund', mine: false } })],
     ...over,
   }),
+  countedSince: NOW - 24 * 60 * 60_000,
 });
 
 /** A server with these items, each opened as `open` says; any other request answers the state. */
@@ -275,6 +276,57 @@ describe('DevOpsPage', () => {
     await flushPromises();
     expect(p.get('nav[aria-label=Lists] [aria-current=page]').text()).toContain('Gone quiet');
     expect(p.get('[data-panel] h2').text()).toBe('Opening hours');
+  });
+
+  it("sets an item's estimate beside the time Claude worked, and says nothing without either", async () => {
+    const steps = [
+      step({ id: 20, name: 'Analysis', stage: 'plan', progress: 'done', time: time(60, 42) }),
+      step({ id: 21, name: 'Fix', progress: 'done', time: time(120, 171) }),
+      step({ id: 22, name: 'Test', stage: 'test', time: time(60, 6) }),
+      step({ id: 23, name: 'Try it', stage: 'test', progress: 'todo', time: time(30) }),
+    ];
+    server(() => view(), { steps, time: time(null, 9) });
+    start();
+    const p = await page();
+    go('devops/11');
+    await flushPromises();
+    const hours = (id: number) => p.get(`[data-step="${id}"] [data-hours]`).text();
+    expect(hours(20)).toContain('estimated 1 h, worked 0.7 h, 0.3 h under');
+    expect(p.get('[data-step="21"] [data-off]').text()).toBe('+0.9 h');
+    const figure = (id: number) => p.get(`[data-step="${id}"] [data-figure]`).text();
+    expect([20, 21, 22, 23].map(figure)).toEqual(['0.7 h', '2.9 h', '0.1 of 1 h', '– of 0.5 h']);
+    expect(p.findAll('[data-step="20"] [data-part]').map((x) => x.attributes('data-part'))).toEqual([
+      'actual',
+      'under',
+    ]);
+    expect(p.get('[data-hours-legend]').text()).toBe('ActualUnderOverEstimate');
+    const box = p.get('[data-time]').text();
+    // 42 + 171 + 6 minutes on its steps and 9 on itself, of 4.5 h.
+    expect(box).toContain('4.5 h');
+    expect(p.get('[data-actual]').text()).toBe('3.8 h');
+    expect(box).toContain('0.2 h outside its steps');
+    expect(p.get('[data-left]').text()).toBe('0.7 h');
+    expect(box).not.toContain('Counted since');
+  });
+
+  it('says since when the time is counted where some may be missing, and nothing of time where there is none', async () => {
+    let over: Partial<OpenedItem> = { time: time(null, 84, true), steps: [] };
+    vi.stubGlobal('fetch', async (path: string) => {
+      const answer = /items\/\d+$/.test(path) ? opened(11, over) : view();
+      return new Response(JSON.stringify(answer), { status: 200 });
+    });
+    start();
+    const p = await page();
+    go('devops/11');
+    await flushPromises();
+    expect(p.get('[data-time]').text()).toContain('1.4 h');
+    expect(p.get('[data-since]').text()).toMatch(/^Counted since \d+ \w+/);
+    expect(p.find('[data-time] [data-hours-bar]').exists()).toBe(false);
+    over = {};
+    go('devops/12');
+    await flushPromises();
+    expect(p.find('[data-time]').exists()).toBe(false);
+    expect(p.find('[data-hours-legend]').exists()).toBe(false);
   });
 
   it('opens the item, a step and a pull request in the browser from the desktop app only', async () => {

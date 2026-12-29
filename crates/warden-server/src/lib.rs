@@ -170,11 +170,14 @@ pub fn start_core(config: Config) -> io::Result<Core> {
             loop {
                 app.sample_memory(&*source, &mut left)
                     .log_failures(&app.log, &mut failing);
+                // The same beat counts the time chats work.
+                app.count_work();
                 if !app.memory_wait(source.every()) {
                     break;
                 }
             }
             app.finish_memory();
+            app.finish_work();
         }));
     }
     {

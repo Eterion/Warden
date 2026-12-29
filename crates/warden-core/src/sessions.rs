@@ -24,6 +24,9 @@ pub const QUIET_GONE_MS: i64 = 24 * 60 * 60_000;
 /// How recently a session must have been written to for a CLI's own session list to add it, and how long such a
 /// session stays after its last write while no hook event has taken it over.
 pub const LISTED_KEPT_MS: i64 = 30 * 60_000;
+/// A chat still said to work this long after its last event is not counted as working ([`Sessions::at_work`]): the end
+/// of its turn was never heard. Longer than one command or a long thought takes.
+pub const SILENT_MS: i64 = 30 * 60_000;
 /// One sparkline bin: five minutes.
 pub const BIN_MS: i64 = 5 * 60_000;
 /// Two hours of bins.
@@ -682,6 +685,47 @@ impl Sessions {
         all.sort_unstable();
         all.dedup();
         all
+    }
+
+    /// The numbers of each chat that works now, for the time worked on an item ([`crate::worked`]): those of its own
+    /// name, else of the chat that started it, else of its branch, as in [`link_items`]. A chat that waits for a run
+    /// it started is left out, since the run does the work.
+    pub fn at_work(&self, now: i64) -> Vec<Vec<u32>> {
+        let working: Vec<(&Session, Option<&Session>)> = self
+            .list
+            .iter()
+            .filter(|s| {
+                s.source == Source::Hook
+                    && s.state == SessionState::Working
+                    && now - s.last_event_at < SILENT_MS
+            })
+            .map(|s| {
+                let parent = s.parent_id.as_deref();
+                let parent = parent.filter(|id| self.valid_parent(id, now));
+                let main = |id| {
+                    self.list
+                        .iter()
+                        .find(|p| p.id == id && p.account_id == "main")
+                };
+                (s, parent.and_then(main))
+            })
+            .collect();
+        working
+            .iter()
+            .filter(|(s, _)| {
+                !working
+                    .iter()
+                    .any(|(_, parent)| parent.is_some_and(|p| std::ptr::eq(p, *s)))
+            })
+            .map(|(s, parent)| match parent {
+                Some(p) if !s.place.numbers_named && !p.place.numbers.is_empty() => {
+                    &p.place.numbers
+                }
+                _ => &s.place.numbers,
+            })
+            .filter(|numbers| !numbers.is_empty())
+            .cloned()
+            .collect()
     }
 
     fn valid_parent(&self, id: &str, now: i64) -> bool {
@@ -2636,6 +2680,62 @@ mod named_and_asking_tests {
         assert_eq!(of("run"), [57595, 57000]);
         assert_eq!(of("own-run"), [57000]);
         assert_eq!(of("lone-run"), [57595]);
+    }
+
+    #[test]
+    fn a_chat_is_at_work_only_while_it_works_and_waits_for_no_run() {
+        let mut s = Sessions::default();
+        let send = |s: &mut Sessions,
+                    provider,
+                    account: &str,
+                    id: &str,
+                    numbers: &[u32],
+                    name: &str,
+                    now| {
+            let json = format!(r#"{{"session_id":"{id}","hook_event_name":"{name}"}}"#);
+            let event = parse_event(json.as_bytes()).expect("event");
+            let place = || Place {
+                numbers: numbers.to_vec(),
+                ..Place::default()
+            };
+            s.apply(provider, account, place, &event, now);
+        };
+        let chat = |s: &mut Sessions, name: &str, now| {
+            send(s, Provider::Claude, "main", "chat", &[5011], name, now);
+        };
+        chat(&mut s, "SessionStart", T0);
+        assert!(s.at_work(T0).is_empty());
+        chat(&mut s, "UserPromptSubmit", T0);
+        assert_eq!(s.at_work(T0 + 1), [vec![5011]]);
+        chat(&mut s, "PermissionRequest", T0 + 2);
+        assert!(s.at_work(T0 + 3).is_empty(), "it waits for the user");
+        chat(&mut s, "UserPromptSubmit", T0 + 4);
+
+        // A run it started works for the same item, in its place; one of its own number for that.
+        send(
+            &mut s,
+            Provider::Codex,
+            "a2",
+            "run",
+            &[],
+            "UserPromptSubmit",
+            T0 + 5,
+        );
+        assert_eq!(
+            s.at_work(T0 + 6),
+            [vec![5011]],
+            "nobody knows whose the run is"
+        );
+        assert!(s.set_parent(Provider::Codex, "run", Some("chat"), T0 + 6));
+        assert_eq!(s.at_work(T0 + 7), [vec![5011]]);
+        s.name(Provider::Codex, vec![("run".into(), "5012 Review".into())]);
+        assert_eq!(s.at_work(T0 + 7), [vec![5012]]);
+        send(&mut s, Provider::Codex, "a2", "run", &[], "Stop", T0 + 8);
+        assert_eq!(s.at_work(T0 + 9), [vec![5011]]);
+
+        // One whose end was never heard stops counting.
+        assert_eq!(s.at_work(T0 + 4 + SILENT_MS - 1), [vec![5011]]);
+        assert!(s.at_work(T0 + 4 + SILENT_MS).is_empty());
     }
 
     #[test]

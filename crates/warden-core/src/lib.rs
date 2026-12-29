@@ -30,3 +30,4 @@ pub mod store;
 pub mod testdir;
 pub mod time;
 pub mod titles;
+pub mod worked;

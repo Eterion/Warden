@@ -103,6 +103,18 @@ describe('DevOpsSection', () => {
     expect(document.activeElement).toBe(page.get('#devops-token').element);
   });
 
+  it('says that another organisation starts the counted time over, and only another', async () => {
+    const { page } = setup(CONNECTED);
+    await page.get('[data-devops-change]').trigger('click');
+    const said = async (organization: string) => {
+      await fill(page, { organization });
+      return page.get('[data-devops-another]').text();
+    };
+    expect(await said(' Example ')).toBe('');
+    expect(await said('')).toBe('');
+    expect(await said('other')).toBe('Changing it starts the time counted on your items over.');
+  });
+
   it('forgets a refusal once the change is cancelled', async () => {
     const { page } = setup(CONNECTED, () => ({ status: 409, error: 'DevOps does not take the token.' }));
     await page.get('[data-devops-change]').trigger('click');
@@ -128,6 +140,7 @@ describe('DevOpsSection', () => {
     };
     await page.get('[data-devops-leave]').trigger('click');
     await flushPromises();
+    expect(dialog()!.textContent).toContain('the token and the time it counted on your items');
     await press('Cancel');
     expect(calls).toEqual([]);
     await page.get('[data-devops-leave]').trigger('click');

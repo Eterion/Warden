@@ -1,5 +1,5 @@
 // Work items for tests: the user's own bug being built, in the list and opened, with only what a test cares about given.
-import type { OpenedItem, Session, WorkEvent, WorkItem, WorkPull, WorkStep } from '../api';
+import type { OpenedItem, Session, WorkEvent, WorkItem, WorkPull, WorkStep, WorkTime } from '../api';
 import { NOW } from './state';
 
 /** A chat of main's that works on item 1. */
@@ -39,6 +39,13 @@ export const workItem = (over: Partial<WorkItem> = {}): WorkItem => ({
   ...over,
 });
 
+/** Minutes estimated and worked; none of them, unless given. */
+export const time = (estimate: number | null = null, worked: number | null = null, partial = false): WorkTime => ({
+  estimate,
+  worked,
+  partial,
+});
+
 export const step = (over: Partial<WorkStep> = {}): WorkStep => ({
   id: 2,
   kind: 'task',
@@ -50,6 +57,7 @@ export const step = (over: Partial<WorkStep> = {}): WorkStep => ({
   state: 'Active',
   assignee: over.mine === false ? 'Tess Lund' : 'Ada Berg',
   mine: true,
+  time: time(),
   ...over,
 });
 
@@ -89,5 +97,6 @@ export const openedItem = (over: Partial<OpenedItem> = {}): OpenedItem => ({
   morePullRequests: 0,
   pullRequestsRefused: false,
   activity: [],
+  time: time(),
   ...over,
 });

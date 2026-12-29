@@ -104,7 +104,7 @@
   --color-close-press: light-dark(#a3241a, #a3241a);
   --color-on-close: light-dark(#ffffff, #ffffff);
 
-  /* Destructive actions (Remove). */
+  /* Destructive actions (Remove), and hours over their estimate. */
   --color-danger: light-dark(#bd2430, #ff8587);
 
   /* Status: usage bars, green below 50%, amber-orange from 50%, red from 80%; each 3:1 on its track and around it. */
@@ -113,6 +113,7 @@
   --color-bar-high: light-dark(#c4414a, #e8757a);
   /* A Warden account whose login is idle (expired): its last reading, in a neutral grey (3:1 on both tracks). */
   --color-bar-idle: light-dark(#7d7d7d, #8d8d8d);
+  --color-hours-estimate: light-dark(#dddddd, #404040); /* what is left of an estimate, in the hours' bars */
   /* Main's hand-off point on its weekly bar: a tick taller than the bar, 3:1 on the card and the track. */
   --color-bar-mark: light-dark(#171717, #ededed);
 
@@ -615,21 +616,36 @@ body {
   }
 }
 @utility grid-cols-work-steps {
-  /* Its steps' columns, as wide as what is in them: mark, name, number, who. */
-  grid-template-columns: 36px minmax(0, 1fr) repeat(2, auto);
+  /* Its steps' columns, as wide as what is in them: mark, name, number, who, and the hours: their bar, how far from
+     the estimate, and the figure. An empty one takes no room. */
+  grid-template-columns: 36px minmax(0, 1fr) repeat(5, auto);
 }
 @utility work-cell {
   padding-left: 12px;
   white-space: nowrap;
 }
 @utility work-extra {
-  /* A step's number, in a narrow panel: its tooltip says it. */
+  /* A step's difference from the estimate, in a narrow panel: its bar shows it, its tooltip says it. */
   @container work-piece (max-width: 519.9px) {
     display: none;
   }
 }
+@utility work-number {
+  /* A step's number, where the steps have little room: its tooltip says it. */
+  @container work-piece (max-width: 519.9px) or (760px <= width < 920px) {
+    display: none;
+  }
+}
+@utility work-hours-bar {
+  /* As long as the bars get; shorter in a narrow panel. */
+  width: 72px;
+  margin-left: 12px;
+  @container work-piece (max-width: 519.9px) {
+    width: 48px;
+  }
+}
 @utility grid-cols-work-facts {
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: 72px minmax(0, 1fr);
 }
 @utility grid-cols-work-log {
   /* When and what. */

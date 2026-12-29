@@ -5,6 +5,7 @@
 import { ExternalLink, Hand, X } from '@lucide/vue';
 import { computed, ref, useTemplateRef } from 'vue';
 import { api, type DevOpsItem, type Session, type WorkItem, type WorkStep } from '../api';
+import HoursBar from '../components/HoursBar.vue';
 import KindMark from '../components/KindMark.vue';
 import PullMark from '../components/PullMark.vue';
 import SessionRow from '../components/SessionRow.vue';
@@ -13,6 +14,7 @@ import StepMark from '../components/StepMark.vue';
 import WButton from '../components/WButton.vue';
 import WhoMark from '../components/WhoMark.vue';
 import WIconButton from '../components/WIconButton.vue';
+import WorkHours from '../components/WorkHours.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { dayText } from '../format';
@@ -22,14 +24,20 @@ import {
   eventText,
   holderOf,
   holds,
+  hours,
+  hoursParts,
   howLong,
+  itemHours,
+  offWords,
   PULL_STATE,
   pullName,
   pullTip,
   pullsText,
   SAID,
+  stageHours,
   stagesOf,
   stamp,
+  stepHours,
   stepText,
   tasksText,
   whoName,
@@ -75,6 +83,21 @@ const beside = computed(() =>
 /** Nothing here needs the user: what does is said above the list. */
 const problem = computed(() => props.error ?? props.view?.problem?.message ?? null);
 
+/** Its hours in all, and the parts of its steps' bars, all on the scale of the longest. */
+const total = computed(() => item.value && itemHours(item.value));
+const bars = computed(() => (item.value?.steps ?? []).map((s) => hoursParts(stepHours(s))));
+const scale = computed(
+  () => Math.max(...bars.value.map((b) => b.reduce((all, p) => all + p.hours, 0)), 0) || undefined,
+);
+const LEGEND = [
+  { kind: 'actual', name: 'Actual', fill: 'bg-bar-idle' },
+  { kind: 'under', name: 'Under', fill: 'bg-bar-low' },
+  { kind: 'over', name: 'Over', fill: 'bg-bar-high' },
+  { kind: 'estimate', name: 'Estimate', fill: 'bg-hours-estimate' },
+];
+const legend = computed(() => LEGEND.filter((l) => bars.value.some((b) => b.some((p) => p.kind === l.kind))));
+const ACTUAL = 'The time Claude and Codex worked on it, without the time they waited for you';
+
 const openError = ref<string | null>(null);
 async function open(what: { item: number } | { pullRequest: number }): Promise<void> {
   openError.value = await act(() => api.openDevOps(what));
@@ -87,7 +110,7 @@ const ROW = 'col-span-full grid grid-cols-subgrid items-baseline rounded-lg px-2
 const ACTS =
   'cursor-pointer hov:bg-row-hover press:bg-row-press focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator';
 const NAME = { done: 'text-secondary', now: 'font-semibold text-text', todo: 'text-text' };
-const NUMBER = 'work-cell work-extra col-start-3 text-12 text-tertiary tabular-nums';
+const NUMBER = 'work-cell work-number col-start-3 text-12 text-tertiary tabular-nums';
 const WHO = 'work-cell col-start-4 max-w-32 truncate';
 const HEADING = 'mb-1 flex items-baseline gap-2 text-13 font-semibold';
 /** One stage's line is a button only when it is a step itself. */
@@ -149,7 +172,14 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
           </div>
 
           <section aria-labelledby="steps-heading" class="-mx-2.5 grid grid-cols-work-steps gap-y-2 text-13">
-            <h3 id="steps-heading" class="col-span-full px-2.5 font-semibold">Steps</h3>
+            <div class="col-span-full flex items-baseline justify-between gap-3 px-2.5">
+              <h3 id="steps-heading" class="font-semibold">Steps</h3>
+              <span v-if="legend.length" aria-hidden="true" class="flex gap-3 text-12 text-tertiary" data-hours-legend>
+                <span v-for="l in legend" :key="l.kind" class="flex items-center gap-1.5"
+                  ><span :class="['size-2 rounded-xs', l.fill]"></span>{{ l.name }}</span
+                >
+              </span>
+            </div>
             <p v-if="!item" role="status" class="col-span-full px-2.5 text-tertiary" data-reading>
               {{ problem ? 'Not read yet.' : 'Reading its steps, pull requests and activity…' }}
             </p>
@@ -167,7 +197,8 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
                   @click="s.one && canOpen && open({ item: s.one.id })"
                 >
                   <StepMark size="stage" :stage="s.key" :state="s.state" class="self-center" />
-                  <span class="flex min-w-0 items-baseline gap-2">
+                  <!-- Without steps the line has no cells to share, so what it says takes their room. -->
+                  <span :class="['flex min-w-0 items-baseline gap-2', !s.steps.length && 'col-start-2 -col-end-1']">
                     <span v-if="s.steps.length" class="sr-only">{{ SAID[s.state] }}</span>
                     <span class="font-semibold">{{ s.name }}</span>
                     <span class="min-w-0 truncate text-tertiary tabular-nums">{{ s.beside }}</span>
@@ -178,6 +209,13 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
                     :class="[WHO, s.one.mine ? 'font-medium text-text' : 'text-secondary']"
                     >{{ whoOf(s.one) }}</span
                   >
+                  <!-- One step's hours are its own. -->
+                  <WorkHours
+                    v-if="s.one || s.steps.length > 1"
+                    :value="stageHours(s)"
+                    :scale="s.one ? scale : undefined"
+                    total
+                  />
                 </component>
               </WTooltip>
               <ul v-if="s.steps.length && !s.one" class="col-span-full grid grid-cols-subgrid pt-1">
@@ -201,6 +239,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
                       <span v-if="whoOf(step)" :class="[WHO, step.mine ? 'font-medium text-text' : 'text-secondary']">{{
                         whoOf(step)
                       }}</span>
+                      <WorkHours :value="stepHours(step)" :scale="scale" />
                     </component>
                   </WTooltip>
                 </li>
@@ -218,6 +257,54 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               <dd class="min-w-0">{{ dayText(about.since, store.now, true) }}</dd>
             </template>
           </dl>
+
+          <!-- The whole item: what it was to take, what it took so far, and how the two compare. -->
+          <section
+            v-if="total && (total.estimate !== null || total.worked !== null)"
+            aria-labelledby="time-heading"
+            data-time
+          >
+            <h3 id="time-heading" :class="HEADING">Time</h3>
+            <HoursBar
+              v-if="total.estimate !== null && !total.part"
+              class="mt-2 mb-3 block"
+              :value="total"
+              :scale="Math.max(total.estimate, total.worked ?? 0)"
+            />
+            <dl class="grid grid-cols-work-facts gap-x-3 gap-y-2 tabular-nums">
+              <template v-if="total.estimate !== null">
+                <dt class="text-tertiary">Estimate</dt>
+                <dd>
+                  {{ hours(total.estimate) }}
+                  <span v-if="total.part" class="block text-12 text-tertiary">{{
+                    `For ${total.part.estimated} of ${total.part.steps} steps`
+                  }}</span>
+                </dd>
+              </template>
+              <dt class="text-tertiary">Actual</dt>
+              <dd>
+                <WTooltip :text="ACTUAL" class="font-medium" data-actual>{{
+                  total.worked === null ? 'None yet' : hours(total.worked)
+                }}</WTooltip>
+                <span v-if="total.itself !== null" class="block text-12 text-tertiary">{{
+                  `${hours(total.itself)} outside its steps`
+                }}</span>
+                <span v-if="total.partial && props.view?.countedSince" class="block text-12 text-tertiary" data-since>{{
+                  `Counted since ${dayText(props.view.countedSince, store.now)}`
+                }}</span>
+              </dd>
+              <template v-if="total.off !== null">
+                <dt class="text-tertiary">Difference</dt>
+                <dd :class="['font-medium', total.off > 0 ? 'text-danger' : total.off < 0 && 'text-ok']" data-off>
+                  {{ offWords(total.off) }}
+                </dd>
+              </template>
+              <template v-else-if="total.left !== null">
+                <dt class="text-tertiary">Left</dt>
+                <dd data-left>{{ hours(total.left) }}</dd>
+              </template>
+            </dl>
+          </section>
 
           <section v-if="chatRows.length" aria-labelledby="chats-heading" data-chats>
             <h3 id="chats-heading" :class="HEADING">

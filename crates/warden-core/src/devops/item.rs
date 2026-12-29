@@ -1,6 +1,7 @@
 //! One work item as the DevOps page opens it: its steps (its child items), its pull requests and what happened to it.
 
 use super::*;
+use crate::worked::Time;
 
 /// Pull requests asked for, the newest: each is a request of its own.
 const MAX_PULLS: usize = 20;
@@ -35,6 +36,10 @@ pub struct OpenedItem {
     pub pull_requests_refused: bool,
     /// The newest first.
     pub activity: Vec<Event>,
+    pub time: Time,
+    /// When it was made in DevOps.
+    #[serde(skip)]
+    pub made: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -52,6 +57,17 @@ pub struct Step {
     pub state: String,
     pub assignee: Option<String>,
     pub mine: bool,
+    pub time: Time,
+    #[serde(skip)]
+    pub span: Span,
+}
+
+/// When a step was made, begun and finished in DevOps (ms).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Span {
+    pub made: Option<i64>,
+    pub begun: Option<i64>,
+    pub ended: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -159,6 +175,10 @@ pub(super) fn is_guid(s: &str) -> bool {
 struct Linked {
     raw: Raw,
     created_at: Option<i64>,
+    begun_at: Option<i64>,
+    ended_at: Option<i64>,
+    /// In minutes.
+    estimate: Option<u32>,
     rev: usize,
     activity: String,
     children: Vec<u32>,
@@ -186,6 +206,7 @@ fn fetch_linked(
         fields: Fields,
         relations: Option<Vec<Relation>>,
     }
+    let when = |s: &Option<String>| s.as_deref().and_then(parse_rfc3339_ms);
     let mut out = Vec::with_capacity(ids.len());
     for ids in ids.chunks(LINKED_BATCH) {
         let request = Request::Linked { ids: ids.to_vec() };
@@ -195,7 +216,11 @@ fn fetch_linked(
             let links = item.relations.unwrap_or_default();
             out.push(Linked {
                 rev: item.rev,
-                created_at: item.fields.created.as_deref().and_then(parse_rfc3339_ms),
+                created_at: when(&item.fields.created),
+                begun_at: when(&item.fields.begun),
+                // Closing comes after the work: a task is resolved when it is done.
+                ended_at: when(&item.fields.resolved).or_else(|| when(&item.fields.closed)),
+                estimate: item.fields.estimate.and_then(estimate),
                 activity: item.fields.activity.clone().unwrap_or_default(),
                 children: links
                     .iter()
@@ -212,6 +237,13 @@ fn fetch_linked(
         }
     }
     Ok(out)
+}
+
+/// DevOps' hours as minutes; none for what is no estimate.
+fn estimate(hours: f64) -> Option<u32> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let minutes = (hours * 60.0).round() as u32;
+    (hours <= 100_000.0 && minutes > 0).then_some(minutes)
 }
 
 /// Reads one item: itself, its children, its history, then each pull request. `me` is the user's id in DevOps.
@@ -302,6 +334,11 @@ pub fn read_item(
         more_pull_requests,
         pull_requests_refused,
         activity,
+        time: Time {
+            estimate: item.estimate,
+            ..Time::default()
+        },
+        made: item.created_at,
     })
 }
 
@@ -419,6 +456,11 @@ fn step(child: &Linked, item: &str, types: &Types, mine: bool) -> (Step, Option<
     } else {
         (Stage::Build, None, raw.title.clone())
     };
+    let progress = match types.category(&raw.type_name, &raw.state) {
+        Some(Category::Completed | Category::Resolved) => Progress::Done,
+        Some(Category::Proposed) => Progress::Todo,
+        _ => Progress::Now,
+    };
     let step = Step {
         id: raw.id,
         kind,
@@ -426,14 +468,24 @@ fn step(child: &Linked, item: &str, types: &Types, mine: bool) -> (Step, Option<
         name,
         title: raw.title.clone(),
         stage,
-        progress: match types.category(&raw.type_name, &raw.state) {
-            Some(Category::Completed | Category::Resolved) => Progress::Done,
-            Some(Category::Proposed) => Progress::Todo,
-            _ => Progress::Now,
-        },
+        progress,
         state: raw.state.clone(),
         assignee: raw.assignee.clone(),
         mine,
+        time: Time {
+            estimate: child.estimate,
+            ..Time::default()
+        },
+        span: Span {
+            made: child.created_at,
+            begun: child.begun_at.or(match progress {
+                Progress::Now => raw.since,
+                _ => child.created_at,
+            }),
+            ended: (progress == Progress::Done)
+                .then(|| child.ended_at.or(raw.since))
+                .flatten(),
+        },
     };
     (step, word)
 }
@@ -856,12 +908,31 @@ mod tests {
                             "Fix — The bill is wrong",
                             Some(person("Ann Lee", ANN)),
                         );
+                        for (field, value) in [
+                            ("System.CreatedDate", json!("2026-12-02T08:00:00Z")),
+                            (
+                                "Microsoft.VSTS.Common.ActivatedDate",
+                                json!("2026-12-02T09:00:00Z"),
+                            ),
+                            (
+                                "Microsoft.VSTS.Common.ResolvedDate",
+                                json!("2026-12-02T10:00:00Z"),
+                            ),
+                            (
+                                "Microsoft.VSTS.Common.ClosedDate",
+                                json!("2026-12-20T10:00:00Z"),
+                            ),
+                            ("Microsoft.VSTS.Scheduling.OriginalEstimate", json!(1.5)),
+                        ] {
+                            fix["fields"][field] = value;
+                        }
                         fix["relations"] = json!([
                             { "rel": "ArtifactLink", "url": pull_url(70, "%2f") },
                             { "rel": "ArtifactLink", "url": pull_url(73, "%2F") },
                         ]);
                         let mut tips = work(5, "Task", "New", "Tips on a split bill", None);
                         tips["fields"]["Microsoft.VSTS.Common.Activity"] = "Testing".into();
+                        tips["fields"]["Microsoft.VSTS.Scheduling.OriginalEstimate"] = json!(0);
                         json!({ "value": [
                             tips,
                             work(2, "Task", "Closed", "Analysis — The bill is wrong", Some(person("Ann Lee", ANN))),
@@ -903,6 +974,25 @@ mod tests {
         );
         let item = read(&fake).expect("item");
         assert_eq!((item.stage, item.mine), (Stage::Test, false));
+        let day = 1_796_169_600_000; // 2026-12-02
+        let fix = item.steps.iter().find(|s| s.id == 3).expect("the fix");
+        let hour = |h: i64| Some(day + h * 60 * 60 * 1000);
+        assert_eq!(fix.time.estimate, Some(90));
+        // Its work was done when it was resolved, not when it was closed after the release.
+        assert_eq!(
+            fix.span,
+            Span {
+                made: hour(8),
+                begun: hour(9),
+                ended: hour(10)
+            }
+        );
+        assert_eq!(item.time.estimate, None);
+        assert!(
+            item.steps
+                .iter()
+                .all(|s| s.id == 3 || s.time.estimate.is_none())
+        );
         let steps: Vec<_> = item
             .steps
             .iter()

@@ -14,6 +14,7 @@ use warden_core::devops::{
 use warden_core::secret::Secret;
 use warden_core::sessions::{self, Session};
 use warden_core::time::now_ms;
+use warden_core::worked::Worked;
 
 /// The page asks every two minutes; a reading younger than this answers it, so a second window or a quick return to
 /// the page reads nothing again.
@@ -172,6 +173,8 @@ pub struct ItemView {
     read_at: Option<i64>,
     problem: Option<ProblemView>,
     item: Option<OpenedItem>,
+    /// Since when the time in it is counted.
+    counted_since: Option<i64>,
 }
 
 /// Whether the items include those the user handed on that nobody has changed for half a year. DevOps takes long to
@@ -364,8 +367,21 @@ impl Desk {
 const NOT_CONNECTED: &str = "Connect Warden to Azure DevOps in Settings first.";
 const NO_SUCH_ITEM: &str = "The DevOps page has no such item.";
 
-/// The item asked for last, as far as it is known.
-fn item_view(s: &State) -> ItemView {
+/// The item asked for last, as far as it is known, with the time chats worked on it. Waits for no other lock while the
+/// state's is held.
+fn item_view(s: MutexGuard<'_, State>, worked: &Mutex<Worked>) -> ItemView {
+    let mut view = bare_item_view(&s);
+    let numbers = s.numbers.clone();
+    drop(s);
+    let worked = worked.lock().unwrap_or_else(PoisonError::into_inner);
+    view.counted_since = worked.since();
+    if let Some(item) = &mut view.item {
+        worked.tell(item, |number| numbers.get(&number).copied());
+    }
+    view
+}
+
+fn bare_item_view(s: &State) -> ItemView {
     let opened = s.opened.as_ref();
     let (read_at, item) = opened.and_then(|o| o.item.clone()).unzip();
     let waiting = item
@@ -375,6 +391,7 @@ fn item_view(s: &State) -> ItemView {
         read_at,
         problem: opened.and_then(|o| o.problem.clone()).or(waiting),
         item,
+        counted_since: None,
     }
 }
 
@@ -423,7 +440,7 @@ impl App {
             let now = now_ms();
             let tried_at = s.opened.as_ref().and_then(|o| o.tried_at);
             if fresh(tried_at, now, FRESH_MS) || now < s.not_before {
-                return Ok(item_view(&s));
+                return Ok(item_view(s, &self.worked));
             }
             let (me, connection) = (s.learned.me.clone(), s.connection);
             drop(s);
@@ -485,12 +502,36 @@ impl App {
         if changed {
             s.problem = told;
         }
-        let view = item_view(&s);
-        drop(s);
+        let view = item_view(s, &self.worked);
         if changed {
             self.desk_changed();
         }
         Ok(view)
+    }
+
+    fn worked(&self) -> MutexGuard<'_, Worked> {
+        self.worked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn save_worked(&self, worked: &mut Worked, now: i64, now_or_never: bool) {
+        if let Err(e) = worked.save(&self.data_dir, now, now_or_never) {
+            (self.log)(&format!("could not save the time worked: {e}"));
+        }
+    }
+
+    /// One beat of the time the chats work, for their items. Only while Warden is connected.
+    pub fn count_work(&self) {
+        let now = now_ms();
+        if let Some((organization, at_work)) = self.chats_at_work(now) {
+            let mut worked = self.worked();
+            worked.beat(&organization, at_work, now);
+            self.save_worked(&mut worked, now, false);
+        }
+    }
+
+    /// Writes what was counted since the last write (the server stops).
+    pub fn finish_work(&self) {
+        self.save_worked(&mut self.worked(), now_ms(), true);
     }
 
     /// Looks for the older items, when it is time to: the page's next reading then has them. Meanwhile the readings go
@@ -714,11 +755,17 @@ impl App {
         if let Some(token) = &given {
             tokens.set(token).map_err(|why| self.store_refused(&why))?;
         }
+        let connected_to = at.organization().to_owned();
         if let Err(e) = self.keep_devops(Some(at)) {
             self.put_back(tokens, kept.as_ref());
             return Err(e);
         }
         let now = now_ms();
+        {
+            let mut worked = self.worked();
+            worked.count_for(&connected_to, now);
+            self.save_worked(&mut worked, now, true);
+        }
         let mut s = desk.lock();
         s.start_over();
         s.types = Some(types);
@@ -731,7 +778,7 @@ impl App {
         Ok(())
     }
 
-    /// Forgets the connection, its items and its token.
+    /// Forgets the connection, its items, its token and the time worked on them.
     pub fn disconnect_devops(&self) -> ApiResult<()> {
         let desk = &self.devops;
         let (_, tokens) = desk.source()?;
@@ -744,6 +791,9 @@ impl App {
             return Err(e);
         }
         desk.lock().start_over();
+        if let Err(e) = self.worked().forget(&self.data_dir) {
+            (self.log)(&format!("could not remove the time worked: {e}"));
+        }
         drop(change);
         (self.log)("disconnected from Azure DevOps");
         self.desk_changed();

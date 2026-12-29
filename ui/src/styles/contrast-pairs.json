@@ -2314,5 +2314,95 @@
     "bg": ["panel", "press"],
     "min": 3,
     "use": "the hand of what needs the user, on the DevOps page"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel"],
+    "min": 4.5,
+    "use": "hours over the estimate in a step's row"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-hover"],
+    "min": 4.5,
+    "use": "hours over the estimate in a step's row"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-press"],
+    "min": 4.5,
+    "use": "hours over the estimate in a step's row"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel", "row-press"],
+    "min": 4.5,
+    "use": "hours under the estimate in a step's row"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a step's hours: actual, under and over its estimate"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "hours-estimate"],
+    "min": 3,
+    "use": "a step's hours beside what is left of its estimate"
   }
 ]

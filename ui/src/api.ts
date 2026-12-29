@@ -274,6 +274,7 @@ export interface WorkStep {
   state: string;
   assignee: string | null;
   mine: boolean;
+  time: WorkTime;
 }
 
 /** A pull request linked to the open item or one of its steps. */
@@ -306,6 +307,15 @@ export interface WorkEvent {
   pullRequest: number | null;
 }
 
+/** What something was to take in DevOps, and how long chats worked on it, in minutes. */
+export interface WorkTime {
+  estimate: number | null;
+  /** For an item, without what is on its steps; null: none counted. */
+  worked: number | null;
+  /** It was there before Warden began to count: some of the time may be missing. */
+  partial: boolean;
+}
+
 export interface OpenedItem {
   id: number;
   kind: WorkKind;
@@ -325,6 +335,7 @@ export interface OpenedItem {
   pullRequestsRefused: boolean;
   /** The newest first. */
   activity: WorkEvent[];
+  time: WorkTime;
 }
 
 /** `GET /api/devops/items/{id}`: one item of the list. */
@@ -333,6 +344,8 @@ export interface DevOpsItem {
   problem: DevOpsProblem | null;
   /** As last read; null while it never was. */
   item: OpenedItem | null;
+  /** Since when the time is counted. */
+  countedSince: number | null;
 }
 
 /** `GET /api/devops`. */

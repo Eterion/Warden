@@ -31,6 +31,7 @@ const SESSIONS = 'crates/warden-core/src/sessions.rs';
 const NEWS = 'crates/warden-server/src/news.rs';
 const DEVOPS = 'crates/warden-core/src/devops.rs';
 const DEVOPS_ITEM = 'crates/warden-core/src/devops/item.rs';
+const WORKED = 'crates/warden-core/src/worked.rs';
 const DEVOPS_DESK = 'crates/warden-server/src/devops.rs';
 const MEMORY = 'crates/warden-core/src/memory.rs';
 const ROUTING = 'crates/warden-core/src/routing.rs';
@@ -100,6 +101,7 @@ export const API_TYPES: ApiType[] = [
   e(DEVOPS, 'ItemKind', 'WorkItem'),
   s(DEVOPS_DESK, 'ItemView', 'DevOpsItemView'),
   s(DEVOPS_ITEM, 'OpenedItem', 'OpenedItem'),
+  s(WORKED, 'Time', 'WorkTime'),
   s(DEVOPS_ITEM, 'Step', 'WorkStep'),
   e(DEVOPS_ITEM, 'Progress', 'WorkStep'),
   s(DEVOPS_ITEM, 'PullRequest', 'WorkPull'),

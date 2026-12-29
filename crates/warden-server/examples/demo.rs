@@ -852,6 +852,48 @@ const DEMO_ITEMS: &[DemoItem] = &[
     ),
 ];
 
+/// The hours some of them were to take.
+const DEMO_ESTIMATES: &[(u32, f64)] = &[
+    (4111, 2.0),
+    (4112, 1.0),
+    (4113, 0.5),
+    (4123, 1.0),
+    (4124, 2.0),
+    (4126, 1.5),
+];
+
+/// The time chats worked on some of them, as an earlier run would have left it: the number in the chats' names, from
+/// how many hours ago, and for how many minutes.
+const DEMO_WORKED: &[(u32, i64, i64)] = &[
+    (4110, 40, 42),
+    (4110, 4, 65),
+    (4116, 30, 84),
+    (4120, 410, 42),
+    (4120, 300, 171),
+];
+
+fn made_up_work(data_dir: &std::path::Path) {
+    const MARK_MS: i64 = 5 * 60_000;
+    let now = now_ms();
+    let worked: Vec<_> = DEMO_WORKED
+        .iter()
+        .map(|&(number, hours, minutes)| {
+            let first = (now - hours * 3_600_000) / MARK_MS;
+            let at: Vec<_> = (0..minutes)
+                .step_by(5)
+                .map(|m| (first + m / 5, (minutes - m).min(5) * 60))
+                .collect();
+            serde_json::json!({ "numbers": [number], "at": at })
+        })
+        .collect();
+    let since = now - 60 * 86_400_000;
+    let file = serde_json::json!({ "organization": "example", "since": since, "worked": worked });
+    let path = data_dir.join(warden_core::worked::WORKED_FILE);
+    if !path.exists() {
+        let _ = std::fs::write(path, file.to_string());
+    }
+}
+
 /// Made-up pull requests: id, the item it is linked to, title, how it stands, where it goes, and how many hours ago it was
 /// opened and merged. All are Ada's.
 type DemoPull = (u32, u32, &'static str, &'static str, &'static str, i64, i64);
@@ -1026,6 +1068,17 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
                         if !who.is_empty() {
                             fields["System.AssignedTo"] = demo_person(who);
                         }
+                        // As its history says: made, begun, then as it is now.
+                        fields["System.CreatedDate"] = at(since + 120).into();
+                        if state != "New" {
+                            fields["Microsoft.VSTS.Common.ActivatedDate"] = at(since + 70).into();
+                        }
+                        if ["Implemented", "Closed"].contains(&state) {
+                            fields["Microsoft.VSTS.Common.ResolvedDate"] = at(since).into();
+                        }
+                        if let Some((_, hours)) = DEMO_ESTIMATES.iter().find(|e| e.0 == id) {
+                            fields["Microsoft.VSTS.Scheduling.OriginalEstimate"] = (*hours).into();
+                        }
                         if parent != 0 {
                             fields["System.Parent"] = parent.into();
                         }
@@ -1149,6 +1202,7 @@ fn main() -> ExitCode {
         )),
         None => {
             made_up_days(&args.data_dir);
+            made_up_work(&args.data_dir);
             Arc::new(MadeUpMemory {
                 started: std::time::Instant::now(),
             })

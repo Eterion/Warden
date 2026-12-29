@@ -1053,6 +1053,7 @@ export function devopsItemState(now: number, id: number, kind: 'read' | 'refused
       readAt: null,
       problem: { kind: 'waiting', message: 'DevOps took too long to answer.' },
       item: null,
+      countedSince: null,
     };
   }
   const you = { name: 'Ada Berg', mine: true };
@@ -1076,7 +1077,18 @@ export function devopsItemState(now: number, id: number, kind: 'read' | 'refused
     state,
     assignee: who?.name ?? null,
     mine: !!who?.mine,
+    time: { estimate: times[n - 1]![0], worked: times[n - 1]![1], partial },
   });
+  // Minutes estimated and worked. Every step of 4110 has an estimate; the others' last one has none. 4140 is done, 4160
+  // was there before Warden began to count, and nobody estimated 4116.
+  const partial = id === 4160;
+  const times: [number | null, number | null][] = [
+    [60, 42],
+    [120, 171],
+    [60, id === 4120 ? null : 50],
+    [90, 35],
+    [id === 4110 ? 30 : null, null],
+  ];
   const long = 'Check a holiday that falls on a Monday, in both restaurants, with the kitchen closing early';
   const steps = [
     step(1, 'plan', 'Analysis', 'done', 'Closed'),
@@ -1130,11 +1142,12 @@ export function devopsItemState(now: number, id: number, kind: 'read' | 'refused
     assignee: row.assignee,
     mine: row.mine,
     since: row.since,
-    steps: plain ? [] : steps,
+    steps: plain ? [] : id === 4140 ? steps.slice(0, 3) : steps,
     pullRequests: plain || kind === 'refused' ? [] : pullRequests,
     morePullRequests: 0,
     pullRequestsRefused: kind === 'refused',
     activity: plain ? activity.slice(-2) : activity,
+    time: { estimate: null, worked: plain ? 84 : id === 4120 ? 9 : null, partial },
   };
-  return { readAt: now, problem: null, item };
+  return { readAt: now, problem: null, item, countedSince: now - 40 * 24 * HOUR };
 }

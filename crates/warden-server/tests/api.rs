@@ -1961,6 +1961,51 @@ fn showing_quiet_sessions_is_checked_and_saved() {
 }
 
 #[test]
+fn the_accent_is_blue_until_one_of_the_others_is_picked() {
+    let f = Fixture::new();
+    std::fs::write(
+        f.data.path().join("settings.json"),
+        r#"{"version":2,"reserve":30}"#,
+    )
+    .expect("write settings from before the accent");
+    let server = f.start();
+    let addr = server.addr;
+    assert_eq!(state(addr)["settings"]["accent"], "blue");
+    assert_eq!(state(addr)["settings"]["reserve"], 30);
+    for bad in [
+        json!("violet"),
+        json!("Teal"),
+        json!(1),
+        json!({}),
+        Value::Null,
+    ] {
+        let reply = call(
+            addr,
+            "PUT",
+            "/api/settings",
+            Some(&json!({"accent": bad, "theme": "dark"}).to_string()),
+        );
+        assert_eq!(reply.status, 400, "{bad}");
+        assert_eq!(state(addr)["settings"]["accent"], "blue");
+        assert_eq!(state(addr)["settings"]["theme"], "system");
+    }
+    for accent in ["teal", "orange", "rose", "graphite", "blue", "teal"] {
+        let set = call(
+            addr,
+            "PUT",
+            "/api/settings",
+            Some(&json!({"accent": accent}).to_string()),
+        );
+        assert_eq!(set.status, 200, "{}", set.body);
+        assert_eq!(set.json()["settings"]["accent"], accent);
+    }
+    server.stop();
+    let server = f.start();
+    assert_eq!(state(server.addr)["settings"]["accent"], "teal");
+    server.stop();
+}
+
+#[test]
 fn page_transitions_default_on_and_only_accept_booleans() {
     let f = Fixture::new();
     let server = f.start();

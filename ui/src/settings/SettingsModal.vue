@@ -8,8 +8,9 @@ import WButton from '../components/WButton.vue';
 import WList from '../components/WList.vue';
 import WListItem from '../components/WListItem.vue';
 import WIconButton from '../components/WIconButton.vue';
+import WTag from '../components/WTag.vue';
 import WTextField from '../components/WTextField.vue';
-import { closeModal, go, route, SECTIONS, takeSettingsReturn, type Section } from '../route';
+import { closeModal, go, route, SECTIONS, type Section } from '../route';
 import { keptWhileClosing } from '../components/kept';
 import { store } from '../store';
 import AccountsSection from './AccountsSection.vue';
@@ -98,8 +99,20 @@ const INDEX: {
   },
   {
     s: 'appearance',
+    label: 'Accent colour',
+    help: 'Blue, teal, orange, rose or graphite.',
+    keys: 'accent color colour highlight buttons',
+  },
+  {
+    s: 'accounts',
+    label: 'Name of an account',
+    help: "Edit, on the account's row.",
+    keys: 'rename name edit pencil',
+  },
+  {
+    s: 'appearance',
     label: 'Page transitions',
-    help: 'Fade when switching between Overview, Memory and News.',
+    help: 'Fade when switching between pages.',
     keys: 'animation motion fade',
   },
   {
@@ -140,6 +153,13 @@ const INDEX: {
     help: 'Where Warden keeps its logs.',
     keys: 'logs open log folder explorer',
   },
+  {
+    s: 'app',
+    label: 'Quit Warden',
+    help: 'Routing still works; live monitoring stops until you open it again.',
+    keys: 'close exit stop',
+    desktop: true,
+  },
 ];
 
 const results = computed(() => {
@@ -168,9 +188,12 @@ function goTo(r: (typeof INDEX)[number]): void {
 </script>
 
 <template>
-  <AppModal v-model:open="open" title="Settings" :return-to="takeSettingsReturn">
-    <div class="flex h-205 max-h-full w-full max-w-240 flex-wrap overflow-hidden rounded-2xl bg-modal shadow-modal">
-      <nav aria-label="Settings sections" class="flex max-w-55 grow basis-47.5 flex-col gap-0.5 bg-nav px-3 py-4">
+  <AppModal v-model:open="open" title="Settings">
+    <div class="flex h-205 max-h-full w-full max-w-240 flex-wrap overflow-hidden rounded-2xl bg-win shadow-modal">
+      <nav
+        aria-label="Settings sections"
+        class="flex max-w-55 grow basis-47.5 flex-col gap-0.5 border-r border-divider px-3 py-4"
+      >
         <WTextField
           v-model="query"
           kind="search"
@@ -194,10 +217,10 @@ function goTo(r: (typeof INDEX)[number]): void {
       </nav>
 
       <div class="flex max-h-full min-w-0 grow-999 basis-130 flex-col">
-        <div class="flex items-start justify-between gap-4 border-b border-divider px-7 pt-6 pb-4.5">
+        <div class="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
           <div class="flex flex-col gap-0.5">
-            <h2 class="text-18 font-semibold">{{ title }}</h2>
-            <span class="text-14 text-tertiary">{{ subtitle }}</span>
+            <h2 class="text-16 font-semibold">{{ title }}</h2>
+            <span class="text-13 text-tertiary">{{ subtitle }}</span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <WButton v-if="!searching && section === 'accounts'" variant="primary" :icon="Plus" @click="addOpen = true">
@@ -207,19 +230,15 @@ function goTo(r: (typeof INDEX)[number]): void {
           </div>
         </div>
 
-        <div class="flex flex-auto flex-col gap-7 overflow-y-auto px-7 pt-2 pb-7">
-          <div v-if="searching" class="flex flex-col pt-4">
+        <div class="flex flex-auto flex-col gap-4 overflow-y-auto px-6 pt-0.5 pb-6">
+          <div v-if="searching" class="flex flex-col">
             <WList v-if="results.length">
               <WListItem v-for="r in results" :key="r.label" action @select="goTo(r)">
                 <span class="flex min-w-0 flex-auto flex-col gap-0.5">
                   <span class="text-14 font-medium text-text">{{ r.label }}</span>
                   <span class="text-13 text-tertiary">{{ r.help }}</span>
                 </span>
-                <span
-                  class="rounded-md bg-chip-off px-2 py-0.5 text-12 font-medium whitespace-nowrap text-chip-off-text"
-                >
-                  {{ sections[r.s].label }}
-                </span>
+                <WTag>{{ sections[r.s].label }}</WTag>
                 <ChevronRight class="size-4 shrink-0 text-icon" aria-hidden="true" />
               </WListItem>
             </WList>

@@ -2,14 +2,19 @@
 // The sidebar's update, above Settings (desktop app): "Downloading update" with its version and progress while a newer
 // Warden downloads, then one "Install and restart" button. It asks first; on yes the same modal blocks the app while
 // the update installs, until Warden closes for the installer and starts again. If the installer cannot start, the
-// modal says why and asks again. Nothing while there is no update.
+// modal says why and asks again. Nothing while there is no update. In the collapsed sidebar both are an icon, named in
+// the tooltip.
 import { CircleFadingArrowUp } from '@lucide/vue';
 import { computed, nextTick, ref } from 'vue';
 import { ApiError, api } from '../api';
 import AppModal from '../components/AppModal.vue';
 import StateIcon from '../components/StateIcon.vue';
 import WButton from '../components/WButton.vue';
+import WIconButton from '../components/WIconButton.vue';
+import WTooltip from '../components/WTooltip.vue';
 import { apply, store } from '../store';
+
+const props = defineProps<{ collapsed?: boolean }>();
 
 const ASK = 'Warden closes, installs the update and starts again.';
 const WAIT = 'Warden starts again when it is done.';
@@ -55,8 +60,38 @@ async function install(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="update" class="flex flex-col gap-2 px-2 pb-2">
-    <template v-if="!update.ready">
+  <div v-if="update" :class="['flex flex-col gap-2', !props.collapsed && 'px-2 pb-2']">
+    <WTooltip
+      v-if="!update.ready && props.collapsed"
+      :text="`Downloading update ${update.version}`"
+      side="right"
+      as-child
+    >
+      <span
+        role="progressbar"
+        :aria-label="`Downloading Warden ${update.version}`"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-valuenow="update.downloaded ?? undefined"
+        class="relative flex size-9 items-center justify-center text-icon"
+      >
+        <CircleFadingArrowUp class="size-4.5" aria-hidden="true" />
+        <span class="absolute inset-x-2 bottom-0.5 h-0.75 overflow-hidden rounded-full bg-track-win">
+          <span class="block h-full rounded-full bg-primary" :style="{ width: `${update.downloaded ?? 0}%` }"></span>
+        </span>
+      </span>
+    </WTooltip>
+    <WIconButton
+      v-else-if="props.collapsed"
+      size="nav"
+      class="text-accent-icon"
+      :icon="CircleFadingArrowUp"
+      :label="`Install and restart, Warden ${update.version}`"
+      tip="Install and restart"
+      side="right"
+      @click="ask"
+    />
+    <template v-else-if="!update.ready">
       <div class="flex items-baseline justify-between gap-2 text-13">
         <span class="font-medium">Downloading update</span>
         <span class="text-secondary">{{ update.version }}</span>
@@ -69,7 +104,7 @@ async function install(): Promise<void> {
         :aria-valuenow="update.downloaded ?? undefined"
         class="h-1 overflow-hidden rounded-full bg-track-win"
       >
-        <span class="block h-full rounded-full bg-fill" :style="{ width: `${update.downloaded ?? 0}%` }"></span>
+        <span class="block h-full rounded-full bg-primary" :style="{ width: `${update.downloaded ?? 0}%` }"></span>
       </div>
     </template>
     <WButton
@@ -90,12 +125,12 @@ async function install(): Promise<void> {
       <form
         v-if="phase !== 'installing'"
         ref="form"
-        class="flex w-full max-w-120 flex-col gap-5 rounded-2xl bg-modal p-7 shadow-modal"
+        class="flex w-full max-w-120 flex-col gap-5 rounded-2xl bg-modal p-6 shadow-modal"
         @submit.prevent="install"
       >
         <div class="flex flex-col gap-1">
-          <h2 class="text-18 font-semibold">Install Warden {{ update.version }}?</h2>
-          <span class="text-14 text-tertiary">{{ ASK }}</span>
+          <h2 class="text-16 font-semibold">Install Warden {{ update.version }}?</h2>
+          <span class="text-13 text-secondary">{{ ASK }}</span>
         </div>
         <p v-if="error" role="alert" class="text-13 font-medium text-attn">{{ error }}</p>
         <div class="flex justify-end gap-2">
@@ -108,13 +143,13 @@ async function install(): Promise<void> {
         ref="installing"
         role="status"
         tabindex="-1"
-        class="flex w-full max-w-120 flex-col gap-1 rounded-2xl bg-modal p-7 shadow-modal outline-none"
+        class="flex w-full max-w-120 flex-col gap-1 rounded-2xl bg-modal p-6 shadow-modal outline-none"
       >
-        <h2 class="flex items-center gap-2.5 text-18 font-semibold">
+        <h2 class="flex items-center gap-2.5 text-16 font-semibold">
           Installing Warden {{ update.version }}
           <StateIcon state="working" />
         </h2>
-        <span class="text-14 text-tertiary">{{ WAIT }}</span>
+        <span class="text-13 text-secondary">{{ WAIT }}</span>
       </div>
     </AppModal>
   </div>

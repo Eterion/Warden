@@ -1,6 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import MoreMenu, { type MenuItem } from '../components/MoreMenu.vue';
 import WSlider from '../components/WSlider.vue';
 import { store } from '../store';
 import { fakeServer } from '../test/api';
@@ -35,7 +34,6 @@ function setup(answer?: () => ReturnType<typeof state> | { status: number; error
 const rowsOf = (page: VueWrapper) => page.findAll('[role=row]').slice(1);
 const button = (w: { findAll: VueWrapper['findAll'] }, text: string) =>
   w.findAll('button').find((b) => b.text() === text);
-const labels = (items: MenuItem[]) => items.map((i) => i.label);
 
 describe('AccountsSection', () => {
   it('shows main first with no switch, then each account with its switch, every one with its email', () => {
@@ -43,7 +41,7 @@ describe('AccountsSection', () => {
     const rows = rowsOf(page);
     expect(rows).toHaveLength(4);
     expect(rows[0]!.find('[role=switch]').exists()).toBe(false);
-    expect(rows[0]!.text()).toContain('Claude app, main@example.com, Example');
+    expect(rows[0]!.text()).toContain('MainClaude appmain@example.com, Example');
     expect(rows[0]!.text()).not.toContain('Keep for my own work');
     expect(rows[1]!.text()).toContain('Claude, alt@example.com');
     // A changed sign-in takes the email's place.
@@ -136,12 +134,37 @@ describe('AccountsSection', () => {
     for (const k of [0, 1, 3]) expect(rows[k]!.find('.text-attn').exists()).toBe(false);
   });
 
-  it('gives main a menu with Rename only, and Warden accounts Rename and Remove', () => {
+  it('gives main Edit only, and Warden accounts Edit and Remove, each named with its account', async () => {
     const { page } = setup();
-    const all = page.findAllComponents(MoreMenu).map((m) => m.props('items') as MenuItem[]);
-    expect(labels(all[0]!)).toEqual(['Rename']);
-    for (const k of [1, 2, 3]) expect(labels(all[k]!)).toEqual(['Rename', 'Remove']);
-    expect(all[1]!.find((i) => i.label === 'Remove')!.danger).toBe(true);
+    const actions = rowsOf(page).map((r) =>
+      r.findAll('[data-edit], [data-remove]').map((b) => b.attributes('aria-label')),
+    );
+    expect(actions).toEqual([
+      ['Edit Main'],
+      ['Edit Alt', 'Remove Alt'],
+      ['Edit Spare', 'Remove Spare'],
+      ['Edit Personal', 'Remove Personal'],
+    ]);
+    // What removes something is red under the pointer and with focus.
+    expect(page.get('[aria-label="Remove Alt"]').classes()).toEqual(
+      expect.arrayContaining(['hov:text-danger', 'focus-visible:text-danger']),
+    );
+    const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
+    for (const [name, title] of [
+      ['Edit Alt', 'Edit Alt'],
+      ['Edit Alt', 'Edit Alt'],
+      ['Remove Alt', 'Remove Alt'],
+    ]) {
+      const opener = page.get<HTMLButtonElement>(`[aria-label="${name}"]`);
+      opener.element.focus();
+      await opener.trigger('click');
+      await flushPromises();
+      expect(dialog()?.querySelector('h2')?.textContent).toBe(title);
+      [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel')!.click();
+      await flushPromises();
+      expect(dialog()).toBeNull();
+      expect(document.activeElement).toBe(opener.element);
+    }
   });
 
   it('shows a changed sign-in in amber in place of the email, with Accept and Undo beside it', async () => {
@@ -279,7 +302,7 @@ describe('AccountsSection', () => {
     answer(fixed);
     await flushPromises();
     expect(rows[1]!.find('[aria-label="Problems with Alt"]').exists()).toBe(false);
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('More options for Alt');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Edit Alt');
     expect(page.get('[data-retry-status]').text()).toBe('Alt is in step with main.');
   });
 
@@ -305,7 +328,7 @@ describe('AccountsSection', () => {
     const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
     const retry = () => button(rowsOf(page)[1]!, 'Retry')!;
     expect(rowsOf(page)[1]!.text()).toContain("Couldn't remove Warden's copies of main's instructions");
-    // Retry asks first, as the More menu's Remove does; nothing is sent yet, and Cancel sends nothing.
+    // Retry asks first, as the row's Remove does; nothing is sent yet, and Cancel sends nothing.
     await retry().trigger('click');
     await flushPromises();
     expect(dialog()?.textContent).toContain('Remove Alt?');

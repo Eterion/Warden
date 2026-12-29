@@ -14,7 +14,7 @@ defineProps<{ depth: number; rails: boolean[]; last: boolean; disclosure?: boole
     <span
       v-if="level < depth ? rails[level - 1] : !last"
       data-line="rail"
-      class="absolute -top-2.5 -bottom-2.25 border-l border-divider-strong"
+      class="absolute -top-px bottom-0 border-l border-divider-strong"
       :class="disclosure ? 'left-3' : 'left-2'"
     ></span>
     <span
@@ -26,7 +26,7 @@ defineProps<{ depth: number; rails: boolean[]; last: boolean; disclosure?: boole
     <span
       v-else-if="level === depth"
       data-line="elbow"
-      class="absolute -top-2.5 bottom-1/2 rounded-bl-sm border-b border-l border-divider-strong"
+      class="absolute -top-px bottom-1/2 rounded-bl-md border-b border-l border-divider-strong"
       :class="disclosure ? 'left-3 w-8' : 'left-2 w-3'"
     ></span>
   </span>

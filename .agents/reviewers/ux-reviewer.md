@@ -14,7 +14,7 @@ The full check has already passed, including the token rules, WCAG AA contrast o
 ## What to look for
 
 - **Fidelity**, in light and in dark, screen by screen: new screens against their design files, existing screens against how they looked and the rules (a change the brief did not ask for is a finding): layout and alignment, spacing, sizes, corner radii, borders and dividers, type size and weight, which colour token each element uses, icons (Lucide only, the provider marks in `ui/src/assets/icons/`), states (working, waiting for you, idle; hover, focus, disabled, empty, error), and the copy, word for word where the design gives it.
-- **The lasting UX rules** in `AGENTS.md` (UI) and reuse of the shared components instead of restyled copies: primary button first, no hint text repeating a heading or menu, no dots as separators, one line height, tables and lists in one bordered box, custom controls, the switch style, account badges, and the Naming section ("delegated work").
+- **The lasting UX rules** in `AGENTS.md` (UI) and reuse of the shared components instead of restyled copies: primary button first, no hint text repeating a heading or menu, no dots as separators, one line height, tables and lists in one card, no dropdowns, custom controls, the switch style, colour only where it means something, and the wording ("delegated work").
 - **Accessibility beyond axe**: keyboard order and reach (every action has a keyboard way), focus always visible, names and roles for icon-only controls, information shown only on hover also available another way, `prefers-reduced-motion` respected by the spinner, colour never the only signal, target sizes.
 - **Light UI**: nothing animating in the background, no heavy libraries pulled in for small things.
 

@@ -29,6 +29,7 @@ export function state(accounts: Account[]): State {
       reserve: 25,
       usageIntervalMin: 5,
       theme: 'system',
+      accent: 'blue',
       keepInTray: false,
       workHours: null,
       resetWarningDays: 3,

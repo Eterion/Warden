@@ -13,7 +13,7 @@ const cols = inject(TABLE_COLS, () => '');
   <div
     role="row"
     :class="[
-      'grid items-center border-t border-divider px-4 first:border-t-0 last:rounded-b-lg',
+      'grid items-center border-t border-divider px-4 first:border-t-0 last:rounded-b-xl',
       props.off && 'bg-row-off',
       cols(),
     ]"

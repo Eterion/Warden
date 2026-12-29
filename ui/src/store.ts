@@ -3,7 +3,7 @@
 
 import { useDocumentVisibility, useEventListener, useIntervalFn, usePreferredReducedMotion } from '@vueuse/core';
 import { effectScope, reactive, watch } from 'vue';
-import { ApiError, api, type Account, type State, type Theme } from './api';
+import { ApiError, api, type Accent, type Account, type State, type Theme } from './api';
 import { onAnimationStart, pauseSpinners, syncSpinners } from './components/spin';
 import { desktop } from './desktop';
 
@@ -23,17 +23,18 @@ let controller: AbortController | null = null;
 const RETRY_MS = 5000;
 const CLOCK_MS = 30_000;
 
-function applyTheme(theme: Theme): void {
+function applyLook(theme: Theme, accent: Accent): void {
   const root = document.documentElement;
   if (theme === 'system') delete root.dataset.theme;
   else root.dataset.theme = theme;
+  root.dataset.accent = accent;
 }
 
 /** Takes in a new state from the server. */
 export function apply(next: State): void {
   store.state = next;
   store.connected = true;
-  applyTheme(next.settings.theme);
+  applyLook(next.settings.theme, next.settings.accent);
 }
 
 async function load(): Promise<void> {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The memory chart's drawing, in SVG (no chart library), shared by the Memory page's chart (MemoryChart) and the
 // Overview's small one (MemoryCard): the minutes Warden was not running as an empty band, named on one line or two
-// where that fits; faint gridlines labelled in GB; a stacked band per account (coloured by provider, greys for the
-// groups), with panel-colour edges and optional session slices. Hovered fills get a contrasting outline. The whole
+// where that fits; faint gridlines labelled in GB; a stacked band per account (in its provider's shades, greys for
+// the groups), with panel-colour edges and optional session slices. Hovered fills get a contrasting outline. The whole
 // computer scale adds the Computer in use line. The baseline has ticks and times. The guide's line sits at `guideX`.
 // Decoration only: whoever holds it says what it
 // shows. `width` is the plot's, beside the gutter; `chart` its size.

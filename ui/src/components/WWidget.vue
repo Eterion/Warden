@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// A bordered widget with its title and controls above its content. A section gets a heading, and a group gets a
-// plain label. The body slot adds padding for figures and charts, and the default slot fits a table or list.
-// The footer slot adds an edge-to-edge divider and equal vertical padding.
-// A linked widget has one link over the frame, with the content free of controls.
+// A card with its title and controls above its content. A section gets a heading, and a group gets a plain label. The
+// body slot adds padding for figures and charts, and the default slot fits a table or list. The footer slot adds an
+// edge-to-edge divider and equal vertical padding. A linked widget has one link over the frame, with the content free
+// of controls. Its `subheader` slot is a line of controls under the title.
 import { useId, useTemplateRef } from 'vue';
 
 const props = defineProps<{
@@ -26,15 +26,10 @@ defineExpose({ heading });
     :aria-labelledby="props.headingId ?? id"
     class="flex min-w-0 flex-col"
   >
-    <div
-      :class="[
-        'flex flex-1 flex-col rounded-lg border border-divider-strong',
-        props.href && 'relative hov:bg-row-hover press:bg-row-press',
-      ]"
-    >
+    <div :class="['card flex flex-1 flex-col', props.href && 'group relative']">
       <header
-        class="flex flex-wrap gap-x-4 gap-y-2 px-4 pt-3"
-        :class="[props.centerHeader ? 'items-center' : 'items-baseline', $slots.icon ? 'pb-1' : 'pb-3']"
+        class="flex flex-wrap gap-x-4 gap-y-2 px-4 pt-3.5"
+        :class="[props.centerHeader ? 'items-center' : 'items-baseline', $slots.icon ? 'pb-1' : 'pb-2.5']"
       >
         <component
           :is="props.group ? 'span' : 'h2'"
@@ -51,6 +46,7 @@ defineExpose({ heading });
         </component>
         <slot name="header" />
       </header>
+      <div v-if="$slots.subheader" class="px-4 pb-3"><slot name="subheader" /></div>
       <div v-if="$slots.body" class="flex flex-1 flex-col px-4" :class="$slots.footer ? 'pb-3' : 'pb-4'">
         <slot name="body" />
       </div>
@@ -62,7 +58,7 @@ defineExpose({ heading });
         v-if="props.href"
         :href="props.href"
         :aria-label="props.label ?? props.title"
-        class="absolute -inset-px rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
+        class="absolute -inset-px rounded-xl hov:bg-row-hover press:bg-row-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
       ></a>
     </div>
   </component>

@@ -34,9 +34,8 @@ describe('SettingsModal', () => {
     const items = [...dialog.querySelectorAll<HTMLButtonElement>('nav button')];
     const title = () => dialog.querySelector('h2:not(.sr-only)')?.textContent;
     const rows = () =>
-      [...dialog.querySelector('section')!.children].map(
-        (row) => row.firstElementChild?.firstElementChild?.textContent,
-      );
+      // Each row's title: the label of its control, or a plain line.
+      [...dialog.querySelectorAll('.divide-y > *')].map((row) => row.querySelector('.font-medium')?.textContent);
     expect(items.map((item) => item.textContent?.trim())).toEqual(['App', 'Appearance', 'Accounts']);
     expect(rows()).toEqual([
       'Read usage every',
@@ -51,7 +50,7 @@ describe('SettingsModal', () => {
     await flushPromises();
     expect(location.hash).toBe('#/settings/appearance');
     expect(title()).toBe('Appearance');
-    expect(rows()).toEqual(['Theme', 'Page transitions']);
+    expect(rows()).toEqual(['Theme', 'Accent colour', 'Page transitions']);
 
     items[2]!.click();
     await flushPromises();
@@ -77,7 +76,7 @@ describe('SettingsModal', () => {
     for (const label of app) {
       expect((await findResult(label))?.children[1]?.textContent?.trim()).toBe('App');
     }
-    for (const label of ['Theme', 'Page transitions']) {
+    for (const label of ['Theme', 'Accent colour', 'Page transitions']) {
       expect((await findResult(label))?.children[1]?.textContent?.trim()).toBe('Appearance');
     }
     expect((await findResult('Add account'))?.children[1]?.textContent?.trim()).toBe('Accounts');

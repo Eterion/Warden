@@ -8,7 +8,7 @@ import { api, type Candidate } from '../api';
 import AccountIcon from '../components/AccountIcon.vue';
 import AppModal from '../components/AppModal.vue';
 import { vLabelState } from '../components/labels';
-import ProviderMark from '../components/ProviderMark.vue';
+import ProviderTile from '../components/ProviderTile.vue';
 import WButton from '../components/WButton.vue';
 import WTable from '../components/WTable.vue';
 import WTableRow from '../components/WTableRow.vue';
@@ -79,7 +79,7 @@ async function signInMain(): Promise<void> {
 }
 
 const CHECKBOX =
-  'peer size-4.5 appearance-none rounded-sm bg-modal inset-ring-2 inset-ring-control hov:bg-chip-off press:bg-press checked:bg-primary checked:inset-ring-0 checked:hov:bg-primary-hover checked:press:bg-primary-press';
+  'peer size-4 appearance-none rounded-check bg-panel inset-ring-1 inset-ring-control hov:inset-ring-control-press press:bg-press checked:bg-text checked:inset-ring-0 checked:hov:bg-secondary checked:press:bg-secondary';
 
 function identityText(c: Candidate): string {
   if (!c.signedIn) return 'Signed out';
@@ -102,12 +102,12 @@ function identityText(c: Candidate): string {
       class="flex max-h-full w-full max-w-170 flex-col overflow-hidden rounded-2xl bg-modal shadow-modal"
       @submit.prevent="finish(false)"
     >
-      <h2 class="shrink-0 px-7 pt-6 pb-3 text-18 font-semibold">Set up Warden</h2>
+      <h2 class="shrink-0 px-6 pt-5 pb-3 text-16 font-semibold">Set up Warden</h2>
 
       <div
         ref="body"
         data-setup-body
-        class="flex min-h-0 flex-auto flex-col gap-4 overflow-y-auto px-7 pb-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
+        class="flex min-h-0 flex-auto flex-col gap-4 overflow-y-auto px-6 pb-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
         :tabindex="moreBelow ? 0 : undefined"
         :aria-label="moreBelow ? 'Setup, scrolls' : undefined"
         :role="moreBelow ? 'region' : undefined"
@@ -115,7 +115,7 @@ function identityText(c: Candidate): string {
         <section aria-labelledby="setup-main" class="flex flex-col gap-2">
           <h3 id="setup-main" class="text-14 font-semibold">Main</h3>
           <div class="flex items-center gap-3">
-            <AccountIcon v-if="main" :account="main" size="lg" on="modal" />
+            <AccountIcon v-if="main" :account="main" size="lg" />
             <span class="flex min-w-0 flex-col gap-px">
               <span class="text-14 font-medium">The Claude app's account</span>
               <span v-if="appProblem" class="text-13 font-medium text-attn">{{
@@ -138,7 +138,8 @@ function identityText(c: Candidate): string {
         <section aria-labelledby="setup-usage" class="flex flex-col gap-2">
           <h3 id="setup-usage" class="text-14 font-semibold">Main's usage</h3>
           <p v-if="signIn?.state === 'signedIn'" class="flex items-center gap-1.5 text-13 text-secondary">
-            <Check class="size-4 shrink-0 text-icon" aria-hidden="true" />Warden is signed in as {{ signIn.email }}.
+            <Check class="size-4 shrink-0 text-act-working" aria-hidden="true" />Warden is signed in as
+            {{ signIn.email }}.
           </p>
           <template v-else>
             <p v-if="signIn?.state === 'otherAccount'" class="text-13 font-medium text-attn">
@@ -161,7 +162,7 @@ function identityText(c: Candidate): string {
           <h3 id="setup-others" class="text-14 font-semibold">Other accounts</h3>
           <p v-if="loading" class="text-14 text-tertiary">Looking for account folders…</p>
 
-          <div v-else-if="rows.length === 0" class="rounded-lg border border-divider-strong p-4 text-14 text-tertiary">
+          <div v-else-if="rows.length === 0" class="card p-4 text-14 text-tertiary">
             Warden found no other Claude or Codex account folders. Add them in Settings, Accounts.
           </div>
 
@@ -185,19 +186,17 @@ function identityText(c: Candidate): string {
                     ]"
                   />
                   <Check
-                    class="pointer-events-none absolute size-3 text-on-primary opacity-0 peer-checked:opacity-100"
+                    class="pointer-events-none absolute size-3 text-panel opacity-0 peer-checked:opacity-100"
                     :stroke-width="3.2"
                     aria-hidden="true"
                   />
                 </span>
                 <div role="cell" class="flex min-w-0 items-center gap-3">
-                  <span :class="['inline-flex size-7 shrink-0 items-center justify-center', !r.use && 'opacity-55']">
-                    <ProviderMark
-                      :provider="r.c.provider"
-                      size="lg"
-                      :label="r.c.provider === 'claude' ? 'Claude' : 'Codex'"
-                    />
-                  </span>
+                  <ProviderTile
+                    :class="!r.use && 'opacity-55'"
+                    :provider="r.c.provider"
+                    :label="r.c.provider === 'claude' ? 'Claude' : 'Codex'"
+                  />
                   <span class="flex min-w-0 flex-col gap-px">
                     <label
                       :for="`setup-use-${i}`"
@@ -222,7 +221,7 @@ function identityText(c: Candidate): string {
 
       <div
         :class="[
-          'flex shrink-0 justify-end gap-2 border-t px-7 py-3',
+          'flex shrink-0 justify-end gap-2 border-t px-6 py-3',
           moreBelow ? 'border-divider' : 'border-transparent',
         ]"
         data-setup-buttons

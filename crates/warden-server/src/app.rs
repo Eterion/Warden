@@ -24,8 +24,8 @@ use warden_core::secret::Secret;
 use warden_core::sessions::{self, Activity, Event, EventKind, Session, Sessions};
 use warden_core::skills::{self, Skill};
 use warden_core::store::{
-    self, AccountConfig, AccountReading, IdentityUpdate, MemoryFilter, MemoryScale, READINGS_FILE,
-    Readings, SETTINGS_FILE, Settings, Theme, UsageUpdate, WorkHours,
+    self, Accent, AccountConfig, AccountReading, IdentityUpdate, MemoryFilter, MemoryScale,
+    READINGS_FILE, Readings, SETTINGS_FILE, Settings, Theme, UsageUpdate, WorkHours,
 };
 use warden_core::time::now_ms;
 use warden_core::titles;
@@ -85,6 +85,9 @@ pub struct SettingsPatch {
     pub reserve: Option<u8>,
     pub usage_interval_min: Option<u32>,
     pub theme: Option<Theme>,
+    /// The app's accent colour. `null` is refused, as any other value that is not one of the accents.
+    #[serde(default, deserialize_with = "strict_setting")]
+    pub accent: Option<Accent>,
     /// Desktop app only.
     pub keep_in_tray: Option<bool>,
     /// Desktop app only.
@@ -94,7 +97,7 @@ pub struct SettingsPatch {
     pub work_hours: Option<serde_json::Value>,
     /// How many days before a limit reset expires the Overview warns of it.
     pub reset_warning_days: Option<u8>,
-    /// Whether the Overview's sessions table shows ended and not-known sessions. `null` is refused, as any other
+    /// Whether the Now list's Ended and not known group is open on the Overview. `null` is refused, as any other
     /// value that is not a boolean.
     #[serde(default, deserialize_with = "strict_bool")]
     pub show_quiet_sessions: Option<bool>,
@@ -393,6 +396,7 @@ pub struct SettingsView {
     reserve: u8,
     usage_interval_min: u32,
     theme: Theme,
+    accent: Accent,
     keep_in_tray: bool,
     work_hours: Option<WorkHours>,
     reset_warning_days: u8,
@@ -745,6 +749,7 @@ impl App {
                 reserve: s.reserve,
                 usage_interval_min: s.usage_interval_min,
                 theme: s.theme,
+                accent: s.accent,
                 keep_in_tray: s.keep_in_tray,
                 work_hours: s.work_hours.clone(),
                 reset_warning_days: s.reset_warning_days,
@@ -2316,6 +2321,9 @@ impl App {
         }
         if let Some(t) = patch.theme {
             inner.settings.theme = t;
+        }
+        if let Some(a) = patch.accent {
+            inner.settings.accent = a;
         }
         if let Some(k) = patch.keep_in_tray {
             inner.settings.keep_in_tray = k;

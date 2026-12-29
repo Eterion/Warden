@@ -24,9 +24,9 @@ const props = withDefaults(
 const locked = computed(() => props.disabledReason !== undefined);
 
 const MARK =
-  'inline-flex size-4.5 shrink-0 items-center justify-center rounded-full text-transparent inset-ring-2 inset-ring-control group-data-[state=checked]:bg-primary group-data-[state=checked]:text-on-primary group-data-[state=checked]:inset-ring-0';
+  'inline-flex size-4.5 shrink-0 items-center justify-center rounded-full text-transparent inset-ring-1 inset-ring-control group-data-[state=checked]:bg-primary group-data-[state=checked]:text-on-primary group-data-[state=checked]:inset-ring-0';
 const CARD =
-  'group flex rounded-lg bg-modal text-left inset-ring-1 inset-ring-ring-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator';
+  'group flex rounded-xl bg-panel text-left inset-ring-1 inset-ring-outline-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator';
 const LIVE =
   'cursor-pointer hov:inset-ring-control press:bg-row-press data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-indicator data-[state=checked]:hov:bg-row-hover data-[state=checked]:press:bg-row-press';
 

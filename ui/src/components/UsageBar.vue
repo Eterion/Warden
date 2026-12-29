@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A usage bar: green below 50%, orange from 50%, red from 80%, and grey while a Warden account's login is idle
+// A usage bar: green below 50%, amber-orange from 50%, red from 80%, and grey while a Warden account's login is idle
 // (`idle`). The value is in the text beside it. An optional `mark` (a percent) draws a thin tick across the bar, taller
 // than it, where main hands work off.
 import type { Level } from '../format';

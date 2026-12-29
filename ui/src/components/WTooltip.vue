@@ -11,9 +11,9 @@ import { usePortalTarget } from './portal';
 defineOptions({ inheritAttrs: false });
 /**
  * `disabled`: nothing shows (its trigger stays as it is, so a control that only sometimes explains itself keeps its focus).
- * `side`: where it is drawn while there is room (above, unless said).
+ * `side`: where it is drawn while there is room (above, unless said). A line break in the text starts a new line.
  */
-const props = defineProps<{ text: string; asChild?: boolean; disabled?: boolean; side?: 'top' | 'left' }>();
+const props = defineProps<{ text: string; asChild?: boolean; disabled?: boolean; side?: 'top' | 'left' | 'right' }>();
 
 const trigger = useTemplateRef<{ $el: Node | null }>('trigger');
 const to = usePortalTarget(trigger);
@@ -30,7 +30,7 @@ const to = usePortalTarget(trigger);
         ref="trigger"
         v-bind="$attrs"
         type="button"
-        class="cursor-default rounded-sm hov:bg-selected-hover press:bg-selected-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
+        class="cursor-default rounded-sm hov:bg-row-hover press:bg-row-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
       >
         <slot />
       </TooltipTrigger>
@@ -38,7 +38,7 @@ const to = usePortalTarget(trigger);
         <TooltipContent
           :side="props.side"
           :side-offset="6"
-          class="z-50 max-w-80 rounded-md bg-primary px-2.5 py-1.5 text-12 text-on-primary shadow-modal"
+          class="z-50 max-w-80 rounded-lg bg-tip px-2.5 py-1.5 text-12 whitespace-pre-line text-on-tip shadow-tip"
         >
           {{ props.text }}
         </TooltipContent>

@@ -40,6 +40,18 @@ export function stepDays(days: string[], day: string, today: string): { prev: st
   };
 }
 
+/** The day `by` days after `day` (before it when negative). */
+export function moveDay(day: string, by: number): string {
+  const d = parseDay(day);
+  d.setDate(d.getDate() + by);
+  return isoDay(d);
+}
+
+/** The `n` days up to `last`, the earliest first. */
+export function daysUpTo(last: string, n: number): string[] {
+  return Array.from({ length: n }, (_, k) => moveDay(last, k - n + 1));
+}
+
 // ---- Sizes ----
 
 const MIB = 1024;

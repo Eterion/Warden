@@ -7,9 +7,11 @@ import { Check, Pencil, RotateCw, Trash2 } from '@lucide/vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import { api, type Account, type WorkHours } from '../api';
 import AccountIcon from '../components/AccountIcon.vue';
-import MoreMenu, { type MenuItem } from '../components/MoreMenu.vue';
+import SettingGroup from '../components/SettingGroup.vue';
+import SettingRow from '../components/SettingRow.vue';
 import ToggleChip from '../components/ToggleChip.vue';
 import WButton from '../components/WButton.vue';
+import WIconButton from '../components/WIconButton.vue';
 import WSlider from '../components/WSlider.vue';
 import WSwitch from '../components/WSwitch.vue';
 import WTag from '../components/WTag.vue';
@@ -24,6 +26,7 @@ import {
   handOffPreview,
   reserveText,
   hooksCell,
+  mainTag,
   retryAnnouncement,
   retryRemoves,
   type Fix,
@@ -77,9 +80,9 @@ function fix(a: Account, f: Fix, event: MouseEvent): void {
 }
 
 // Retry repeats what failed: the sync, or a switched-off account's clean-up; beside a Remove that failed while the
-// account was switched on, it opens the same Remove confirmation the More menu does, and the removal runs again on
+// account was switched on, it opens the same Remove confirmation the row's Remove button does, and the removal runs again on
 // confirm. It shows busy while it runs; its result is announced politely, the same problem too. When the warning goes,
-// focus that was on Retry moves to the row's More button, which stays.
+// focus that was on Retry moves to the row's Edit button, which stays.
 const retrying = ref<string | null>(null);
 const announced = ref('');
 async function retry(a: Account, button: HTMLElement | null): Promise<void> {
@@ -104,8 +107,7 @@ function afterRetry(a: Account, button: HTMLElement | null): () => Promise<void>
     announced.value = '';
     await nextTick();
     if (!error.value) announced.value = now ? retryAnnouncement(now) : `${a.label} is removed.`;
-    if (focused && button && !button.isConnected)
-      row?.querySelector<HTMLElement>('button[aria-haspopup="menu"]')?.focus();
+    if (focused && button && !button.isConnected) row?.querySelector<HTMLElement>('[data-edit]')?.focus();
   };
 }
 
@@ -201,8 +203,8 @@ async function saveHours(value: number | number[]): Promise<void> {
   if (error.value && workHours.value) hours.value = [workHours.value.from, workHours.value.to];
 }
 
-// Rename and remove open a second modal on top; `retry`: Remove opened by Retry.
-const editing = ref<{ account: Account; mode: 'rename' | 'remove'; retry?: boolean } | null>(null);
+// Edit (its pencil, or its coloured tile) and remove open a second modal on top; `retry`: Remove opened by Retry.
+const editing = ref<{ account: Account; mode: 'edit' | 'remove'; retry?: boolean } | null>(null);
 const editOpen = computed({
   get: () => editing.value !== null,
   set: (v: boolean) => {
@@ -210,17 +212,14 @@ const editOpen = computed({
   },
 });
 
-function menu(a: Account): MenuItem[] {
-  const rename: MenuItem = {
-    label: 'Rename',
-    icon: Pencil,
-    run: () => (editing.value = { account: a, mode: 'rename' }),
-  };
-  if (a.id === 'main') return [rename];
-  return [
-    rename,
-    { label: 'Remove', icon: Trash2, danger: true, run: () => (editing.value = { account: a, mode: 'remove' }) },
-  ];
+function edit(a: Account, mode: 'edit' | 'remove'): void {
+  editing.value = { account: a, mode };
+}
+
+/** The line under the name: where it runs, unless the tag beside main's name says that, and who is signed in. */
+function subline(a: Account): string {
+  const where = mainTag(a) === 'Claude app' ? '' : whereText(a);
+  return [where, a.identityChange ? null : identityLine(a)].filter(Boolean).join(', ') || a.folder;
 }
 
 function identityLine(a: Account): string | null {
@@ -231,33 +230,34 @@ function identityLine(a: Account): string | null {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3 pt-4">
+  <div class="flex flex-col gap-4">
     <p v-if="error" role="alert" class="text-13 font-medium text-attn">{{ error }}</p>
     <p role="status" class="sr-only" data-retry-status>{{ announced }}</p>
 
-    <div v-if="accounts.length === 0" class="rounded-lg border border-divider-strong p-4 text-14 text-tertiary">
-      No accounts yet.
-    </div>
+    <div v-if="accounts.length === 0" class="card p-4 text-14 text-tertiary">No accounts yet.</div>
 
     <WTable v-else aria-label="Accounts" cols="grid-cols-account-list gap-3">
       <template #head>
         <span role="columnheader">Account</span>
         <span role="columnheader">Hooks</span>
         <span role="columnheader" class="text-center"><WTooltip text="Takes delegated work">Use</WTooltip></span>
-        <span role="columnheader"><span class="sr-only">More</span></span>
+        <span role="columnheader"><span class="sr-only">Edit or remove</span></span>
       </template>
       <WTableRow v-for="a in accounts" :key="a.id" :off="!a.enabled" class="py-3">
-        <div role="cell" class="flex min-w-0 items-center gap-3.5">
+        <div role="cell" class="flex min-w-0 items-center gap-3">
           <!-- Switched off: the icon is dimmed; the text stays at full contrast in grey, which opacity would break. -->
-          <AccountIcon :account="a" size="lg" on="modal" :class="['self-start', !a.enabled && 'opacity-55']" />
+          <AccountIcon :account="a" size="lg" :class="['self-start', !a.enabled && 'opacity-55']" />
           <div class="flex min-w-0 flex-auto flex-col gap-px">
-            <span class="flex items-center gap-2">
-              <span :class="['truncate text-14 font-semibold', !a.enabled && 'text-secondary']">{{ a.label }}</span>
+            <span class="flex flex-wrap items-center gap-x-2">
+              <span :class="['max-w-full truncate text-14 font-semibold', !a.enabled && 'text-secondary']">{{
+                a.label
+              }}</span>
+              <WTag v-if="mainTag(a)">{{ mainTag(a) }}</WTag>
               <WTag v-if="!a.enabled">Not used</WTag>
             </span>
             <!-- The folder is in the tooltip; a changed sign-in stands in the email's place. -->
             <WTooltip :text="a.folder" class="max-w-full min-w-0 self-start truncate text-left text-13 text-tertiary">
-              {{ whereText(a) }}<template v-if="identityLine(a) && !a.identityChange">, {{ identityLine(a) }}</template>
+              {{ subline(a) }}
             </WTooltip>
             <ul
               v-if="problems(a, true).length"
@@ -328,7 +328,9 @@ function identityLine(a: Account): string | null {
                   : 'text-tertiary',
             ]"
           >
-            <Check v-if="hooks(a).tone === 'ok'" class="size-4 shrink-0" aria-hidden="true" />{{ hooks(a).text }}
+            <Check v-if="hooks(a).tone === 'ok'" class="size-4 shrink-0 text-act-working" aria-hidden="true" />{{
+              hooks(a).text
+            }}
           </component>
           <WButton
             v-if="hooks(a).repair"
@@ -347,94 +349,102 @@ function identityLine(a: Account): string | null {
           />
         </span>
 
-        <span role="cell" class="flex">
-          <MoreMenu :label="`More options for ${a.label}`" :items="menu(a)" />
+        <span role="cell" class="flex justify-end gap-1">
+          <WIconButton
+            size="row"
+            :icon="Pencil"
+            :label="`Edit ${a.label}`"
+            tip="Edit"
+            data-edit
+            @click="edit(a, 'edit')"
+          />
+          <WIconButton
+            v-if="a.id !== 'main'"
+            size="row"
+            danger
+            :icon="Trash2"
+            :label="`Remove ${a.label}`"
+            tip="Remove"
+            data-remove
+            @click="edit(a, 'remove')"
+          />
         </span>
       </WTableRow>
     </WTable>
 
-    <section v-if="store.state?.main" aria-labelledby="main-reserve-heading" class="mt-4 flex flex-col">
+    <section v-if="store.state?.main" aria-labelledby="main-reserve-heading" class="mt-2 flex flex-col gap-2.5">
       <h3 id="main-reserve-heading" class="text-14 font-semibold">{{ store.state.main.label }}'s reserve</h3>
-      <div class="flex flex-col gap-3 border-b border-divider pt-3 pb-4">
-        <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div class="flex min-w-0 flex-auto basis-60 flex-col gap-0.5">
-            <span id="reserve-label" class="cursor-default text-14 font-medium">Keep for my own work</span>
-            <span class="text-13 text-tertiary"
-              >The share of {{ store.state.main.label }}'s week kept for your own work.</span
-            >
-          </div>
-          <div class="ml-auto flex w-64 max-w-full shrink-0 items-center gap-3">
-            <WSlider
-              v-model="reserve"
-              labelledby="reserve-label"
-              :min="0"
-              :max="50"
-              :step="5"
-              :value-text="`${reserve}% of its week`"
-              @commit="saveReserve"
-            />
-            <span class="text-13 whitespace-nowrap text-secondary tabular-nums">{{ reserve }}% of its week</span>
-          </div>
-        </div>
-        <div class="flex flex-col gap-1 rounded-lg bg-head-bg p-3 tabular-nums" data-reserve-explanation>
-          <p class="text-13 text-secondary" data-hand-off>{{ reserveLines?.point }}</p>
-          <p class="text-12 text-tertiary" data-reserve-why>{{ reserveLines?.why }}</p>
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-3 py-4">
-        <div class="flex items-center justify-between gap-6">
-          <div class="flex min-w-0 flex-auto flex-col gap-0.5">
-            <label for="work-hours" class="cursor-pointer text-14 font-medium">My work hours</label>
-            <span class="text-13 text-tertiary"
-              >{{ store.state.main.label }}'s reserve shrinks only during these hours, so evenings and weekends keep
-              it.</span
-            >
-          </div>
+      <SettingGroup>
+        <SettingRow title="Keep for my own work" label-id="reserve-label" even>
+          <template #help>The share of {{ store.state.main.label }}'s week kept for your own work.</template>
+          <WSlider
+            v-model="reserve"
+            labelledby="reserve-label"
+            :min="0"
+            :max="50"
+            :step="5"
+            :value-text="`${reserve}% of its week`"
+            @commit="saveReserve"
+          />
+          <span class="text-13 whitespace-nowrap text-secondary tabular-nums">{{ reserve }}% of its week</span>
+          <template #below>
+            <div class="flex flex-col gap-1 rounded-lg bg-row-hover p-3 tabular-nums" data-reserve-explanation>
+              <p class="text-13 text-secondary" data-hand-off>{{ reserveLines?.point }}</p>
+              <p class="text-12 text-tertiary" data-reserve-why>{{ reserveLines?.why }}</p>
+            </div>
+          </template>
+        </SettingRow>
+        <SettingRow title="My work hours" for="work-hours">
+          <template #help
+            >{{ store.state.main.label }}'s reserve shrinks only during these hours, so evenings and weekends keep
+            it.</template
+          >
           <WSwitch
             id="work-hours"
             :model-value="workHours !== null"
             label="My work hours"
             @update:model-value="saveWorkHours($event ? FIRST : null)"
           />
-        </div>
-        <div v-if="workHours" class="grid grid-cols-work-hours items-center gap-x-3 gap-y-3">
-          <span class="text-12 text-tertiary">Days</span>
-          <div role="group" aria-label="Work days" class="flex flex-wrap gap-2">
-            <template v-for="(name, k) in WEEKDAYS" :key="name">
-              <WTooltip v-if="days.length === 1 && days.includes(k + 1)" text="At least one day" as-child>
-                <ToggleChip :pressed="true" aria-disabled="true">{{ name }}</ToggleChip>
-              </WTooltip>
-              <ToggleChip v-else :pressed="days.includes(k + 1)" @click="toggleDay(k + 1)">{{ name }}</ToggleChip>
-            </template>
-          </div>
-          <span class="text-12 text-tertiary">Hours</span>
-          <span class="flex items-center gap-3">
-            <WSlider
-              :model-value="hours"
-              range
-              label="Work hours"
-              :thumb-labels="['Work hours start', 'Work hours end']"
-              :value-texts="[clock(hours[0] ?? 0), clock(hours[1] ?? 0)]"
-              :min="0"
-              :max="1440"
-              :step="30"
-              class="max-w-120"
-              @update:model-value="moveHours"
-              @commit="saveHours"
-            />
-            <span class="text-13 whitespace-nowrap text-secondary tabular-nums" data-work-hours>{{
-              workHoursText({ from: hours[0] ?? 0, to: hours[1] ?? 0 })
-            }}</span>
-          </span>
-        </div>
-      </div>
+          <template v-if="workHours" #below>
+            <div class="grid grid-cols-work-hours items-center gap-x-3 gap-y-3">
+              <span class="text-12 text-tertiary">Days</span>
+              <div role="group" aria-label="Work days" class="flex flex-wrap gap-2">
+                <template v-for="(name, k) in WEEKDAYS" :key="name">
+                  <WTooltip v-if="days.length === 1 && days.includes(k + 1)" text="At least one day" as-child>
+                    <ToggleChip :pressed="true" aria-disabled="true">{{ name }}</ToggleChip>
+                  </WTooltip>
+                  <ToggleChip v-else :pressed="days.includes(k + 1)" @click="toggleDay(k + 1)">{{ name }}</ToggleChip>
+                </template>
+              </div>
+              <span class="text-12 text-tertiary">Hours</span>
+              <span class="flex items-center gap-3">
+                <WSlider
+                  :model-value="hours"
+                  range
+                  label="Work hours"
+                  :thumb-labels="['Work hours start', 'Work hours end']"
+                  :value-texts="[clock(hours[0] ?? 0), clock(hours[1] ?? 0)]"
+                  :min="0"
+                  :max="1440"
+                  :step="30"
+                  class="max-w-120"
+                  @update:model-value="moveHours"
+                  @commit="saveHours"
+                />
+                <span class="text-13 whitespace-nowrap text-secondary tabular-nums" data-work-hours>{{
+                  workHoursText({ from: hours[0] ?? 0, to: hours[1] ?? 0 })
+                }}</span>
+              </span>
+            </div>
+          </template>
+        </SettingRow>
+      </SettingGroup>
     </section>
   </div>
   <AccountEditModal
     v-model:open="editOpen"
     :account="editing?.account ?? null"
-    :mode="editing?.mode ?? 'rename'"
+    :mode="editing?.mode ?? 'edit'"
     @busy="removing"
   />
 </template>

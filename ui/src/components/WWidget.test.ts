@@ -19,8 +19,7 @@ describe('WWidget', () => {
     expect(widget.attributes('aria-labelledby')).toBe(heading.attributes('id'));
     expect(heading.text()).toBe('Limit resets 2');
     expect(heading.attributes('tabindex')).toBe('-1');
-    const frame = widget.get('.border-divider-strong');
-    expect(frame.classes()).toContain('rounded-lg');
+    const frame = widget.get('.card');
     expect(frame.get('header > button').text()).toBe('Filter');
     expect(frame.get('p').text()).toBe('Reset list');
     expect(frame.find('a').exists()).toBe(false);
@@ -43,14 +42,12 @@ describe('WWidget', () => {
   it('can hold tables and lists without a second frame', () => {
     const table = mount(WTable, { props: { cols: 'grid-cols-memory', on: 'panel', bare: true } });
     expect(table.classes()).toContain('overflow-x-auto');
-    expect(table.classes()).not.toContain('border');
-    expect(table.classes()).not.toContain('rounded-lg');
+    expect(table.classes()).not.toContain('card');
     expect(table.get('[role=row]').classes()).toContain('border-b');
 
     const list = mount(WList, { props: { bare: true } });
-    expect(list.classes()).not.toContain('border');
-    expect(list.classes()).not.toContain('rounded-lg');
-    expect(mount(WList).classes()).toContain('border-divider-strong');
-    expect(mount(WTable, { props: { cols: 'grid-cols-memory' } }).classes()).toContain('border-divider-strong');
+    expect(list.classes()).not.toContain('card');
+    expect(mount(WList).classes()).toContain('card');
+    expect(mount(WTable, { props: { cols: 'grid-cols-memory' } }).classes()).toContain('card');
   });
 });

@@ -78,6 +78,18 @@ pub enum Theme {
     Dark,
 }
 
+/// The app's accent colour: what can be acted on is drawn in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Teal,
+    Orange,
+    Rose,
+    Graphite,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MemoryScale {
@@ -125,6 +137,10 @@ pub struct Settings {
     pub usage_interval_min: u32,
     /// The colour scheme selected in Settings › Appearance.
     pub theme: Theme,
+    /// The accent colour selected in Settings › Appearance. A value this version does not know loads as
+    /// [`Accent::Blue`], never failing the file.
+    #[serde(deserialize_with = "lenient_accent")]
+    pub accent: Accent,
     /// Desktop app: closing the window leaves Warden running in the tray instead of quitting.
     pub keep_in_tray: bool,
     /// Warden accounts only; main is the separate fixed record below.
@@ -142,8 +158,8 @@ pub struct Settings {
     /// of the wrong type or out of range loads as [`DEFAULT_RESET_WARNING_DAYS`], never failing the file.
     #[serde(deserialize_with = "lenient_reset_warning_days")]
     pub reset_warning_days: u8,
-    /// Whether the Overview's sessions table shows ended and not-known sessions. Its only control is the switch in the
-    /// Sessions header. A value of the wrong type loads as `true`, never failing the file.
+    /// Whether the Now list's Ended and not known group is open on the Overview. Its only control is that group's
+    /// line. A value of the wrong type loads as `true`, never failing the file.
     #[serde(deserialize_with = "lenient_true")]
     pub show_quiet_sessions: bool,
     /// Whether Overview, Memory and News animate when switching pages, set in Settings › Appearance. A missing or invalid
@@ -198,6 +214,13 @@ fn lenient_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Erro
 fn lenient_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(d)?;
     Ok(value.and_then(|v| v.as_bool()).unwrap_or(true))
+}
+
+fn lenient_accent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Accent, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default())
 }
 
 /// The days before a limit reset expires that Settings offers for its warning.
@@ -275,6 +298,7 @@ impl Default for Settings {
             setup_done: false,
             usage_interval_min: 5,
             theme: Theme::System,
+            accent: Accent::default(),
             keep_in_tray: false,
             accounts: Vec::new(),
             next_id: 1,
@@ -1055,6 +1079,27 @@ mod tests {
         let s: Settings =
             serde_json::from_str(r#"{"version":2,"showQuietSessions":false}"#).expect("loads");
         assert!(!s.show_quiet_sessions);
+    }
+
+    #[test]
+    fn the_accent_loads_as_blue_for_missing_or_unknown_values() {
+        for raw in [
+            r#"{"version":2,"reserve":30}"#,
+            r#"{"version":2,"reserve":30,"accent":null}"#,
+            r#"{"version":2,"reserve":30,"accent":"violet"}"#,
+            r#"{"version":2,"reserve":30,"accent":3}"#,
+            r#"{"version":2,"reserve":30,"accent":{}}"#,
+        ] {
+            let s: Settings = serde_json::from_str(raw).expect(raw);
+            assert_eq!((s.accent, s.reserve), (Accent::Blue, 30), "{raw}");
+        }
+        let s: Settings =
+            serde_json::from_str(r#"{"version":2,"accent":"graphite"}"#).expect("loads");
+        assert_eq!(s.accent, Accent::Graphite);
+        assert_eq!(
+            serde_json::to_value(&s).expect("json")["accent"],
+            "graphite"
+        );
     }
 
     #[test]

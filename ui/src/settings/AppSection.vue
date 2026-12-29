@@ -1,13 +1,16 @@
 <script setup lang="ts">
-// Settings, App: the usage interval, reset warning, data and logs. The desktop app adds
-// Keep running in the tray, Start with Windows and Open log folder. The browser demo shows the log folder's path.
+// Settings, App: the usage interval, reset warning, data and logs. The desktop app adds Keep running in the tray,
+// Start with Windows, Open log folder and Quit Warden. The browser demo shows the log folder's path.
 import { FolderOpen } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { api } from '../api';
 import SegmentedControl from '../components/SegmentedControl.vue';
+import SettingGroup from '../components/SettingGroup.vue';
+import SettingRow from '../components/SettingRow.vue';
 import WButton from '../components/WButton.vue';
 import WSlider from '../components/WSlider.vue';
 import WSwitch from '../components/WSwitch.vue';
+import { desktop, quit } from '../desktop';
 import { go } from '../route';
 import { act, store } from '../store';
 
@@ -52,17 +55,12 @@ async function runSetupAgain(): Promise<void> {
 </script>
 
 <template>
-  <div class="flex flex-col gap-8 pt-4">
+  <div class="flex flex-col gap-4">
     <p v-if="error" role="alert" class="text-13 font-medium text-attn">{{ error }}</p>
 
-    <section class="flex flex-col">
-      <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-divider py-4">
-        <div class="flex flex-auto basis-65 flex-col gap-0.5">
-          <span id="interval-label" class="text-14 font-medium">Read usage every</span>
-          <span class="text-13 text-tertiary"
-            >One small request per account; Codex usage is read from its logs. No model tokens.</span
-          >
-        </div>
+    <SettingGroup>
+      <SettingRow title="Read usage every" label-id="interval-label">
+        <template #help>One small request per account; Codex usage is read from its logs. No model tokens.</template>
         <SegmentedControl
           v-model="interval"
           label="Read usage every"
@@ -73,69 +71,61 @@ async function runSetupAgain(): Promise<void> {
             { value: '30', label: '30 min' },
           ]"
         />
-      </div>
-      <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-divider py-4">
-        <div class="flex min-w-0 flex-auto basis-65 flex-col gap-0.5">
-          <span id="reset-warning-label" class="cursor-default text-14 font-medium">Warn before a reset expires</span>
-          <span class="text-13 text-tertiary"
-            >A limit reset this close to expiring shows in amber on the Overview.</span
-          >
-        </div>
-        <span class="flex min-w-0 flex-auto basis-60 items-center gap-3">
-          <WSlider
-            v-model="warnDays"
-            labelledby="reset-warning-label"
-            :min="1"
-            :max="14"
-            :step="1"
-            :value-text="warnDaysText"
-            @commit="saveWarnDays"
-          />
-          <span class="text-13 whitespace-nowrap text-secondary tabular-nums" data-reset-warning>{{
-            warnDaysText
-          }}</span>
-        </span>
-      </div>
-      <template v-if="store.state?.desktop">
-        <div class="flex items-center justify-between gap-6 border-b border-divider py-4">
-          <div class="flex min-w-0 flex-auto flex-col gap-0.5">
-            <label for="keep-in-tray" class="cursor-pointer text-14 font-medium">Keep running in the tray</label>
-            <span class="text-13 text-tertiary">
-              {{
-                keepInTray
-                  ? 'Closing the window leaves Warden in the tray, still watching your sessions.'
-                  : 'Closing the window quits Warden. Routing still works; live monitoring stops.'
-              }}
-            </span>
-          </div>
-          <WSwitch id="keep-in-tray" v-model="keepInTray" label="Keep running in the tray" />
-        </div>
-        <div class="flex items-center justify-between gap-6 border-b border-divider py-4">
-          <div class="flex min-w-0 flex-auto flex-col gap-0.5">
-            <label for="start-with-windows" class="cursor-pointer text-14 font-medium">Start with Windows</label>
-            <span class="text-13 text-tertiary">
-              {{ keepInTray ? 'Start Warden in the tray when you sign in.' : 'Open Warden when you sign in.' }}
-            </span>
-          </div>
-          <WSwitch id="start-with-windows" v-model="startWithWindows" label="Start with Windows" />
-        </div>
-      </template>
-      <div class="flex flex-wrap items-center gap-2.5 border-b border-divider py-4">
-        <div class="flex min-w-0 flex-auto basis-65 flex-col gap-0.5">
-          <span class="text-14 font-medium">Warden's data</span>
-          <span class="font-mono text-12 wrap-anywhere text-tertiary">{{ store.state?.dataDir }}</span>
-        </div>
+      </SettingRow>
+      <SettingRow title="Warn before a reset expires" label-id="reset-warning-label" even>
+        <template #help>A limit reset this close to expiring shows in amber on the Overview.</template>
+        <WSlider
+          v-model="warnDays"
+          labelledby="reset-warning-label"
+          :min="1"
+          :max="14"
+          :step="1"
+          :value-text="warnDaysText"
+          @commit="saveWarnDays"
+        />
+        <span
+          class="w-14 shrink-0 text-right text-13 whitespace-nowrap text-secondary tabular-nums"
+          data-reset-warning
+          >{{ warnDaysText }}</span
+        >
+      </SettingRow>
+    </SettingGroup>
+
+    <SettingGroup v-if="store.state?.desktop">
+      <SettingRow title="Keep running in the tray" for="keep-in-tray">
+        <template #help>{{
+          keepInTray
+            ? 'Closing the window leaves Warden in the tray, still watching your sessions.'
+            : 'Closing the window quits Warden. Routing still works; live monitoring stops.'
+        }}</template>
+        <WSwitch id="keep-in-tray" v-model="keepInTray" label="Keep running in the tray" />
+      </SettingRow>
+      <SettingRow title="Start with Windows" for="start-with-windows">
+        <template #help>{{
+          keepInTray ? 'Start Warden in the tray when you sign in.' : 'Open Warden when you sign in.'
+        }}</template>
+        <WSwitch id="start-with-windows" v-model="startWithWindows" label="Start with Windows" />
+      </SettingRow>
+    </SettingGroup>
+
+    <SettingGroup>
+      <SettingRow title="Warden's data" mono>
+        <template #help>{{ store.state?.dataDir }}</template>
         <WButton @click="runSetupAgain">Run setup again</WButton>
-      </div>
-      <div class="flex flex-wrap items-center gap-2.5 py-4">
-        <div class="flex min-w-0 flex-auto basis-65 flex-col gap-0.5">
-          <span class="text-14 font-medium">Log files</span>
-          <span class="font-mono text-12 wrap-anywhere text-tertiary">{{ store.state?.logDir }}</span>
-        </div>
+      </SettingRow>
+      <SettingRow title="Log files" mono>
+        <template #help>{{ store.state?.logDir }}</template>
         <WButton v-if="store.state?.desktop" :icon="FolderOpen" @click="run(api.openLogFolder)"
           >Open log folder</WButton
         >
-      </div>
-    </section>
+      </SettingRow>
+    </SettingGroup>
+
+    <SettingGroup v-if="desktop.inApp">
+      <SettingRow title="Quit Warden">
+        <template #help>Routing still works; live monitoring stops until you open it again.</template>
+        <WButton data-quit @click="quit">Quit Warden</WButton>
+      </SettingRow>
+    </SettingGroup>
   </div>
 </template>

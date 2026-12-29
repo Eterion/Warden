@@ -1,32 +1,25 @@
 <script setup lang="ts">
-// The Overview: the title, the accounts in use with their limits (main's hand-off point marked on its weekly bar), the last 2 hours of sessions and the
-// "now" chip, then every account's sessions in one table, each delegated session under the main session that started
-// it. Checking accounts shows only their sessions, under their faded ancestors; the switch in the Sessions header hides
-// ended and not-known sessions (remembered), an ancestor of a shown one staying faded. Beside them (under them in a
-// narrow window), today's memory (MemoryCard, a link to the Memory page), then the limit resets the accounts can use,
-// while there are any; one expiring within the warning days set
-// in Settings › App in amber. Its filter (remembered) leaves out accounts' resets, or all but each account's
-// soonest, saying how many it hides. Each has Use: confirmed in a modal, it is sent, and once used its row turns to
-// dust and the list closes the gap (only a quick fade with reduced motion).
-import { usePreferredReducedMotion, useResizeObserver } from '@vueuse/core';
-import { Check, Hourglass, ListFilter } from '@lucide/vue';
-import { DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui';
-import { computed, nextTick, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
-import { ApiError, api, type Account, type Session, type State } from '../api';
+// The Overview: the accounts in use as a list, then what goes on now (NowCard: the sessions). An account's row shows
+// its limits (main's hand-off point marked on its weekly bar), the last 2 hours as a small chart, its sessions now and
+// its extra usage while there is some; the one that gets the work now is tagged "Next in line". Clicking a row shows
+// only its sessions below. Beside them (under them in a narrow window) are the user's skills, today's memory
+// (MemoryCard, a link to the Memory page), then the limit resets the accounts can use, while there are any; one
+// expiring within the warning days set in Settings › App in amber. The chips under their title (remembered) leave out
+// accounts' resets, or all but each account's soonest, and the card says how many are hidden. Each has Use: confirmed
+// in a modal, it is sent, and once used its row turns to dust and the list closes the gap (only a quick fade with
+// reduced motion).
+import { usePreferredReducedMotion } from '@vueuse/core';
+import { Hourglass } from '@lucide/vue';
+import { computed, nextTick, reactive, ref, shallowRef, useTemplateRef } from 'vue';
+import { ApiError, api, type Account, type State } from '../api';
 import AccountIcon from '../components/AccountIcon.vue';
 import ActivitySparkline from '../components/ActivitySparkline.vue';
 import NowChip from '../components/NowChip.vue';
-import SessionTreeLines from '../components/SessionTreeLines.vue';
 import PageHeader from '../components/PageHeader.vue';
 import ProviderMark from '../components/ProviderMark.vue';
-import RemovableChip from '../components/RemovableChip.vue';
-import StateIcon from '../components/StateIcon.vue';
-import SubagentsBadge from '../components/SubagentsBadge.vue';
+import ToggleChip from '../components/ToggleChip.vue';
 import UsageBar from '../components/UsageBar.vue';
 import UseResetModal from '../components/UseResetModal.vue';
-import WMenuCheckboxItem from '../components/WMenuCheckboxItem.vue';
-import WMenuContent from '../components/WMenuContent.vue';
-import WSwitch from '../components/WSwitch.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { isGone, turnToDust, undoDust } from '../components/dust';
@@ -45,26 +38,18 @@ import {
   extraText,
   filterResets,
   limitView,
+  mainTag,
   readingNote,
   resetRows,
   signedInAs,
+  workGoesTo,
   type ResetRow,
 } from '../format';
 import { go } from '../route';
-import {
-  STATE_LABEL,
-  isQuiet,
-  runningFor,
-  sessionName,
-  sessionTree,
-  shownState,
-  sparkPoints,
-  subagentsLabel,
-  tally,
-  type Point,
-} from '../sessions';
-import { act, apply, store, usedAccounts } from '../store';
+import { sparkPoints, tally, type Point } from '../sessions';
+import { apply, store, usedAccounts } from '../store';
 import MemoryCard from './MemoryCard.vue';
+import NowCard from './NowCard.vue';
 import SkillsCard from './SkillsCard.vue';
 
 const accounts = computed(() => usedAccounts(store.state));
@@ -97,7 +82,7 @@ const live = computed(() => filterResets(every.value, hiddenResets.value, soones
 const resetAccounts = computed(() => accounts.value.filter((a) => every.value.some((r) => r.account.id === a.id)));
 /** How many resets the filter leaves out now. */
 const hiddenCount = computed(() => every.value.length - live.value.length);
-/** How many resets each account has now, before the filter: the filter's menu shows it beside each account. */
+/** How many resets each account has now, before the filter: the filter's chips show it beside each account. */
 const resetCounts = computed(() => {
   const counts = new Map<string, number>();
   for (const r of every.value) counts.set(r.account.id, (counts.get(r.account.id) ?? 0) + 1);
@@ -125,7 +110,7 @@ function chooseFilter(next: ResetFilter, patch: { hiddenResetAccounts?: string[]
   });
 }
 
-/** Says what the filter shows now, as focus stays in its menu. */
+/** Says what the filter shows now, as focus stays on its chip. */
 function announceFilter(): void {
   const shown = live.value.length;
   const left = hiddenCount.value;
@@ -169,8 +154,8 @@ const resets = computed(() => {
 });
 /** How many resets the list shows: its rows, but for one being used (turning to dust). */
 const shownCount = computed(() => resets.value.filter((r) => !leaving.has(r.key)).length);
-/** The filter's button: focus goes there when a reset is used and every one left is filtered out. */
-const filterButton = useTemplateRef<{ $el: HTMLElement }>('filterButton');
+/** The filter's chips: focus goes to the first when a reset is used and every one left is filtered out. */
+const filterChips = useTemplateRef<HTMLElement>('filterChips');
 
 const reduceMotion = usePreferredReducedMotion();
 /** The reset the confirmation is open for. */
@@ -270,7 +255,7 @@ async function sendUse(): Promise<string | null> {
  * The used reset's row turns to dust and the gap closes, then, once no other use is under way, the list shows the state
  * as it is. Focus, already on a Use button that stays (or the heading), moves only if it was left on the heading or
  * lost: to the nearest Use button now, else the first in the list as it is now (one the filter shows only now, say the
- * account's next reset), else the filter's button while it leaves out every reset left, else the Overview's heading.
+ * account's next reset), else the filter's first chip while it leaves out every reset left, else the Overview's heading.
  */
 async function leave(r: ResetRow): Promise<void> {
   const rows = resets.value;
@@ -281,7 +266,8 @@ async function leave(r: ResetRow): Promise<void> {
   if (held.value) return;
   const focused = document.activeElement;
   if (focused && focused !== document.body && focused !== heading.value && focused !== resetsHeading.value) return;
-  const filterEl = every.value.length > 0 && resets.value.length === 0 ? (filterButton.value?.$el ?? null) : null;
+  const filterEl =
+    every.value.length > 0 && resets.value.length === 0 ? (filterChips.value?.querySelector('button') ?? null) : null;
   (nearestUse(r.key, rows, true) ?? nearestUse(r.key, resets.value, false) ?? filterEl ?? heading.value)?.focus();
 }
 
@@ -291,8 +277,13 @@ const suggestedKey = computed(() => {
   return s ? `${s.accountId}:${s.resetId}:0` : null;
 });
 
-/** The Extra usage column shows only while some account has spent some. */
-const showExtra = computed(() => accounts.value.some((a) => extraText(a.provider, a.usage) !== null));
+/** The account that gets the work now, and why (as the top strip says it). */
+const nextId = computed(() => {
+  const d = store.state?.delegation;
+  if (!d) return null;
+  return d.mainWorksItself ? 'main' : (d.delegated?.accountId ?? null);
+});
+const workReason = computed(() => (store.state ? (workGoesTo(store.state, store.now)?.tooltip ?? '') : ''));
 
 /** What main's mark says: up to where it takes work, what it keeps and why. */
 function markLabel(a: Account, at: number): string {
@@ -306,7 +297,7 @@ function mark(a: Account): number | undefined {
   return a.id === 'main' && at !== undefined && at < 100 ? at : undefined;
 }
 
-/** Accounts checked to filter the sessions; none checked shows all. */
+/** Accounts whose cards are pressed to filter the sessions; with none, all show. */
 const checked = ref<string[]>([]);
 const filter = computed(() => checked.value.filter((id) => accounts.value.some((a) => a.id === id)));
 
@@ -325,71 +316,6 @@ const allSessions = computed(() => {
   return (store.state?.sessions ?? []).filter((s) => used.has(s.accountId));
 });
 
-const DONE_SHOWN_MS = 10 * 60_000;
-
-/** Sessions still shown: an ended one for its last 10 minutes, as long as the core keeps it (and its children's links). */
-const liveSessions = computed(() =>
-  allSessions.value.filter((s) => s.endedAt === null || store.now - s.endedAt < DONE_SHOWN_MS),
-);
-
-/** The sessions after the account filter. */
-const filtered = computed(() =>
-  liveSessions.value.filter((s) => filter.value.length === 0 || filter.value.includes(s.accountId)),
-);
-
-/** Whether ended and not-known sessions are shown: remembered, set only by the switch in the Sessions header. */
-const showQuiet = computed(() => store.state?.settings.showQuietSessions ?? true);
-/** How many ended and not-known sessions there are now, after the filter, shown beside that switch. */
-const quietCount = computed(() => filtered.value.filter(isQuiet).length);
-
-function toggleQuiet(): void {
-  void act(() => api.settings({ showQuietSessions: !showQuiet.value }));
-}
-
-/**
- * The sessions shown, after the filter and with ended and not-known ones left out while hidden, as a tree. While
- * accounts are checked or sessions are hidden, the shown sessions' ancestors on any account in use stand in their
- * places, faded.
- */
-const rows = computed(() =>
-  sessionTree(
-    showQuiet.value ? filtered.value : filtered.value.filter((s) => !isQuiet(s)),
-    filter.value.length || !showQuiet.value ? liveSessions.value : undefined,
-  ),
-);
-const shownTally = computed(() => tally(rows.value.filter((r) => !r.faded).map((r) => r.session)));
-/**
- * The rows as the table draws them: `dim` when the whole row shows faded, as a parent shown only for the sessions under
- * it, or a session that has ended or whose state is not known.
- */
-const tableRows = computed(() =>
-  rows.value.map((r) => {
-    const shown = shownState(r.session);
-    return { ...r, dim: r.faded || shown === 'done' || shown === 'unknown' };
-  }),
-);
-
-// A Doing now the column cuts short shows whole in the shared tooltip, on hover and on keyboard focus; one that fits
-// needs no tooltip and no focus stop. Measured when the table's size or its rows change.
-const sessionsTable = useTemplateRef<InstanceType<typeof WTable>>('sessionsTable');
-const clippedDoing = shallowRef(new Set<string>());
-function measureDoing(): void {
-  const root = sessionsTable.value?.$el as HTMLElement | undefined;
-  if (!root) return;
-  const next = new Set<string>();
-  for (const text of root.querySelectorAll<HTMLElement>('[data-doing]')) {
-    if (text.scrollWidth > text.clientWidth) next.add(text.dataset.doing ?? '');
-  }
-  const now = clippedDoing.value;
-  if (next.size !== now.size || [...next].some((key) => !now.has(key))) clippedDoing.value = next;
-}
-useResizeObserver(() => sessionsTable.value?.$el, measureDoing);
-watch(tableRows, measureDoing, { flush: 'post' });
-onMounted(() => {
-  measureDoing();
-  void document.fonts?.ready.then(measureDoing);
-});
-
 const points = computed(() => {
   const map = new Map<string, Point[]>();
   for (const a of accounts.value) {
@@ -401,7 +327,7 @@ const points = computed(() => {
 /** One scale for all accounts. */
 const most = computed(() => Math.max(1, ...[...points.value.values()].flat().map((p) => p.working)));
 
-const accountRows = computed(() =>
+const cards = computed(() =>
   accounts.value.map((a) => {
     const u = a.usage;
     const five = u?.fiveHour ? limitView(u.fiveHour, store.now) : null;
@@ -414,8 +340,9 @@ const accountRows = computed(() =>
     return {
       a,
       row: {
-        five: { value: five, tip: idleTip, handOff: undefined, hoverOnly: false },
+        five: { name: '5-hour', value: five, tip: idleTip, handOff: undefined, hoverOnly: false },
         week: {
+          name: 'Week',
           value: week,
           tip: idleTip ?? (handOff === undefined ? null : markLabel(a, handOff)),
           handOff,
@@ -435,14 +362,10 @@ const accountRows = computed(() =>
   }),
 );
 
-/** Quiet text: a step darker on a checked row, so it keeps 4.5:1 on the row's tint. */
-function muted(a: Account): string {
-  return filter.value.includes(a.id) ? 'text-secondary' : 'text-tertiary';
-}
-
-function sessionAccount(s: Session): Account | undefined {
-  return byId.value.get(s.accountId);
-}
+/** The small text of an account's row: a shade darker on a chosen row, so it stays readable on its tint. */
+const faint = (id: string) => (filter.value.includes(id) ? 'text-secondary' : 'text-tertiary');
+/** Extra usage has a column only while some account has spent some. */
+const showExtra = computed(() => cards.value.some((c) => c.row.extra));
 </script>
 
 <template>
@@ -462,76 +385,64 @@ function sessionAccount(s: Session): Account | undefined {
     </p>
 
     <div v-else-if="store.state" class="flex flex-wrap items-start gap-4">
-      <div class="flex min-w-0 grow-999 basis-192 flex-col gap-4">
+      <div class="flex min-w-0 grow-999 basis-233 flex-col gap-4">
         <WWidget title="Accounts" heading-id="accounts-heading">
-          <template #header>
-            <div
-              v-if="accounts.length"
-              aria-label="Activity line"
-              class="ml-auto flex flex-wrap items-center gap-x-3.5 gap-y-1 text-12 text-secondary"
-            >
-              <span class="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" class="h-0 w-3.5 border-t-2 border-act-working"></span>Sessions working
-              </span>
-              <span class="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" class="size-1.75 rounded-full bg-attn-icon"></span>Waited for you
-              </span>
-            </div>
-          </template>
-
           <div v-if="accounts.length === 0" class="flex flex-col items-start gap-3 px-4 pb-4">
             <p class="text-14 text-secondary">No accounts yet.</p>
             <WButton variant="primary" @click="go('settings/accounts/add')">Add account</WButton>
           </div>
-
           <WTable
             v-else
-            on="panel"
             bare
+            on="panel"
             aria-labelledby="accounts-heading"
-            :cols="`${showExtra ? 'grid-cols-overview' : 'grid-cols-overview-no-extra'} gap-x-4 gap-y-3`"
-            :class="showExtra ? 'min-w-overview' : 'min-w-overview-no-extra'"
+            :cols="`${showExtra ? 'grid-cols-accounts-extra' : 'grid-cols-accounts'} gap-x-6`"
+            class="min-w-accounts"
           >
             <template #head>
-              <span role="columnheader"><span class="sr-only">Show only its sessions</span></span>
               <span role="columnheader">Account</span>
               <span role="columnheader">5-hour limit</span>
               <span role="columnheader">Weekly limit</span>
               <span v-if="showExtra" role="columnheader">Extra usage</span>
-              <span role="columnheader">Last 2 hours, then now</span>
+              <span role="columnheader">Last 2 hours</span>
+              <span role="columnheader">Now</span>
             </template>
+            <!-- The whole row is the filter: a real button under its content for the keyboard and screen readers, and the
+                 pointer's clicks from anywhere on it. -->
             <WTableRow
-              v-for="{ a, row } in accountRows"
+              v-for="{ a, row } in cards"
               :key="a.id"
               :class="[
-                'group cursor-pointer py-2.5',
+                'group relative min-h-16 cursor-pointer py-2.5',
                 filter.includes(a.id)
-                  ? 'bg-selected-bg hov:bg-selected-hover press:bg-selected-press'
+                  ? 'bg-chip-off hov:bg-press press:bg-press'
                   : 'hov:bg-row-hover press:bg-row-press',
               ]"
+              data-account-card
               @click="toggle(a.id)"
             >
-              <span role="cell" class="inline-flex items-center justify-center">
+              <div role="cell" class="flex min-w-0 items-center gap-3">
                 <button
                   type="button"
-                  role="checkbox"
-                  :aria-checked="filter.includes(a.id)"
+                  :aria-pressed="filter.includes(a.id)"
                   :aria-label="`Show only the sessions of ${a.label}`"
-                  :class="[
-                    'inline-flex size-4 cursor-pointer items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator',
-                    filter.includes(a.id)
-                      ? 'bg-primary text-on-primary group-hov:bg-primary-hover group-press:bg-primary-press'
-                      : 'border-2 border-control group-hov:bg-chip-off group-press:bg-press',
-                  ]"
-                >
-                  <Check v-if="filter.includes(a.id)" class="size-3" :stroke-width="3" aria-hidden="true" />
-                </button>
-              </span>
-
-              <div role="cell" class="flex min-w-0 items-center gap-3">
-                <AccountIcon :account="a" />
-                <span class="flex min-w-0 flex-col">
-                  <span class="truncate font-semibold">{{ a.label }}</span>
+                  class="absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
+                  @click.stop="toggle(a.id)"
+                ></button>
+                <AccountIcon :account="a" size="lg" class="relative" />
+                <span class="relative flex min-w-0 flex-col items-start">
+                  <span class="flex max-w-full items-center gap-2">
+                    <span class="truncate text-14 font-semibold">{{ a.label }}</span>
+                    <WTag v-if="mainTag(a)">{{ mainTag(a) }}</WTag>
+                    <WTooltip
+                      v-if="a.id === nextId"
+                      :text="workReason"
+                      class="-my-0.5 inline-flex h-6 items-center rounded-md"
+                      data-next-in-line
+                      @click="$event.detail === 0 && $event.stopPropagation()"
+                      ><WTag look="accent" class="cursor-pointer">Next in line</WTag></WTooltip
+                    >
+                  </span>
                   <!-- A changed sign-in takes the email line's place; the expected email is in its tooltip. -->
                   <WTooltip
                     v-if="row.signedIn"
@@ -540,240 +451,102 @@ function sessionAccount(s: Session): Account | undefined {
                     @click.stop
                     >{{ row.signedIn }}</WTooltip
                   >
-                  <span v-else-if="a.identity" :class="['truncate text-12', muted(a)]" :title="a.identity.email">{{
-                    a.identity.email
-                  }}</span>
+                  <span
+                    v-else-if="a.identity"
+                    :class="['max-w-full truncate text-12', faint(a.id)]"
+                    :title="a.identity.email"
+                    >{{ a.identity.email }}</span
+                  >
                 </span>
               </div>
 
               <div
-                v-for="({ value: limit, tip, handOff, hoverOnly }, k) in [row.five, row.week]"
-                :key="k"
+                v-for="({ name, value: limit, tip, handOff, hoverOnly }, k) in [row.five, row.week]"
+                :key="name"
                 role="cell"
-                class="flex min-w-0 flex-col"
-                :class="limit ? 'gap-1.25' : 'justify-center self-stretch'"
+                class="relative flex min-w-0 flex-col justify-center gap-1"
+                :data-limit="k === 0 ? 'five' : 'week'"
               >
                 <span v-if="k === 0 && row.noteText" class="sr-only">{{ row.noteText }}</span>
                 <template v-if="limit">
-                  <span class="flex flex-wrap justify-between gap-x-2 text-12">
-                    <span class="font-semibold whitespace-nowrap tabular-nums">{{ limit.used }}</span>
-                    <span :class="['whitespace-nowrap', muted(a)]">{{ limit.reset }}</span>
+                  <span class="flex items-baseline justify-between gap-x-2">
+                    <span
+                      :class="['text-14 font-semibold tabular-nums', row.idleTip && 'text-secondary']"
+                      :aria-label="limit.used"
+                      role="img"
+                      data-used
+                      >{{ limit.percent }}%</span
+                    >
+                    <span :class="['truncate text-12 first-letter:uppercase', faint(a.id)]" :title="limit.reset">{{
+                      limit.reset
+                    }}</span>
                   </span>
-                  <!-- The row handles pointer clicks. Its checkbox handles the filter from the keyboard. -->
+                  <!-- The row handles pointer clicks. Its own button handles the filter from the keyboard. -->
                   <WTooltip v-if="tip" :text="tip" as-child>
                     <component
                       :is="hoverOnly ? 'span' : 'button'"
                       :type="hoverOnly ? undefined : 'button'"
                       :aria-hidden="hoverOnly || undefined"
                       :aria-label="hoverOnly ? undefined : row.idleTip ? 'Idle login' : tip"
-                      class="-mt-px -mb-1 block w-full cursor-pointer pt-px pb-1"
+                      class="-my-2 flex h-6 w-full cursor-pointer items-center"
                       :class="
                         !hoverOnly &&
-                        'rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator'
+                        'rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indicator'
                       "
                       :data-hand-off-mark="handOff !== undefined ? '' : undefined"
                       @click="$event.detail === 0 && $event.stopPropagation()"
                     >
-                      <UsageBar :percent="limit.percent" :level="row.idleTip ? 'idle' : limit.level" :mark="handOff" />
+                      <UsageBar
+                        class="flex-auto"
+                        :percent="limit.percent"
+                        :level="row.idleTip ? 'idle' : limit.level"
+                        :mark="handOff"
+                      />
                     </component>
                   </WTooltip>
                   <UsageBar v-else :percent="limit.percent" :level="limit.level" />
                 </template>
                 <template v-else>
-                  <span :class="['text-12', muted(a)]">
+                  <span class="text-13 text-secondary">
                     {{ k === 0 && row.noFive ? 'No 5-hour limit' : 'Not read yet' }}
                   </span>
-                  <span v-if="k === 0 && row.inlineAge" aria-hidden="true" :class="['text-12', muted(a)]">
+                  <span v-if="k === 0 && row.inlineAge" aria-hidden="true" :class="['text-12', faint(a.id)]">
                     {{ row.inlineAge }}
                   </span>
                 </template>
               </div>
 
-              <span v-if="showExtra" role="cell" class="text-12 text-secondary tabular-nums">{{ row.extra }}</span>
-
-              <div role="cell" class="flex min-w-0 items-center gap-4">
+              <span v-if="showExtra" role="cell" class="relative text-13 text-secondary tabular-nums" data-extra>{{
+                row.extra
+              }}</span>
+              <div role="cell" class="relative min-w-0 text-icon">
                 <ActivitySparkline :points="points.get(a.id) ?? []" :most="most" :name="a.label" />
-                <NowChip :tally="row.now" />
               </div>
+              <div role="cell" class="relative"><NowChip :tally="row.now" /></div>
 
-              <!-- Amber problems and notes on a 5-hour bar go under both limits. Assistive technology hears the note
-                 in the 5-hour cell regardless of where it appears. -->
+              <!-- Amber problems and notes on a 5-hour bar go under both limits. Assistive technology hears the note with
+                   the 5-hour limit regardless of where it appears. -->
               <p
                 v-if="row.noteBelow"
                 aria-hidden="true"
-                class="col-span-2 col-start-3 -mt-1.5 flex min-w-0 flex-wrap gap-x-2 text-12"
+                class="relative col-span-2 col-start-2 mt-1.5 flex min-w-0 flex-wrap gap-x-2 text-12"
+                data-note
               >
                 <span v-if="row.noteBelow.problem" class="font-medium text-attn">{{ row.noteBelow.problem }}</span>
-                <span v-if="row.noteBelow.age" :class="muted(a)">{{ row.noteBelow.age }}</span>
+                <span v-if="row.noteBelow.age" :class="['', faint(a.id)]">{{ row.noteBelow.age }}</span>
               </p>
             </WTableRow>
           </WTable>
         </WWidget>
 
-        <WWidget v-if="accounts.length" title="Sessions" heading-id="sessions-heading" center-header>
-          <template #header>
-            <!-- Keep one line for filter controls, including when empty. Long selections scroll within it. -->
-            <div data-session-filters class="-my-1 flex h-9 min-w-32 flex-1 items-center gap-1.5 overflow-x-auto px-1">
-              <RemovableChip
-                v-for="id in filter"
-                :key="id"
-                size="sm"
-                class="shrink-0"
-                :label="`Stop showing only the sessions of ${byId.get(id)?.label}`"
-                @click="toggle(id)"
-              >
-                {{ byId.get(id)?.label }}
-              </RemovableChip>
-              <WButton v-if="filter.length" variant="link" @click="checked = []">Show all</WButton>
-            </div>
-            <div class="ml-auto flex flex-wrap items-center gap-x-5 gap-y-1 text-12 text-secondary">
-              <div aria-label="Sessions shown by state" class="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-                <span class="inline-flex items-center gap-1.5">
-                  <StateIcon state="working" size="sm" :still="shownTally.working === 0" />
-                  <strong class="font-semibold text-text tabular-nums">{{ shownTally.working }}</strong>
-                  working
-                </span>
-                <span class="inline-flex items-center gap-1.5">
-                  <StateIcon state="waiting" size="sm" />
-                  <strong class="font-semibold text-text tabular-nums">{{ shownTally.waiting }}</strong>
-                  waiting for you
-                </span>
-                <span class="inline-flex items-center gap-1.5">
-                  <StateIcon state="idle" size="sm" />
-                  <strong class="font-semibold text-text tabular-nums">{{ shownTally.idle }}</strong>
-                  idle
-                </span>
-              </div>
-              <!-- On shows ended and not-known sessions, always there (0 too); its label (with the count) names it,
-                 and hovering or pressing the label lights the switch as one control. -->
-              <span class="inline-flex items-center gap-2" data-quiet-toggle>
-                <WSwitch
-                  id="quiet-sessions"
-                  :model-value="showQuiet"
-                  :label="`Ended and not known ${count(quietCount)}`"
-                  size="sm"
-                  @update:model-value="toggleQuiet"
-                />
-                <label for="quiet-sessions" class="cursor-pointer"
-                  >Ended and not known <span class="tabular-nums">{{ count(quietCount) }}</span></label
-                >
-              </span>
-            </div>
-          </template>
-
-          <WTable
-            ref="sessionsTable"
-            bare
-            on="panel"
-            aria-labelledby="sessions-heading"
-            cols="grid-cols-sessions gap-3"
-            class="min-w-sessions"
-          >
-            <template #head>
-              <span role="columnheader"><span class="sr-only">State</span></span>
-              <span role="columnheader">Session</span>
-              <span role="columnheader">Doing now</span>
-              <span role="columnheader">Project</span>
-              <span role="columnheader">Account</span>
-              <span role="columnheader">Subagents</span>
-              <span role="columnheader">ID</span>
-              <span role="columnheader" class="text-right">Running for</span>
-            </template>
-            <!-- A dimmed row (a parent shown only for the sessions under it while accounts are checked or ended and
-               not-known sessions are hidden, or a session that has ended or whose state is not known): its text in the
-               tertiary colour, its icons dimmed, no amber. Only a parent shown for its children says so to screen readers; the others' state is heard. -->
-            <WTableRow
-              v-for="{ session: s, depth, parent, rails, last, faded, dim } in tableRows"
-              :key="`${s.provider}:${s.id}`"
-              :class="[
-                'py-2.25 text-13',
-                dim ? 'icons-faded text-tertiary' : s.state === 'waiting' && s.source === 'hook' && 'bg-attn-bg',
-              ]"
-            >
-              <span
-                role="cell"
-                :aria-label="STATE_LABEL[shownState(s)]"
-                :title="STATE_LABEL[shownState(s)]"
-                class="inline-flex items-center justify-center"
-              >
-                <StateIcon :state="shownState(s)" />
-              </span>
-              <!-- A delegated session sits under the main session that started it: one step in per level, with a thin
-                 connector through the row's top border and padding to the rows above and below. Each part is drawn
-                 once (the colour is translucent): a line through the row where a later sibling still needs it, and
-                 this row's own branch off it, a straight stub, or the rounded elbow that ends the line at the last
-                 sibling. The lines are decoration; screen readers hear who started it. -->
-              <span role="cell" class="flex min-w-0 items-center self-stretch">
-                <SessionTreeLines :depth="depth" :rails="rails" :last="last" />
-                <span class="min-w-0 truncate font-medium" :title="sessionName(s)"
-                  >{{ sessionName(s) }}<span v-if="parent" class="sr-only">. Started by {{ sessionName(parent) }}</span
-                  ><span v-if="faded" class="sr-only">. Shown only for the sessions under it</span></span
-                >
-              </span>
-              <span
-                role="cell"
-                :class="[
-                  'min-w-0',
-                  dim
-                    ? 'text-tertiary'
-                    : s.state === 'waiting'
-                      ? 'font-medium text-attn'
-                      : s.state === 'working'
-                        ? 'text-secondary'
-                        : 'text-tertiary',
-                ]"
-              >
-                <WTooltip v-if="clippedDoing.has(`${s.provider}:${s.id}`)" :text="s.doing" as-child>
-                  <button
-                    type="button"
-                    :data-doing="`${s.provider}:${s.id}`"
-                    class="block w-fit max-w-full min-w-0 cursor-default truncate rounded-sm text-left hov:bg-row-hover press:bg-row-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
-                  >
-                    {{ s.doing }}
-                  </button>
-                </WTooltip>
-                <span v-else :data-doing="`${s.provider}:${s.id}`" class="block w-fit max-w-full min-w-0 truncate">{{
-                  s.doing
-                }}</span>
-              </span>
-              <span
-                role="cell"
-                :class="['min-w-0 truncate', dim ? 'text-tertiary' : 'text-secondary']"
-                :title="s.project ?? undefined"
-                >{{ s.project ?? '' }}</span
-              >
-              <span role="cell" class="flex min-w-0 items-center gap-1.5">
-                <!-- The provider mark keeps its colour on a dimmed row: dimmed, Claude's spark would fall below 3:1. -->
-                <ProviderMark :provider="s.provider" size="xs" />
-                <span
-                  v-if="s.signedInAs"
-                  :class="['min-w-0 truncate font-medium', dim ? 'text-tertiary' : 'text-attn']"
-                  :title="`Signed in as ${s.signedInAs}`"
-                  >Signed in as {{ s.signedInAs }}</span
-                >
-                <span v-else class="min-w-0 truncate" :title="sessionAccount(s)?.label">{{
-                  sessionAccount(s)?.label
-                }}</span>
-              </span>
-              <span role="cell" class="inline-flex items-center gap-1.5 text-tertiary">
-                <SubagentsBadge v-if="s.subagents.length" :label="subagentsLabel(s)" :count="s.subagents.length" />
-              </span>
-              <span role="cell" class="font-mono text-tertiary">{{ s.id.slice(-8) }}</span>
-              <span role="cell" class="text-right text-tertiary tabular-nums">{{ runningFor(s, store.now) }}</span>
-            </WTableRow>
-            <div v-if="rows.length === 0" role="row">
-              <span role="cell" class="block p-4 text-13 text-tertiary">
-                {{
-                  filter.length
-                    ? 'No sessions for the checked accounts'
-                    : quietCount
-                      ? 'Only ended and not-known sessions, hidden'
-                      : 'No sessions right now'
-                }}
-              </span>
-            </div>
-          </WTable>
-        </WWidget>
+        <NowCard
+          v-if="accounts.length"
+          :sessions="allSessions"
+          :accounts="byId"
+          :chosen="filter"
+          @drop="toggle"
+          @clear="checked = []"
+        />
       </div>
 
       <!-- The right column (under the rest in a narrow window): today's memory, then the limit resets while there are any. -->
@@ -791,48 +564,40 @@ function sessionAccount(s: Session): Account | undefined {
             <span class="ml-1 font-normal text-tertiary tabular-nums" data-resets-shown>{{ count(shownCount) }}</span>
           </template>
           <template #header>
-            <!-- The filter: which accounts' resets show, and only each one's soonest; remembered. While it leaves some out,
-               how many sits beside it. -->
-            <div class="ml-auto flex items-center gap-2">
-              <span v-if="hiddenCount" class="text-12 text-secondary tabular-nums" data-resets-hidden
-                >{{ count(hiddenCount) }} hidden</span
+            <span v-if="hiddenCount" class="ml-auto text-12 text-tertiary tabular-nums" data-resets-hidden
+              >{{ count(hiddenCount) }} hidden</span
+            >
+          </template>
+          <!-- The filter: which accounts' resets show, and only each one's soonest; remembered. -->
+          <template v-if="every.length" #subheader>
+            <div
+              ref="filterChips"
+              role="group"
+              aria-label="Filter limit resets"
+              class="flex flex-wrap gap-1.5"
+              data-reset-filter
+            >
+              <ToggleChip
+                v-for="a in resetAccounts"
+                :key="a.id"
+                look="filter"
+                :pressed="!hiddenResets.includes(a.id)"
+                @click="showResetsOf(a.id, hiddenResets.includes(a.id))"
               >
-              <DropdownMenuRoot :modal="false">
-                <DropdownMenuTrigger as-child>
-                  <WButton
-                    ref="filterButton"
-                    variant="quiet"
-                    size="sm"
-                    on="panel"
-                    :icon="ListFilter"
-                    aria-label="Filter limit resets"
-                    class="-my-0.5"
-                    >Filter</WButton
-                  >
-                </DropdownMenuTrigger>
-                <!-- Kept inside the section, so the open menu stays within it. -->
-                <DropdownMenuPortal disabled>
-                  <WMenuContent>
-                    <WMenuCheckboxItem
-                      v-for="a in resetAccounts"
-                      :key="a.id"
-                      :model-value="!hiddenResets.includes(a.id)"
-                      @update:model-value="showResetsOf(a.id, $event)"
-                    >
-                      <template #mark><ProviderMark :provider="a.provider" size="sm" /></template>
-                      {{ a.label }}
-                      <template #end>
-                        <span aria-hidden="true" data-reset-count>{{ count(resetCounts.get(a.id) ?? 0) }}</span>
-                        <span class="sr-only">, {{ resetsText(resetCounts.get(a.id) ?? 0) }}</span>
-                      </template>
-                    </WMenuCheckboxItem>
-                    <DropdownMenuSeparator class="-mx-1 my-1 h-px bg-divider-strong" />
-                    <WMenuCheckboxItem :model-value="soonestOnly" @update:model-value="setSoonestOnly">
-                      Only the soonest per account
-                    </WMenuCheckboxItem>
-                  </WMenuContent>
-                </DropdownMenuPortal>
-              </DropdownMenuRoot>
+                <template #mark
+                  ><ProviderMark :provider="a.provider" size="xs" :muted="hiddenResets.includes(a.id)"
+                /></template>
+                {{ a.label }}
+                <template #end>
+                  <span aria-hidden="true" class="tabular-nums" data-reset-count>{{
+                    count(resetCounts.get(a.id) ?? 0)
+                  }}</span>
+                  <span class="sr-only">, {{ resetsText(resetCounts.get(a.id) ?? 0) }}</span>
+                </template>
+              </ToggleChip>
+              <ToggleChip look="filter" :pressed="soonestOnly" @click="setSoonestOnly(!soonestOnly)"
+                >Soonest only</ToggleChip
+              >
             </div>
           </template>
           <WList ref="resetList" bare>
@@ -840,7 +605,7 @@ function sessionAccount(s: Session): Account | undefined {
               The filter leaves out every reset.
             </WListItem>
             <WListItem v-for="r in resets" :key="r.key" :data-reset-key="r.key">
-              <AccountIcon :account="r.account" />
+              <AccountIcon :account="r.account" size="lg" />
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="truncate font-semibold">{{ r.account.label }}</span>
                 <span class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">

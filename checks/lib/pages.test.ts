@@ -24,11 +24,11 @@ describe('render only affected states, with conservative shared fallbacks', () =
   it('keeps every state of each settings section, in the browser and desktop', () => {
     assert.deepEqual(
       affectedPages(PAGES, ['ui/src/settings/AppSection.vue']).map((p) => p.name),
-      ['settings-app', 'settings-search', 'desktop-settings-app'],
+      ['settings-app', 'settings-search', 'desktop-settings-quit', 'desktop-settings-app'],
     );
     assert.deepEqual(
       affectedPages(PAGES, ['ui/src/settings/AppearanceSection.vue']).map((p) => p.name),
-      ['settings-appearance', 'desktop-settings-appearance'],
+      ['settings-accent', 'settings-appearance', 'desktop-settings-appearance'],
     );
   });
 
@@ -41,14 +41,14 @@ describe('render only affected states, with conservative shared fallbacks', () =
 
   it('follows transitive modal imports instead of maintaining component lists', () => {
     const selected = affectedPages(PAGES, ['ui/src/settings/AccountEditModal.vue']);
-    assert.ok(selected.some((p) => p.name === 'settings-rename-account'));
+    assert.ok(selected.some((p) => p.name === 'settings-edit-account'));
     assert.ok(selected.every((p) => p.path.includes('/accounts')));
   });
 
   it('includes underlying Accounts states for the add-account screen', () => {
     const selected = affectedPages(PAGES, ['ui/src/settings/AccountsSection.vue']);
     assert.ok(selected.some((p) => p.name === 'desktop-add-existing-folder'));
-    assert.ok(selected.some((p) => p.name === 'settings-rename-account'));
+    assert.ok(selected.some((p) => p.name === 'settings-edit-account'));
     assert.ok(!selected.some((p) => ['settings-app', 'settings-appearance'].includes(p.name)));
   });
 

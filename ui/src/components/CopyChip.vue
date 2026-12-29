@@ -26,11 +26,11 @@ async function copy(): Promise<void> {
     <button
       type="button"
       :aria-label="`Copy ${props.text}`"
-      class="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-md bg-chip-off px-2 py-1 text-left text-chip-off-text hov:bg-press press:bg-press-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
+      class="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-2 rounded-lg bg-chip-off px-2 py-1 text-left text-chip-off-text hov:bg-press press:bg-press-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator"
       @click="copy"
     >
       <span class="min-w-0 font-mono text-12 wrap-anywhere">{{ props.text }}</span>
-      <component :is="result === 'copied' ? Check : Copy" aria-hidden="true" class="size-3.5 shrink-0" />
+      <component :is="result === 'copied' ? Check : Copy" aria-hidden="true" class="size-3.5 shrink-0 text-icon" />
     </button>
     <span role="status" :class="result === 'failed' ? 'text-12 text-secondary' : 'sr-only'">{{
       result === 'copied' ? 'Copied' : result === 'failed' ? 'Could not be copied' : ''

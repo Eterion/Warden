@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CpuAi, Monitor, Mountain } from '@lucide/vue';
 import { computed, useId } from 'vue';
-import OwlIcon from '../components/OwlIcon.vue';
+import WardenIcon from '../components/WardenIcon.vue';
 import WSwitch from '../components/WSwitch.vue';
 import WTooltip from '../components/WTooltip.vue';
 import WWidget from '../components/WWidget.vue';
@@ -61,15 +61,17 @@ const VALUE = 'flex flex-wrap items-baseline gap-x-2 tabular-nums';
     <WWidget group :title="props.today ? 'Peak today' : 'Peak'" data-figure="peak">
       <template #icon><Mountain :class="ICON" aria-hidden="true" /></template>
       <template #body>
-        <p :class="VALUE">
-          <strong class="text-24 font-semibold">{{ size(props.figures.peak ?? 0) }}</strong>
-          <span v-if="props.figures.peak && props.figures.peakAt !== null" class="text-13 text-secondary">
-            at {{ clock(props.figures.peakAt) }}
-          </span>
-        </p>
-      </template>
-      <template v-if="props.figures.peak !== null && props.total" #footer>
-        <p class="text-12 text-tertiary">{{ shareText(props.figures.peak, props.total) }} of the computer's memory</p>
+        <div :class="BODY">
+          <p :class="VALUE">
+            <strong class="text-24 font-semibold">{{ size(props.figures.peak ?? 0) }}</strong>
+            <span v-if="props.figures.peak && props.figures.peakAt !== null" class="text-13 text-secondary">
+              at {{ clock(props.figures.peakAt) }}
+            </span>
+          </p>
+          <p v-if="props.figures.peak !== null && props.total" class="mt-auto text-12 text-tertiary">
+            {{ shareText(props.figures.peak, props.total) }} of the computer's memory
+          </p>
+        </div>
       </template>
     </WWidget>
 
@@ -114,7 +116,7 @@ const VALUE = 'flex flex-wrap items-baseline gap-x-2 tabular-nums';
           </p>
           <div class="mt-auto flex flex-col gap-1" aria-hidden="true">
             <div
-              class="flex h-1.5 w-full max-w-40 gap-px overflow-hidden rounded-full bg-track"
+              class="flex h-1.5 w-full gap-px overflow-hidden rounded-full bg-track"
               data-meter
               :data-high="props.figures.computer.high || undefined"
             >
@@ -143,7 +145,7 @@ const VALUE = 'flex flex-wrap items-baseline gap-x-2 tabular-nums';
     </WWidget>
 
     <WWidget v-if="props.figures.warden !== null" group title="Warden itself" data-figure="warden">
-      <template #icon><OwlIcon :class="ICON" :size="16" aria-hidden="true" /></template>
+      <template #icon><WardenIcon :class="ICON" :size="16" aria-hidden="true" /></template>
       <template #body>
         <div :class="BODY">
           <p :class="VALUE">

@@ -3,7 +3,7 @@
     "fg": "text",
     "bg": ["panel"],
     "min": 4.5,
-    "use": "body text in the content panel"
+    "use": "body text in the cards"
   },
   {
     "fg": "text",
@@ -22,24 +22,6 @@
     "bg": ["modal"],
     "min": 4.5,
     "use": "modal text"
-  },
-  {
-    "fg": "text",
-    "bg": ["nav"],
-    "min": 4.5,
-    "use": "modal sidebar text"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "selected-bg"],
-    "min": 4.5,
-    "use": "selected table row"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "attn-bg"],
-    "min": 4.5,
-    "use": "waiting session row"
   },
   {
     "fg": "secondary",
@@ -61,27 +43,15 @@
   },
   {
     "fg": "secondary",
-    "bg": ["modal", "head-bg"],
+    "bg": ["modal", "row-hover"],
     "min": 4.5,
     "use": "the current hand-off point in the reserve explanation"
   },
   {
     "fg": "secondary",
-    "bg": ["nav"],
+    "bg": ["panel", "row-hover"],
     "min": 4.5,
-    "use": "secondary text in the modal sidebar"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "head-bg"],
-    "min": 4.5,
-    "use": "table header"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "attn-bg"],
-    "min": 4.5,
-    "use": "secondary text in a waiting row"
+    "use": "reserve explanation"
   },
   {
     "fg": "tertiary",
@@ -97,15 +67,15 @@
   },
   {
     "fg": "tertiary",
-    "bg": ["modal", "head-bg"],
+    "bg": ["modal", "row-hover"],
     "min": 4.5,
     "use": "the reason for the hand-off point in the reserve explanation"
   },
   {
     "fg": "tertiary",
-    "bg": ["panel", "head-bg"],
+    "bg": ["panel", "row-hover"],
     "min": 4.5,
-    "use": "tertiary text in a table header"
+    "use": "tertiary text in a reserve explanation"
   },
   {
     "fg": "on-primary",
@@ -115,27 +85,27 @@
   },
   {
     "fg": "chip-off-text",
-    "bg": ["chip-off"],
+    "bg": ["panel", "chip-off"],
     "min": 4.5,
     "use": "unchecked chip"
   },
   {
-    "fg": "chip-on-text",
-    "bg": ["chip-on"],
+    "fg": "accent-text",
+    "bg": ["panel", "accent-soft"],
     "min": 4.5,
-    "use": "checked chip"
+    "use": "a chip that is on, the Next in line tag"
   },
   {
-    "fg": "seg-text",
+    "fg": "secondary",
     "bg": ["modal", "seg-track"],
     "min": 4.5,
     "use": "segmented control option"
   },
   {
-    "fg": "seg-sel-text",
-    "bg": ["modal", "seg-track", "seg-sel"],
+    "fg": "text",
+    "bg": ["seg-track", "seg-sel"],
     "min": 4.5,
-    "use": "selected segmented option"
+    "use": "chosen segment, on its thumb"
   },
   {
     "fg": "attn",
@@ -144,40 +114,10 @@
     "use": "amber text (\"Asks to run npm ci\")"
   },
   {
-    "fg": "attn",
-    "bg": ["panel", "attn-bg"],
-    "min": 4.5,
-    "use": "amber text in a waiting row"
-  },
-  {
-    "fg": "attn",
-    "bg": ["panel", "attn-bg", "row-hover"],
-    "min": 4.5,
-    "use": "a clipped Doing now in a waiting row, hovered (its tooltip trigger)"
-  },
-  {
-    "fg": "attn",
-    "bg": ["panel", "attn-bg", "row-press"],
-    "min": 4.5,
-    "use": "a clipped Doing now in a waiting row, pressed (its tooltip trigger)"
-  },
-  {
     "fg": "attn-icon",
     "bg": ["modal"],
-    "min": 4.5,
-    "use": "amber tag text in Settings (\"Not installed\")"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["modal", "attn-bg"],
-    "min": 4.5,
-    "use": "amber tag text on its tinted background"
-  },
-  {
-    "fg": "ok",
-    "bg": ["modal", "ok-bg"],
-    "min": 4.5,
-    "use": "\"Installed\" tag"
+    "min": 3,
+    "use": "amber icons in modals"
   },
   {
     "fg": "icon",
@@ -192,16 +132,10 @@
     "use": "a bare icon button on hover (the sidebar's Add account)"
   },
   {
-    "fg": "text",
-    "bg": ["win"],
-    "min": 3,
-    "use": "a bare icon button pressed or open (the sidebar's Add account)"
-  },
-  {
     "fg": "icon",
     "bg": ["panel"],
     "min": 3,
-    "use": "icons in the content panel"
+    "use": "icons in the cards"
   },
   {
     "fg": "icon-faded",
@@ -216,12 +150,6 @@
     "use": "icons in modals"
   },
   {
-    "fg": "icon",
-    "bg": ["nav"],
-    "min": 3,
-    "use": "modal sidebar icons"
-  },
-  {
     "fg": "control",
     "bg": ["modal"],
     "min": 3,
@@ -234,22 +162,16 @@
     "use": "checkbox outlines in tables"
   },
   {
-    "fg": "switch-on",
+    "fg": "primary",
     "bg": ["modal"],
     "min": 3,
     "use": "switch track when on"
   },
   {
-    "fg": "knob-on",
-    "bg": ["switch-on"],
+    "fg": "knob",
+    "bg": ["primary"],
     "min": 3,
     "use": "switch knob when on"
-  },
-  {
-    "fg": "fill",
-    "bg": ["modal"],
-    "min": 3,
-    "use": "slider fill"
   },
   {
     "fg": "bar-low",
@@ -282,16 +204,10 @@
     "use": "working spinner in the sidebar"
   },
   {
-    "fg": "act-waiting",
+    "fg": "attn-icon",
     "bg": ["panel"],
     "min": 3,
     "use": "waiting hand icon"
-  },
-  {
-    "fg": "act-waiting",
-    "bg": ["panel", "attn-bg"],
-    "min": 3,
-    "use": "waiting hand icon in a waiting row"
   },
   {
     "fg": "act-idle",
@@ -300,34 +216,10 @@
     "use": "idle coffee cup icon"
   },
   {
-    "fg": "attn-icon",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "amber icons"
-  },
-  {
     "fg": "attn",
     "bg": ["modal"],
     "min": 4.5,
     "use": "amber \"Signed in as\" text in Settings"
-  },
-  {
-    "fg": "attn",
-    "bg": ["panel", "selected-bg"],
-    "min": 4.5,
-    "use": "amber \"Signed in as\" on a checked Overview row"
-  },
-  {
-    "fg": "attn",
-    "bg": ["panel", "selected-hover"],
-    "min": 4.5,
-    "use": "amber \"Signed in as\" on the Overview, hovered"
-  },
-  {
-    "fg": "attn",
-    "bg": ["panel", "selected-press"],
-    "min": 4.5,
-    "use": "amber \"Signed in as\" on the Overview, pressed"
   },
   {
     "fg": "attn",
@@ -345,7 +237,7 @@
     "fg": "on-primary",
     "bg": ["panel", "primary"],
     "min": 4.5,
-    "use": "main badge on an account icon"
+    "use": "the News count while the sidebar is collapsed"
   },
   {
     "fg": "bar-low",
@@ -384,13 +276,13 @@
     "use": "sidebar weekly bar from 80%, against its track"
   },
   {
-    "fg": "fill",
+    "fg": "primary",
     "bg": ["modal", "track"],
     "min": 3,
     "use": "slider fill against its track"
   },
   {
-    "fg": "fill",
+    "fg": "primary",
     "bg": ["win", "track-win"],
     "min": 3,
     "use": "update download progress in the sidebar, against its track"
@@ -402,22 +294,16 @@
     "use": "unchecked chip, and the section tag in Settings search"
   },
   {
-    "fg": "chip-on-text",
-    "bg": ["modal", "chip-on"],
+    "fg": "accent-text",
+    "bg": ["modal", "accent-soft"],
     "min": 4.5,
-    "use": "checked chip"
+    "use": "a chip that is on, the Next in line tag"
   },
   {
     "fg": "on-primary",
     "bg": ["modal", "primary"],
     "min": 3,
     "use": "check in a ticked checkbox or a chosen radio card"
-  },
-  {
-    "fg": "attn",
-    "bg": ["win"],
-    "min": 4.5,
-    "use": "\"No account\" in the status bar"
   },
   {
     "fg": "bar-low",
@@ -438,70 +324,10 @@
     "use": "usage bar from 80%, against its track"
   },
   {
-    "fg": "act-working",
-    "bg": ["panel", "selected-bg"],
-    "min": 3,
-    "use": "sparkline line on a checked account row"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "selected-bg"],
-    "min": 3,
-    "use": "sparkline amber dot on a checked account row"
-  },
-  {
-    "fg": "act-idle",
-    "bg": ["panel", "attn-bg"],
-    "min": 3,
-    "use": "idle icon in an amber now chip"
-  },
-  {
-    "fg": "icon",
-    "bg": ["panel", "attn-bg"],
-    "min": 3,
-    "use": "working spinner in an amber now chip"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "attn-bg"],
-    "min": 3,
-    "use": "waiting hand in an amber now chip"
-  },
-  {
-    "fg": "control",
-    "bg": ["panel", "selected-bg"],
-    "min": 3,
-    "use": "checkbox outline on a checked account row"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "tag-bg"],
-    "min": 4.5,
-    "use": "account filter chip"
-  },
-  {
-    "fg": "icon",
-    "bg": ["panel", "tag-bg"],
-    "min": 3,
-    "use": "remove icon on an account filter chip"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "sparkline amber dot and its legend"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "selected-bg"],
-    "min": 4.5,
-    "use": "quiet text on a checked account row"
-  },
-  {
     "fg": "text",
     "bg": ["modal", "press"],
     "min": 4.5,
-    "use": "pressed button, nav item or menu item on modal"
+    "use": "pressed button or nav item on modal"
   },
   {
     "fg": "secondary",
@@ -513,7 +339,7 @@
     "fg": "icon",
     "bg": ["modal", "press"],
     "min": 3,
-    "use": "icon of a pressed button or menu item on modal"
+    "use": "icon of a pressed button on modal"
   },
   {
     "fg": "icon",
@@ -525,7 +351,7 @@
     "fg": "text",
     "bg": ["win", "press"],
     "min": 4.5,
-    "use": "pressed button, nav item or menu item on win"
+    "use": "pressed button or nav item on win"
   },
   {
     "fg": "secondary",
@@ -537,7 +363,7 @@
     "fg": "icon",
     "bg": ["win", "press"],
     "min": 3,
-    "use": "icon of a pressed button or menu item on win"
+    "use": "icon of a pressed button on win"
   },
   {
     "fg": "icon",
@@ -555,7 +381,7 @@
     "fg": "text",
     "bg": ["panel", "press"],
     "min": 4.5,
-    "use": "pressed button, nav item or menu item on panel"
+    "use": "pressed button or nav item on panel"
   },
   {
     "fg": "secondary",
@@ -567,49 +393,25 @@
     "fg": "secondary",
     "bg": ["modal", "chip-off"],
     "min": 4.5,
-    "use": "a count in a highlighted menu item (the Limit resets filter)"
+    "use": "hovered quiet button on a modal"
   },
   {
     "fg": "secondary",
     "bg": ["panel", "chip-off"],
     "min": 4.5,
-    "use": "hovered small quiet button on panel (the Limit resets filter)"
+    "use": "hovered small quiet button on panel"
   },
   {
     "fg": "icon",
     "bg": ["panel", "press"],
     "min": 3,
-    "use": "icon of a pressed button or menu item on panel"
+    "use": "icon of a pressed button on panel"
   },
   {
     "fg": "icon",
     "bg": ["panel", "chip-off"],
     "min": 3,
     "use": "icon of a hovered button on panel"
-  },
-  {
-    "fg": "text",
-    "bg": ["nav", "press"],
-    "min": 4.5,
-    "use": "pressed button, nav item or menu item on nav"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["nav", "press"],
-    "min": 4.5,
-    "use": "pressed quiet button or link on nav"
-  },
-  {
-    "fg": "icon",
-    "bg": ["nav", "press"],
-    "min": 3,
-    "use": "icon of a pressed button or menu item on nav"
-  },
-  {
-    "fg": "icon",
-    "bg": ["nav", "chip-off"],
-    "min": 3,
-    "use": "icon of a hovered button on nav"
   },
   {
     "fg": "secondary",
@@ -643,12 +445,6 @@
   },
   {
     "fg": "text",
-    "bg": ["panel", "press"],
-    "min": 4.5,
-    "use": "hovered filter chip"
-  },
-  {
-    "fg": "text",
     "bg": ["panel", "press-strong"],
     "min": 4.5,
     "use": "pressed filter chip"
@@ -660,25 +456,19 @@
     "use": "icon of a pressed filter chip"
   },
   {
-    "fg": "seg-text",
-    "bg": ["seg-track", "press"],
+    "fg": "text",
+    "bg": ["seg-track"],
     "min": 4.5,
-    "use": "hovered segment"
-  },
-  {
-    "fg": "seg-sel-text",
-    "bg": ["seg-track", "press-strong"],
-    "min": 4.5,
-    "use": "pressed segment"
+    "use": "hovered or pressed segment"
   },
   {
     "fg": "on-primary",
     "bg": ["primary-hover"],
     "min": 4.5,
-    "use": "text on a hovered primary button, chip that is on, or checked box"
+    "use": "text on a hovered primary button, pressed chip, or checked box"
   },
   {
-    "fg": "knob-on",
+    "fg": "knob",
     "bg": ["primary-hover"],
     "min": 3,
     "use": "knob of a hovered switch that is on"
@@ -693,10 +483,10 @@
     "fg": "on-primary",
     "bg": ["primary-press"],
     "min": 4.5,
-    "use": "text on a pressed primary button, chip that is on, or checked box"
+    "use": "text on a pressed primary button, pressed chip, or checked box"
   },
   {
-    "fg": "knob-on",
+    "fg": "knob",
     "bg": ["primary-press"],
     "min": 3,
     "use": "knob of a pressed switch that is on"
@@ -726,48 +516,6 @@
     "use": "outline of a pressed switch that is off"
   },
   {
-    "fg": "control",
-    "bg": ["modal", "thumb-hover"],
-    "min": 3,
-    "use": "outline of a hovered slider thumb against its fill"
-  },
-  {
-    "fg": "control",
-    "bg": ["modal", "thumb-press"],
-    "min": 3,
-    "use": "outline of a pressed slider thumb against its fill"
-  },
-  {
-    "fg": "text",
-    "bg": ["modal", "press-strong"],
-    "min": 3,
-    "use": "stop line inside its hovered ring"
-  },
-  {
-    "fg": "text",
-    "bg": ["modal", "control"],
-    "min": 3,
-    "use": "stop line inside its pressed ring"
-  },
-  {
-    "fg": "control",
-    "bg": ["modal"],
-    "min": 3,
-    "use": "pressed stop line ring against the modal"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["modal"],
-    "min": 3,
-    "use": "outline of a hovered text field"
-  },
-  {
-    "fg": "tertiary",
-    "bg": ["panel", "row-hover"],
-    "min": 4.5,
-    "use": "quiet text on a hovered row or card on panel"
-  },
-  {
     "fg": "text",
     "bg": ["panel", "row-hover"],
     "min": 4.5,
@@ -784,12 +532,6 @@
     "bg": ["panel", "row-press"],
     "min": 4.5,
     "use": "text on a pressed row or card on panel"
-  },
-  {
-    "fg": "tertiary",
-    "bg": ["modal", "row-hover"],
-    "min": 4.5,
-    "use": "quiet text on a hovered row or card on modal"
   },
   {
     "fg": "text",
@@ -813,109 +555,25 @@
     "fg": "danger",
     "bg": ["modal"],
     "min": 4.5,
-    "use": "destructive menu item"
+    "use": "Remove button"
   },
   {
     "fg": "danger",
     "bg": ["modal", "chip-off"],
     "min": 4.5,
-    "use": "highlighted destructive menu item"
+    "use": "highlighted Remove button"
   },
   {
     "fg": "danger",
     "bg": ["modal", "press"],
     "min": 4.5,
-    "use": "pressed destructive menu item"
-  },
-  {
-    "fg": "seg-sel-text",
-    "bg": ["seg-track", "seg-sel-hover"],
-    "min": 4.5,
-    "use": "hovered chosen segment"
-  },
-  {
-    "fg": "seg-sel-text",
-    "bg": ["seg-track", "press"],
-    "min": 4.5,
-    "use": "pressed chosen segment"
-  },
-  {
-    "fg": "text",
-    "bg": ["nav", "active-hover"],
-    "min": 4.5,
-    "use": "hovered current nav item on nav"
+    "use": "pressed Remove button"
   },
   {
     "fg": "text",
     "bg": ["win", "active-hover"],
     "min": 4.5,
-    "use": "hovered current nav item on win"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "selected-hover"],
-    "min": 4.5,
-    "use": "selected table row, hovered"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "selected-press"],
-    "min": 4.5,
-    "use": "selected table row, pressed"
-  },
-  {
-    "fg": "act-working",
-    "bg": ["panel", "selected-hover"],
-    "min": 3,
-    "use": "sparkline line on a checked account row, hovered"
-  },
-  {
-    "fg": "act-working",
-    "bg": ["panel", "selected-press"],
-    "min": 3,
-    "use": "sparkline line on a checked account row, pressed"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "selected-hover"],
-    "min": 3,
-    "use": "sparkline amber dot on a checked account row, hovered"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "selected-press"],
-    "min": 3,
-    "use": "sparkline amber dot on a checked account row, pressed"
-  },
-  {
-    "fg": "control",
-    "bg": ["panel", "selected-hover"],
-    "min": 3,
-    "use": "checkbox outline on a checked account row, hovered"
-  },
-  {
-    "fg": "control",
-    "bg": ["panel", "selected-press"],
-    "min": 3,
-    "use": "checkbox outline on a checked account row, pressed"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "selected-hover"],
-    "min": 4.5,
-    "use": "quiet text on a checked account row, hovered"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "selected-press"],
-    "min": 4.5,
-    "use": "quiet text on a checked account row, pressed"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["panel", "row-hover"],
-    "min": 4.5,
-    "use": "secondary text, on a hovered row"
+    "use": "hovered current nav item on nav"
   },
   {
     "fg": "secondary",
@@ -939,13 +597,13 @@
     "fg": "icon",
     "bg": ["panel", "row-hover"],
     "min": 3,
-    "use": "icons in the content panel, on a hovered row"
+    "use": "icons in the cards, on a hovered row"
   },
   {
     "fg": "icon",
     "bg": ["panel", "row-press"],
     "min": 3,
-    "use": "icons in the content panel, on a pressed row"
+    "use": "icons in the cards, on a pressed row"
   },
   {
     "fg": "control",
@@ -1032,134 +690,80 @@
     "use": "amber icons, on a pressed row"
   },
   {
-    "fg": "attn-icon",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "sparkline amber dot and its legend, on a hovered row"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "row-press"],
-    "min": 3,
-    "use": "sparkline amber dot and its legend, on a pressed row"
-  },
-  {
     "fg": "secondary",
-    "bg": ["win", "selected-hover"],
+    "bg": ["win", "chip-off"],
     "min": 4.5,
     "use": "hovered explanation in the status bar"
   },
   {
     "fg": "text",
-    "bg": ["win", "selected-hover"],
+    "bg": ["win", "chip-off"],
     "min": 4.5,
     "use": "hovered explanation in the status bar"
   },
   {
     "fg": "attn",
-    "bg": ["win", "selected-hover"],
+    "bg": ["win", "chip-off"],
     "min": 4.5,
     "use": "hovered explanation in the status bar"
   },
   {
     "fg": "attn-icon",
-    "bg": ["win", "selected-hover"],
+    "bg": ["win", "chip-off"],
     "min": 3,
     "use": "hovered explanation icon in the status bar"
   },
   {
     "fg": "text",
-    "bg": ["modal", "selected-hover"],
+    "bg": ["modal", "chip-off"],
     "min": 4.5,
     "use": "hovered explanation in Settings"
   },
   {
     "fg": "attn",
-    "bg": ["modal", "selected-hover"],
-    "min": 4.5,
-    "use": "hovered explanation in Settings"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["modal", "selected-hover"],
+    "bg": ["modal", "chip-off"],
     "min": 4.5,
     "use": "hovered explanation in Settings"
   },
   {
     "fg": "attn-icon",
-    "bg": ["modal", "selected-hover"],
+    "bg": ["modal", "chip-off"],
     "min": 3,
     "use": "hovered explanation icon in Settings"
   },
   {
     "fg": "ok",
-    "bg": ["modal", "selected-hover"],
+    "bg": ["modal", "chip-off"],
     "min": 3,
     "use": "hovered explanation icon in Settings"
-  },
-  {
-    "fg": "icon",
-    "bg": ["modal", "selected-hover"],
-    "min": 3,
-    "use": "hovered explanation icon in Settings"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["win", "selected-press"],
-    "min": 4.5,
-    "use": "pressed explanation in the status bar"
-  },
-  {
-    "fg": "text",
-    "bg": ["win", "selected-press"],
-    "min": 4.5,
-    "use": "pressed explanation in the status bar"
   },
   {
     "fg": "attn",
-    "bg": ["win", "selected-press"],
+    "bg": ["win", "press"],
     "min": 4.5,
     "use": "pressed explanation in the status bar"
   },
   {
     "fg": "attn-icon",
-    "bg": ["win", "selected-press"],
+    "bg": ["win", "press"],
     "min": 3,
     "use": "pressed explanation icon in the status bar"
   },
   {
-    "fg": "text",
-    "bg": ["modal", "selected-press"],
-    "min": 4.5,
-    "use": "pressed explanation in Settings"
-  },
-  {
     "fg": "attn",
-    "bg": ["modal", "selected-press"],
-    "min": 4.5,
-    "use": "pressed explanation in Settings"
-  },
-  {
-    "fg": "secondary",
-    "bg": ["modal", "selected-press"],
+    "bg": ["modal", "press"],
     "min": 4.5,
     "use": "pressed explanation in Settings"
   },
   {
     "fg": "attn-icon",
-    "bg": ["modal", "selected-press"],
+    "bg": ["modal", "press"],
     "min": 3,
     "use": "pressed explanation icon in Settings"
   },
   {
     "fg": "ok",
-    "bg": ["modal", "selected-press"],
-    "min": 3,
-    "use": "pressed explanation icon in Settings"
-  },
-  {
-    "fg": "icon",
-    "bg": ["modal", "selected-press"],
+    "bg": ["modal", "press"],
     "min": 3,
     "use": "pressed explanation icon in Settings"
   },
@@ -1255,21 +859,9 @@
   },
   {
     "fg": "bar-idle",
-    "bg": ["panel", "selected-bg"],
-    "min": 3,
-    "use": "grey usage bar of an idle (expired) login, against a checked Overview row"
-  },
-  {
-    "fg": "bar-idle",
     "bg": ["panel", "row-hover"],
     "min": 3,
-    "use": "grey usage bar of an idle (expired) login, against a hovered Overview row"
-  },
-  {
-    "fg": "bar-idle",
-    "bg": ["panel", "selected-hover"],
-    "min": 3,
-    "use": "grey usage bar of an idle (expired) login, against a checked Overview row, hovered"
+    "use": "grey usage bar of an idle (expired) login, against a hovered Overview card"
   },
   {
     "fg": "bar-mark",
@@ -1285,21 +877,9 @@
   },
   {
     "fg": "bar-mark",
-    "bg": ["panel", "selected-bg"],
-    "min": 3,
-    "use": "main's hand-off mark on its weekly bar, against a checked Overview row"
-  },
-  {
-    "fg": "bar-mark",
     "bg": ["panel", "row-hover"],
     "min": 3,
-    "use": "main's hand-off mark on its weekly bar, against a hovered Overview row"
-  },
-  {
-    "fg": "bar-mark",
-    "bg": ["panel", "selected-hover"],
-    "min": 3,
-    "use": "main's hand-off mark on its weekly bar, against a checked Overview row, hovered"
+    "use": "main's hand-off mark on its weekly bar, against a hovered Overview card"
   },
   {
     "fg": "control",
@@ -1308,16 +888,634 @@
     "use": "scrollbar thumb in the sidebar (no track of its own)"
   },
   {
-    "fg": "control",
+    "fg": "chart-other-sign-in",
     "bg": ["panel"],
     "min": 3,
-    "use": "scrollbar thumb in the content panel and a table scrolling sideways (no track of its own)"
+    "use": "the Memory chart's Other sign-in band, against the panel"
+  },
+  {
+    "fg": "chart-other-sign-in",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "its swatch in the Memory table, on a hovered row"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "the Memory chart's Left running band, against the panel"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "its swatch in the Memory table, on a hovered row"
+  },
+  {
+    "fg": "chart-hover",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "the Memory chart's band of the hovered table row, against the panel"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "Warden's band and the legend and table swatches on the panel"
+  },
+  {
+    "fg": "chart-hover",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "its swatch in the Memory table"
+  },
+  {
+    "fg": "chart-hover",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "the swatch of a pressed Memory table row"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["panel", "chart-gap"],
+    "min": 4.5,
+    "use": "\"Warden not running\" on the Memory chart's empty band"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "chart-gap"],
+    "min": 3,
+    "use": "the Memory chart's guide line across the empty band"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "track"],
+    "min": 3,
+    "use": "the Memory page Computer meter: the AI sessions part of the memory in use, against its track"
   },
   {
     "fg": "control",
+    "bg": ["panel", "track"],
+    "min": 3,
+    "use": "the Memory page Computer meter: the rest of the memory in use, against its track"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["panel", "track"],
+    "min": 3,
+    "use": "the Memory page Computer meter above 90% in use, against its track"
+  },
+  {
+    "fg": "axis",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "the Memory chart baseline and ticks"
+  },
+  {
+    "fg": "axis",
+    "bg": ["panel", "chart-gap"],
+    "min": 3,
+    "use": "the Memory chart baseline and ticks under the empty band"
+  },
+  {
+    "fg": "axis",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "the Overview's small Memory chart baseline and ticks, its link hovered"
+  },
+  {
+    "fg": "axis",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "the Overview's small Memory chart baseline and ticks, its link pressed"
+  },
+  {
+    "fg": "chart-other-sign-in",
+    "bg": ["panel", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge at rest"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["panel", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge at rest"
+  },
+  {
+    "fg": "chart-other-sign-in",
+    "bg": ["panel", "row-hover", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge on a hovered row"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["panel", "row-hover", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge on a hovered row"
+  },
+  {
+    "fg": "chart-other-sign-in",
+    "bg": ["panel", "row-press", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge on a pressed row"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["panel", "row-press", "track", "panel"],
+    "min": 3,
+    "use": "Now bar against its panel-colour edge on a pressed row"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["panel", "track", "panel"],
+    "min": 3,
+    "use": "Warden's Now bar against its panel-colour edge at rest"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["panel", "row-hover", "track", "panel"],
+    "min": 3,
+    "use": "Warden's Now bar against its panel-colour edge on a hovered row"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["panel", "row-press", "track", "panel"],
+    "min": 3,
+    "use": "Warden's Now bar against its panel-colour edge on a pressed row"
+  },
+  {
+    "fg": "chart-hover-outline",
+    "bg": ["chart-other-sign-in"],
+    "min": 3,
+    "use": "outline on a highlighted band, against its fill or the band it replaces"
+  },
+  {
+    "fg": "chart-hover-outline",
+    "bg": ["chart-left"],
+    "min": 3,
+    "use": "outline on a highlighted band, against its fill or the band it replaces"
+  },
+  {
+    "fg": "chart-hover-outline",
+    "bg": ["chart-warden"],
+    "min": 3,
+    "use": "outline on a highlighted band, against its fill or the band it replaces"
+  },
+  {
+    "fg": "chart-hover-outline",
+    "bg": ["chart-hover"],
+    "min": 3,
+    "use": "outline on a highlighted band, against its fill or the band it replaces"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "Warden's swatch in the Memory table on a hovered row"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["panel", "accent-soft-hover"],
+    "min": 4.5,
+    "use": "a chip that is on, and the Next in line tag, hovered"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["panel", "accent-soft-press"],
+    "min": 4.5,
+    "use": "a chip that is on, and the Next in line tag, pressed"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["modal", "accent-soft-hover"],
+    "min": 4.5,
+    "use": "a chip that is on, and the Next in line tag, hovered"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["modal", "accent-soft-press"],
+    "min": 4.5,
+    "use": "a chip that is on, and the Next in line tag, pressed"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["panel"],
+    "min": 4.5,
+    "use": "link button (Show all)"
+  },
+  {
+    "fg": "accent-text",
+    "bg": ["panel", "press"],
+    "min": 4.5,
+    "use": "link button, pressed"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["win", "active"],
+    "min": 3,
+    "use": "the current nav item's icon"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["win", "active-hover"],
+    "min": 3,
+    "use": "the current nav item's icon, hovered"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["win", "press"],
+    "min": 3,
+    "use": "the current nav item's icon, pressed"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["win"],
+    "min": 3,
+    "use": "the update icon while the sidebar is collapsed"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["win", "chip-off"],
+    "min": 3,
+    "use": "the same, hovered"
+  },
+  {
+    "fg": "accent-icon",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "icon of the chosen theme"
+  },
+  {
+    "fg": "indicator",
+    "bg": ["win"],
+    "min": 3,
+    "use": "focus ring on win, and the edge of what is chosen"
+  },
+  {
+    "fg": "indicator",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "focus ring on panel, and the edge of what is chosen"
+  },
+  {
+    "fg": "indicator",
+    "bg": ["panel", "accent-soft"],
+    "min": 3,
+    "use": "focus ring beside a chip that is on"
+  },
+  {
+    "fg": "on-tip",
+    "bg": ["tip"],
+    "min": 4.5,
+    "use": "tooltip text"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel"],
+    "min": 4.5,
+    "use": "\"Working\" in the Sessions table"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel", "row-hover"],
+    "min": 4.5,
+    "use": "\"Working\", on a hovered row"
+  },
+  {
+    "fg": "act-working",
     "bg": ["modal"],
     "min": 3,
-    "use": "scrollbar thumb in a modal's body (no track of its own)"
+    "use": "green check in setup"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["win"],
+    "min": 3,
+    "use": "amber icons in the sidebar and top strip"
+  },
+  {
+    "fg": "knob",
+    "bg": ["control"],
+    "min": 3,
+    "use": "switch knob when off"
+  },
+  {
+    "fg": "knob",
+    "bg": ["control-press"],
+    "min": 3,
+    "use": "switch knob when off, hovered"
+  },
+  {
+    "fg": "control-press",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "switch track when off, hovered; checkbox outline, hovered"
+  },
+  {
+    "fg": "primary",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "switch track, ticked box and slider fill on a card"
+  },
+  {
+    "fg": "primary-hover",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "the same, hovered"
+  },
+  {
+    "fg": "primary-press",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "the same, pressed"
+  },
+  {
+    "fg": "primary",
+    "bg": ["panel", "track"],
+    "min": 3,
+    "use": "slider fill against its track"
+  },
+  {
+    "fg": "primary",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "ticked box on a hovered row"
+  },
+  {
+    "fg": "primary",
+    "bg": ["win"],
+    "min": 3,
+    "use": "today's line, and the News count on the collapsed sidebar"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "chip-off"],
+    "min": 4.5,
+    "use": "hovered outline button and day on a card"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["win", "chip-off"],
+    "min": 4.5,
+    "use": "quiet tag on the canvas"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["win", "active", "chip-off"],
+    "min": 4.5,
+    "use": "the News count on the current nav item"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["win", "active-hover", "chip-off"],
+    "min": 4.5,
+    "use": "the same, hovered"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "row-off", "chip-off"],
+    "min": 4.5,
+    "use": "the Not used tag"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["win"],
+    "min": 4.5,
+    "use": "quiet text on the canvas"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "text on a switched-off account's row"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "text on a switched-off account's row"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "text on a switched-off account's row"
+  },
+  {
+    "fg": "attn",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "text on a switched-off account's row"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "hovered Remove icon"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "pressed Remove icon"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-off", "chip-off"],
+    "min": 3,
+    "use": "hovered Remove icon on a switched-off account's row"
+  },
+  {
+    "fg": "icon",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "icons on a switched-off account's row"
+  },
+  {
+    "fg": "text",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "hovered explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "hovered explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "hovered explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "hovered explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "attn",
+    "bg": ["modal", "row-hover"],
+    "min": 4.5,
+    "use": "hovered explanation (its tooltip trigger) on modal"
+  },
+  {
+    "fg": "text",
+    "bg": ["win", "row-press"],
+    "min": 4.5,
+    "use": "pressed explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["win", "row-press"],
+    "min": 4.5,
+    "use": "pressed explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "row-press"],
+    "min": 4.5,
+    "use": "pressed explanation (its tooltip trigger) on win"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["modal", "row-press"],
+    "min": 4.5,
+    "use": "pressed explanation (its tooltip trigger) on modal"
+  },
+  {
+    "fg": "attn",
+    "bg": ["modal", "row-press"],
+    "min": 4.5,
+    "use": "pressed explanation (its tooltip trigger) on modal"
+  },
+  {
+    "fg": "swatch-blue",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "an accent swatch"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["swatch-blue"],
+    "min": 3,
+    "use": "the check in the chosen accent"
+  },
+  {
+    "fg": "swatch-teal",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "an accent swatch"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["swatch-teal"],
+    "min": 3,
+    "use": "the check in the chosen accent"
+  },
+  {
+    "fg": "swatch-orange",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "an accent swatch"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["swatch-orange"],
+    "min": 3,
+    "use": "the check in the chosen accent"
+  },
+  {
+    "fg": "swatch-rose",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "an accent swatch"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["swatch-rose"],
+    "min": 3,
+    "use": "the check in the chosen accent"
+  },
+  {
+    "fg": "swatch-graphite",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "an accent swatch"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["swatch-graphite"],
+    "min": 3,
+    "use": "the check in the chosen accent"
+  },
+  {
+    "fg": "attn",
+    "bg": ["panel", "chip-off"],
+    "min": 4.5,
+    "use": "a row of the Work list: hovered, pressed, opened"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "a row of the Work list: hovered, pressed, opened"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "row-hover", "chip-off"],
+    "min": 4.5,
+    "use": "a tag on a row"
+  },
+  {
+    "fg": "icon",
+    "bg": ["panel", "row-hover", "chip-off"],
+    "min": 3,
+    "use": "a person's mark"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "row-press", "chip-off"],
+    "min": 4.5,
+    "use": "a tag on a row"
+  },
+  {
+    "fg": "icon",
+    "bg": ["panel", "row-press", "chip-off"],
+    "min": 3,
+    "use": "a person's mark"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "chip-off", "chip-off"],
+    "min": 4.5,
+    "use": "a tag on a row"
+  },
+  {
+    "fg": "icon",
+    "bg": ["panel", "chip-off", "chip-off"],
+    "min": 3,
+    "use": "a person's mark"
+  },
+  {
+    "fg": "on-swatch",
+    "bg": ["win", "attn"],
+    "min": 4.5,
+    "use": "the same, on the collapsed sidebar"
+  },
+  {
+    "fg": "panel",
+    "bg": ["text"],
+    "min": 3,
+    "use": "tick of a checked box"
+  },
+  {
+    "fg": "panel",
+    "bg": ["secondary"],
+    "min": 3,
+    "use": "tick of a checked box, hovered or pressed"
   },
   {
     "fg": "chart-claude-1",
@@ -1392,144 +1590,6 @@
     "use": "its swatch in the Memory table, on a hovered row"
   },
   {
-    "fg": "chart-other-sign-in",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart's Other sign-in band, against the panel"
-  },
-  {
-    "fg": "chart-other-sign-in",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "its swatch in the Memory table, on a hovered row"
-  },
-  {
-    "fg": "chart-left",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart's Left running band, against the panel"
-  },
-  {
-    "fg": "chart-left",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "its swatch in the Memory table, on a hovered row"
-  },
-  {
-    "fg": "chart-hover",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart's band of the hovered table row, against the panel"
-  },
-  {
-    "fg": "chart-warden",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "Warden's band and the legend and table swatches on the panel"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart's Computer in use line and its legend mark"
-  },
-  {
-    "fg": "chart-hover",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "its swatch in the Memory table"
-  },
-  {
-    "fg": "chart-hover",
-    "bg": ["panel", "row-press"],
-    "min": 3,
-    "use": "the swatch of a pressed Memory table row"
-  },
-  {
-    "fg": "tertiary",
-    "bg": ["panel", "chart-gap"],
-    "min": 4.5,
-    "use": "\"Warden not running\" on the Memory chart's empty band"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "chart-gap"],
-    "min": 3,
-    "use": "the Memory chart's guide line across the empty band"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart's guide line, on its halo in the panel's colour, wherever it crosses the bands"
-  },
-  {
-    "fg": "text",
-    "bg": ["modal", "chip-off"],
-    "min": 4.5,
-    "use": "a day in the Memory page calendar, hovered"
-  },
-  {
-    "fg": "text",
-    "bg": ["panel", "track"],
-    "min": 3,
-    "use": "the Memory page Computer meter: the AI sessions part of the memory in use, against its track"
-  },
-  {
-    "fg": "control",
-    "bg": ["panel", "track"],
-    "min": 3,
-    "use": "the Memory page Computer meter: the rest of the memory in use, against its track"
-  },
-  {
-    "fg": "attn-icon",
-    "bg": ["panel", "track"],
-    "min": 3,
-    "use": "the Memory page Computer meter above 90% in use, against its track"
-  },
-  {
-    "fg": "axis",
-    "bg": ["panel"],
-    "min": 3,
-    "use": "the Memory chart baseline and ticks"
-  },
-  {
-    "fg": "axis",
-    "bg": ["panel", "chart-gap"],
-    "min": 3,
-    "use": "the Memory chart baseline and ticks under the empty band"
-  },
-  {
-    "fg": "on-primary",
-    "bg": ["primary"],
-    "min": 3,
-    "use": "today ring on the filled day shown in the Memory calendar"
-  },
-  {
-    "fg": "axis",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "the Overview's small Memory chart baseline and ticks, its link hovered"
-  },
-  {
-    "fg": "axis",
-    "bg": ["panel", "row-press"],
-    "min": 3,
-    "use": "the Overview's small Memory chart baseline and ticks, its link pressed"
-  },
-  {
-    "fg": "icon",
-    "bg": ["panel", "row-hover"],
-    "min": 3,
-    "use": "the peak icon in the Overview's Memory widget, hovered"
-  },
-  {
-    "fg": "icon",
-    "bg": ["panel", "row-press"],
-    "min": 3,
-    "use": "the peak icon in the Overview's Memory widget, pressed"
-  },
-  {
     "fg": "chart-claude-1",
     "bg": ["panel", "track", "panel"],
     "min": 3,
@@ -1561,18 +1621,6 @@
   },
   {
     "fg": "chart-codex-3",
-    "bg": ["panel", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge at rest"
-  },
-  {
-    "fg": "chart-other-sign-in",
-    "bg": ["panel", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge at rest"
-  },
-  {
-    "fg": "chart-left",
     "bg": ["panel", "track", "panel"],
     "min": 3,
     "use": "Now bar against its panel-colour edge at rest"
@@ -1614,18 +1662,6 @@
     "use": "Now bar against its panel-colour edge on a hovered row"
   },
   {
-    "fg": "chart-other-sign-in",
-    "bg": ["panel", "row-hover", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge on a hovered row"
-  },
-  {
-    "fg": "chart-left",
-    "bg": ["panel", "row-hover", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge on a hovered row"
-  },
-  {
     "fg": "chart-claude-1",
     "bg": ["panel", "row-press", "track", "panel"],
     "min": 3,
@@ -1660,36 +1696,6 @@
     "bg": ["panel", "row-press", "track", "panel"],
     "min": 3,
     "use": "Now bar against its panel-colour edge on a pressed row"
-  },
-  {
-    "fg": "chart-other-sign-in",
-    "bg": ["panel", "row-press", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge on a pressed row"
-  },
-  {
-    "fg": "chart-left",
-    "bg": ["panel", "row-press", "track", "panel"],
-    "min": 3,
-    "use": "Now bar against its panel-colour edge on a pressed row"
-  },
-  {
-    "fg": "chart-warden",
-    "bg": ["panel", "track", "panel"],
-    "min": 3,
-    "use": "Warden's Now bar against its panel-colour edge at rest"
-  },
-  {
-    "fg": "chart-warden",
-    "bg": ["panel", "row-hover", "track", "panel"],
-    "min": 3,
-    "use": "Warden's Now bar against its panel-colour edge on a hovered row"
-  },
-  {
-    "fg": "chart-warden",
-    "bg": ["panel", "row-press", "track", "panel"],
-    "min": 3,
-    "use": "Warden's Now bar against its panel-colour edge on a pressed row"
   },
   {
     "fg": "chart-hover-outline",
@@ -1728,33 +1734,111 @@
     "use": "outline on a highlighted band, against its fill or the band it replaces"
   },
   {
-    "fg": "chart-hover-outline",
-    "bg": ["chart-other-sign-in"],
+    "fg": "control",
+    "bg": ["panel", "row-off"],
     "min": 3,
-    "use": "outline on a highlighted band, against its fill or the band it replaces"
+    "use": "the empty ring of a stage to come"
   },
   {
-    "fg": "chart-hover-outline",
-    "bg": ["chart-left"],
+    "fg": "control",
+    "bg": ["panel", "row-off", "row-hover"],
     "min": 3,
-    "use": "outline on a highlighted band, against its fill or the band it replaces"
+    "use": "the empty ring of a stage to come"
   },
   {
-    "fg": "chart-hover-outline",
-    "bg": ["chart-warden"],
+    "fg": "control",
+    "bg": ["panel", "row-off", "row-press"],
     "min": 3,
-    "use": "outline on a highlighted band, against its fill or the band it replaces"
+    "use": "the empty ring of a stage to come"
   },
   {
-    "fg": "chart-hover-outline",
-    "bg": ["chart-hover"],
+    "fg": "attn-icon",
+    "bg": ["panel", "row-off"],
     "min": 3,
-    "use": "outline on a highlighted band, against its fill or the band it replaces"
+    "use": "a stage's mark while it is the user's"
   },
   {
-    "fg": "chart-warden",
-    "bg": ["panel", "row-hover"],
+    "fg": "attn-icon",
+    "bg": ["panel", "row-off", "row-hover"],
     "min": 3,
-    "use": "Warden's swatch in the Memory table on a hovered row"
+    "use": "a stage's mark while it is the user's"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a stage's mark while it is the user's"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel", "row-off"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "ok",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 4.5,
+    "use": "a stage's line of the steps"
   }
 ]

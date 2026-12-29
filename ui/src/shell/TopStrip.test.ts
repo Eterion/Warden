@@ -33,7 +33,12 @@ describe('TopStrip', () => {
     expect(item.element.textContent).toContain('Work stays on Main');
     expect(item.text().replace(/\s+/g, ' ')).toContain('Work stays on Main: its week resets soonest');
     // The whole item first (a narrow window cuts it), then the order and what main keeps.
-    expect(bar.findAllComponents({ name: 'WTooltip' }).map((w) => w.props('text'))).toEqual([
+    expect(
+      bar
+        .findAllComponents({ name: 'WTooltip' })
+        .map((w) => w.props('text'))
+        .slice(1),
+    ).toEqual([
       'Work stays on Main: its week resets soonest. Main (resets in 10 h), then Second (3 days). Main keeps 25% for you: its weekly reset is not known yet.',
     ]);
     expect(item.classes()).not.toContain('text-attn');
@@ -98,7 +103,7 @@ describe('TopStrip', () => {
       "Use Second's Full reset (expires today): it's the next to reset",
     );
     expect(item.classes()).toContain('text-attn');
-    expect(bar.findComponent({ name: 'WTooltip' }).props('text')).toBe(
+    expect(bar.findAllComponents({ name: 'WTooltip' })[1]!.props('text')).toBe(
       "Use Second's Full reset (expires today): it's the next to reset. Until then, work stays on Main. Second (its Full reset expires today), then Main (4 days). Main keeps 25% for you: its weekly reset is not known yet.",
     );
   });

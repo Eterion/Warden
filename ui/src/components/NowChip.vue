@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// The "now" chip beside an account's sparkline: its current sessions as state icon and count, amber when one waits
-// for you. Nothing when there are no sessions.
+// An account's current sessions as state icons and counts, the one waiting for you in amber. Nothing when there are none.
 import { computed } from 'vue';
 import { nowLabel, type Tally } from '../sessions';
 import StateIcon from './StateIcon.vue';
@@ -20,12 +19,13 @@ const items = computed(() =>
     role="img"
     :aria-label="label"
     :title="label"
-    :class="[
-      'inline-flex h-6 items-center gap-2.5 rounded-full px-2.25 text-12 font-semibold whitespace-nowrap tabular-nums ring-1 ring-inset',
-      props.tally.waiting ? 'bg-attn-bg text-attn ring-attn-ring' : 'bg-panel text-text ring-divider-strong',
-    ]"
+    class="inline-flex h-5 items-center gap-2.5 text-13 font-medium whitespace-nowrap text-secondary tabular-nums"
   >
-    <span v-for="x in items" :key="x.state" class="inline-flex items-center gap-1">
+    <span
+      v-for="x in items"
+      :key="x.state"
+      :class="['inline-flex items-center gap-1', x.state === 'waiting' && 'text-attn']"
+    >
       <StateIcon :state="x.state" size="sm" />{{ x.n }}
     </span>
   </span>

@@ -23,7 +23,7 @@ describe('StateIcon', () => {
     const svg = mount(StateIcon, { props: { state: 'done', size: 'sm' } }).get('svg');
     expect(svg.classes()).toContain('lucide-minus');
     expect(svg.classes()).toContain('text-icon-faded');
-    expect(svg.classes()).toContain('size-3.25');
+    expect(svg.classes()).toContain('size-3.5');
   });
 
   it('shows a state that is not known as a ghost in the muted colour, not a dashed circle', () => {
@@ -40,10 +40,10 @@ describe('StateIcon', () => {
     const svg = mount(StateIcon, { props: { state: 'unknown', size: 'sm' } }).get('svg');
     expect(svg.classes()).toContain('lucide-ghost');
     expect(svg.classes()).toContain('text-icon-faded');
-    expect(svg.classes()).toContain('size-3.25');
+    expect(svg.classes()).toContain('size-3.5');
   });
 
-  it('draws working as a still thin ring with the darker arc turning on it, only the arc on the shared clock', () => {
+  it('draws working as a still thin ring with the green arc turning on it, only the arc on the shared clock', () => {
     // Record which elements v-sync-spin puts on the shared clock.
     const synced: Element[] = [];
     Element.prototype.getAnimations = function (this: Element) {
@@ -53,13 +53,13 @@ describe('StateIcon', () => {
     const wrapper = mount(StateIcon, { props: { state: 'working', size: 'sm' } });
     const ring = wrapper.get('span');
     expect(ring.attributes('aria-hidden')).toBe('true');
-    expect(ring.classes()).toContain('size-3.25');
+    expect(ring.classes()).toContain('size-3.5');
 
     const [track, arc] = wrapper.findAll('svg');
     expect(track!.attributes('data-ring-track')).toBeDefined();
     expect(track!.classes()).toEqual(expect.arrayContaining(['lucide-circle', 'scale-90', 'text-track-win']));
     expect(track!.classes()).not.toContain('animate-spin-slow');
-    expect(arc!.classes()).toEqual(expect.arrayContaining(['lucide-loader-circle', 'text-icon']));
+    expect(arc!.classes()).toEqual(expect.arrayContaining(['lucide-loader-circle', 'text-act-working']));
     expect(arc!.classes()).not.toContain('animate-spin-slow');
     const spinner = wrapper.get('span.animate-spin-slow');
     expect(arc!.element.parentElement).toBe(spinner.element);
@@ -67,14 +67,5 @@ describe('StateIcon', () => {
     expect(Number(track!.attributes('stroke-width'))).toBeLessThan(Number(arc!.attributes('stroke-width')));
 
     expect(synced).toEqual([spinner.element]);
-  });
-
-  it('draws working still, the same ring and arc not turning, when asked to', () => {
-    const wrapper = mount(StateIcon, { props: { state: 'working', size: 'sm', still: true } });
-    expect(wrapper.findAll('svg').map((s) => s.classes().find((c) => c.startsWith('lucide-')))).toEqual([
-      'lucide-circle',
-      'lucide-loader-circle',
-    ]);
-    expect(wrapper.findAll('.animate-spin-slow')).toHaveLength(0);
   });
 });

@@ -210,10 +210,10 @@ describe('sessions', () => {
   it('draws a step line on one scale with a dot per wait', () => {
     const points = Array.from({ length: 24 }, (_, k) => ({ working: k < 12 ? 0 : 1, waited: k === 12 }));
     const p = sparkPaths(points, 2, 'Main');
-    expect(p.line.startsWith('M2 25 H6')).toBe(true);
-    expect(p.line).toContain('V14.5');
-    expect(p.area.endsWith('V25 H2 Z')).toBe(true);
-    expect(p.dots).toEqual([{ x: 52, y: 14.5 }]);
+    expect(p.line.startsWith('M0 33 H4.2')).toBe(true);
+    expect(p.line).toContain('V18.5');
+    expect(p.area.endsWith('V33 H0 Z')).toBe(true);
+    expect(p.dots).toEqual([{ x: 52.1, y: 18.5 }]);
     expect(p.label).toBe('Main, last 2 hours: up to 1 session working, waited for you once');
     const flat = points.map(() => ({ working: 0, waited: false }));
     expect(sparkPaths(flat, 1, 'X').label).toBe('X, last 2 hours: nothing working');

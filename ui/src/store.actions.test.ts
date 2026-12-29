@@ -36,6 +36,7 @@ describe('apply', () => {
         reserve: 25,
         usageIntervalMin: 5,
         theme: 'dark' as const,
+        accent: 'orange' as const,
         keepInTray: false,
         workHours: null,
         resetWarningDays: 3,
@@ -51,6 +52,7 @@ describe('apply', () => {
     expect(store.state).toStrictEqual(next);
     expect(store.connected).toBe(true);
     expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(document.documentElement.dataset.accent).toBe('orange');
 
     apply(state([]));
     expect(document.documentElement.hasAttribute('data-theme')).toBe(false);

@@ -159,6 +159,9 @@ describe('the address', () => {
     expect(route.day.value).toBeNull();
     go('memory/2024-02-29');
     expect(route.day.value).toBe('2024-02-29');
+    go('overview');
+    expect(route.page.value).toBe('overview');
+    // What Warden opens on, with no address at all.
     go('');
     expect(route.page.value).toBe('overview');
   });
@@ -194,7 +197,7 @@ describe('MemoryPage', () => {
     expect(page.get('[data-computer] label').text()).toBe('Show on chart');
     expect(page.find('[data-computer-line]').exists()).toBe(false);
     expect(warden.get('[role=checkbox]').attributes('aria-checked')).toBe('false');
-    expect(warden.find('[data-owl-icon]').exists()).toBe(true);
+    expect(warden.find('[data-warden-icon]').exists()).toBe(true);
     expect(warden.find('[aria-expanded]').exists()).toBe(false);
     expect(page.find('[data-band="warden"]').exists()).toBe(false);
     await scale.trigger('click');
@@ -436,15 +439,20 @@ describe('MemoryPage', () => {
         .get('header')
         .findAll('button')
         .map((button) => button.attributes('aria-label') ?? button.text()),
-    ).toEqual(['Monday, 9 November', 'Previous day', 'Next day', 'Today']);
+    ).toEqual([]);
+    // The strip under it: the days, then the three buttons.
+    const strip = page.get('[data-day-strip]');
+    expect(
+      strip.findAll('button:not([data-value])').map((button) => button.attributes('aria-label') ?? button.text()),
+    ).toEqual(['Previous day', 'Next day', 'Today']);
     expect(page.get('button[aria-label="Previous day"]').classes()).toContain('size-8');
     expect(page.get('button[aria-label="Next day"]').classes()).toContain('size-8');
-    expect(page.get('[data-day-picker]').classes()).toEqual(expect.arrayContaining(['h-8', 'text-14', 'text-center']));
+    expect(strip.get('[aria-pressed=true]').attributes('data-value')).toBe(TODAY);
     expect(figure(page, 'now')).toEqual(['AI sessions now', '1 GB', '3% of 32 GB']);
     expect(figure(page, 'peak')).toEqual(['Peak today', '3 GB', 'at 09:00']);
     expect(figure(page, 'computer')).toEqual(['Computer', '30 GB', '94% of 32 GB']);
     expect(figure(page, 'warden')).toEqual(['Warden itself', '9 MB', '<1% of 32 GB']);
-    // Each with its icon, Warden's its own owl.
+    // Each with its icon, Warden's its own.
     const figures = page.get('[data-figures]');
     expect(figures.findAll('section, h2')).toHaveLength(0);
     for (const widget of figures.findAll('[role=group][data-figure]')) {
@@ -454,8 +462,8 @@ describe('MemoryPage', () => {
     const icons = figures.findAll('header svg');
     expect(icons).toHaveLength(4);
     expect(icons.every((icon) => icon.classes().includes('size-4') && icon.classes().includes('text-icon'))).toBe(true);
-    expect(page.find('[data-figure="warden"] [data-owl-icon]').exists()).toBe(true);
-    expect(page.get('[data-figure="peak"] header + div + .border-t').text()).toBe("9% of the computer's memory");
+    expect(page.find('[data-figure="warden"] [data-warden-icon]').exists()).toBe(true);
+    expect(page.get('[data-figure="peak"] header + div p:last-child').text()).toBe("9% of the computer's memory");
     const warden = page.get('[data-figure="warden"]');
     const wardenBody = warden.get('header + div');
     const wardenTrend = wardenBody.get('[data-memory-trend].mt-auto');
@@ -500,9 +508,8 @@ describe('MemoryPage', () => {
     ]);
     expect(page.find('[data-band="account:main"]').exists()).toBe(true);
     expect(page.get('button[aria-label="Next day"]').attributes('aria-disabled')).toBe('true');
-    const today = page.get('button[aria-disabled]:not([aria-label])');
+    const today = page.get('button[aria-disabled]:not([aria-label], [data-value])');
     expect(today.text()).toBe('Today');
-    expect(today.classes()).toEqual(expect.arrayContaining(['h-7', 'ml-1']));
     page.unmount();
   });
 
@@ -590,7 +597,7 @@ describe('MemoryPage', () => {
     expect(bars[1]!.classes()).toContain('bg-chart-claude-2');
     expect(page.find('[data-band-row="warden"] [data-now-meter]').exists()).toBe(false);
     for (const track of page.findAll('[data-now-track]')) {
-      expect(track.classes()).toEqual(expect.arrayContaining(['w-8', 'shrink-0', 'bg-track']));
+      expect(track.classes()).toEqual(expect.arrayContaining(['w-10', 'shrink-0', 'bg-track']));
       expect(track.element.nextElementSibling?.classList).toContain('w-14');
       expect(track.element.nextElementSibling?.classList).toContain('text-right');
     }
@@ -623,7 +630,8 @@ describe('MemoryPage', () => {
   });
 
   it('gives Codex accounts its three slate shades, the fourth the first again, kept when one is left out', async () => {
-    const codex = ['x1', 'x2', 'x3', 'x4'];
+    const SHADE: Record<string, string> = { x1: 'codex-1', x2: 'codex-2', x3: 'codex-3', x4: 'codex-1' };
+    const codex = Object.keys(SHADE);
     store.state = state([
       account({ id: 'main', label: 'Main' }),
       ...codex.map((id) => account({ id, label: id, provider: 'codex' })),
@@ -651,7 +659,7 @@ describe('MemoryPage', () => {
     const swatch = (key: string) => page.get(`[data-band-row="${key}"] [data-memory-swatch]`).classes();
     const expectShades = (ids: string[]) => {
       for (const id of ids) {
-        const shade = { x1: 'codex-1', x2: 'codex-2', x3: 'codex-3', x4: 'codex-1' }[id];
+        const shade = SHADE[id];
         expect(page.get(`[data-band="account:${id}"]`).classes()).toContain(`fill-chart-${shade}`);
         expect(swatch(`account:${id}`)).toContain(`bg-chart-${shade}`);
       }
@@ -757,22 +765,18 @@ describe('MemoryPage', () => {
     expect(asked.length).toBe(count);
   });
 
-  it('goes to the day picked in the calendar, today to its own address', async () => {
+  it('goes to the day picked in the strip, today to its own address', async () => {
     server({ [TODAY]: busyDay(TODAY), [PAST]: busyDay(PAST) });
     const page = mount(MemoryPage, { attachTo: document.body });
     await flushPromises();
-    await page.get('[data-day-picker]').trigger('click');
-    await flushPromises();
-    // The days with recordings, from the day the page read.
-    const marked = [...document.querySelectorAll('[data-calendar] :not([data-outside-view]) > [data-recorded]')];
-    expect(marked.map((d) => d.parentElement!.getAttribute('data-value'))).toEqual([PAST, TODAY]);
-    document.querySelector<HTMLElement>(`[data-calendar] [data-value="${PAST}"]`)!.click();
+    // The days with recordings can be picked, from the day the page read.
+    const marked = page.findAll('[data-day-strip] [data-value]:not([aria-disabled])');
+    expect(marked.map((d) => d.attributes('data-value'))).toEqual([PAST, TODAY]);
+    await page.get(`[data-day-strip] [data-value="${PAST}"]`).trigger('click');
     await flushPromises();
     expect(location.hash).toBe(`#/memory/${PAST}`);
     expect(page.get('[data-day]').text()).toBe('Thursday, 5 November');
-    await page.get('[data-day-picker]').trigger('click');
-    await flushPromises();
-    document.querySelector<HTMLElement>(`[data-calendar] [data-value="${TODAY}"]`)!.click();
+    await page.get(`[data-day-strip] [data-value="${TODAY}"]`).trigger('click');
     await flushPromises();
     expect(location.hash).toBe('#/memory');
     page.unmount();

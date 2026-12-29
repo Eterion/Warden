@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// The app's slider: a thin track with a dark fill up to a round thumb. The value is shown beside it by the caller.
-// `labelledby` names a visible label instead of `label`: hovering or pressing it shows the thumb's own states.
-// Hovered, the thumb greys a little; pressed, it darkens further (nothing scales). It reports every move (v-model) and the value it was let go at (`commit`), so a caller can save once per drag.
-// `range` gives two thumbs (a start and an end, `thumbLabels` naming each), the model then a pair; they never cross.
+// The app's slider: a thin track with an accent fill up to a round white thumb. The value is shown beside it by the
+// caller. `labelledby` names a visible label instead of `label`: hovering or pressing it shows the thumb's own
+// states. Hovered, the thumb has a soft accent halo; pressed, a stronger one (nothing scales). It reports every move
+// (v-model) and the value it was let go at (`commit`), so a caller can save once per drag. `range` gives two thumbs
+// (a start and an end, `thumbLabels` naming each), the model then a pair; they never cross.
 //
 // A slider that cannot be changed says why (`disabledReason`): its thumb stays focusable with `aria-disabled`, shows
-// the reason in the shared tooltip on hover and keyboard focus, and ignores drags and keys. Only the knob fades, so
-// the focus ring keeps its full contrast.
+// the reason in the shared tooltip on hover and keyboard focus, and ignores drags and keys. Its fill and
+// thumb go grey, and the focus ring keeps its full contrast.
 import { SliderRange, SliderRoot, SliderThumb, SliderTrack } from 'reka-ui';
 import { computed } from 'vue';
 import { vLabelState } from './labels';
@@ -81,7 +82,7 @@ const THUMB =
     @value-commit="onCommit"
   >
     <SliderTrack class="relative h-1 grow rounded-full bg-track">
-      <SliderRange :class="['absolute h-full rounded-full', locked ? 'bg-control' : 'bg-fill']" />
+      <SliderRange :class="['absolute h-full rounded-full', locked ? 'bg-control' : 'bg-primary']" />
     </SliderTrack>
     <template v-if="props.disabledReason">
       <WTooltip v-for="(_, k) in values" :key="k" :text="props.disabledReason" as-child>
@@ -92,7 +93,7 @@ const THUMB =
           aria-disabled="true"
           :class="THUMB"
         >
-          <span class="block size-4 rounded-full bg-thumb opacity-60 shadow-thumb" />
+          <span class="block size-4 rounded-full bg-knob shadow-thumb-off" />
         </SliderThumb>
       </WTooltip>
     </template>
@@ -107,7 +108,7 @@ const THUMB =
         :class="THUMB"
       >
         <span
-          class="block size-4 rounded-full bg-thumb shadow-thumb group-hov:bg-thumb-hover group-press:bg-thumb-press"
+          class="block size-4 rounded-full bg-knob shadow-thumb group-hov:shadow-thumb-hover group-press:shadow-thumb-press"
         />
       </SliderThumb>
     </template>

@@ -172,8 +172,8 @@ describe('MemoryCard', () => {
     expect(link.attributes('aria-label')).toBe("AI sessions' memory today: now 1 GB, peak 3 GB at 09:01");
     expect(card.get('h2').text()).toBe('Memory');
     expect(card.get('[data-memory-card-chart] svg').attributes('aria-hidden')).toBe('true');
-    const frame = card.get('.border-divider-strong');
-    expect(frame.classes()).toEqual(expect.arrayContaining(['hov:bg-row-hover', 'press:bg-row-press', 'border']));
+    const frame = card.get('.card');
+    expect(link.classes()).toEqual(expect.arrayContaining(['hov:bg-row-hover', 'press:bg-row-press']));
     expect(link.element.parentElement).toBe(frame.element);
     expect(link.classes()).toEqual(
       expect.arrayContaining(['-inset-px', 'focus-visible:outline-offset-2', 'focus-visible:outline-indicator']),

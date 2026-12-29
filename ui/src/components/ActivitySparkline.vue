@@ -1,37 +1,50 @@
 <script setup lang="ts">
-// "Last 2 hours, then now": one solid step line of how many sessions were working every 5 minutes, with a light
-// wash under it and amber dots where a session started waiting for you. No chart library.
+// The last 2 hours as a small area chart in the current text colour (the account's): a step line of how many sessions
+// were working every 5 minutes, a light wash under it, and amber dots where a session started waiting for you. It
+// stretches to its box; its lines keep their width and its dots stay round. The words are in its tooltip. No chart
+// library.
 import { computed } from 'vue';
 import { SPARK, sparkPaths, type Point } from '../sessions';
+import WTooltip from './WTooltip.vue';
 
 const props = defineProps<{ points: Point[]; most: number; name: string }>();
 const paths = computed(() => sparkPaths(props.points, props.most, props.name));
 </script>
 
 <template>
-  <svg
-    :viewBox="`0 0 ${SPARK.width} ${SPARK.height}`"
-    role="img"
-    :aria-label="paths.label"
-    class="block h-7 w-sparkline shrink-0 overflow-visible"
-  >
-    <title>{{ paths.label }}</title>
-    <path :d="paths.area" class="fill-act-working stroke-none" fill-opacity="0.1" />
-    <path
-      :d="paths.line"
-      class="fill-none stroke-act-working"
-      stroke-width="1.5"
-      stroke-linejoin="round"
-      stroke-linecap="round"
-    />
-    <circle
-      v-for="(d, i) in paths.dots"
-      :key="i"
-      :cx="d.x"
-      :cy="d.y"
-      r="2.5"
-      class="fill-attn-icon stroke-panel"
-      stroke-width="1.5"
-    />
-  </svg>
+  <WTooltip :text="paths.label" as-child>
+    <svg
+      :viewBox="`0 0 ${SPARK.width} ${SPARK.height}`"
+      preserveAspectRatio="none"
+      role="img"
+      :aria-label="paths.label"
+      class="block h-9 w-full overflow-visible"
+    >
+      <path :d="paths.area" class="fill-current stroke-none" fill-opacity="0.12" />
+      <path
+        :d="paths.line"
+        class="fill-none stroke-current"
+        stroke-width="1.5"
+        stroke-linejoin="round"
+        vector-effect="non-scaling-stroke"
+      />
+      <!-- Dots as round line ends, so stretching the chart does not flatten them: the card's colour, then amber. -->
+      <g v-for="(d, i) in paths.dots" :key="i" data-waited>
+        <path
+          :d="`M${d.x} ${d.y}h0`"
+          class="stroke-panel"
+          stroke-width="9"
+          stroke-linecap="round"
+          vector-effect="non-scaling-stroke"
+        />
+        <path
+          :d="`M${d.x} ${d.y}h0`"
+          class="stroke-attn-icon"
+          stroke-width="6"
+          stroke-linecap="round"
+          vector-effect="non-scaling-stroke"
+        />
+      </g>
+    </svg>
+  </WTooltip>
 </template>

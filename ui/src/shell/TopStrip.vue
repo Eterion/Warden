@@ -1,17 +1,20 @@
 <script setup lang="ts">
-// The thin top strip. The status bar names the account that gets the work now and why ("Work goes to Claude 2: its week
-// resets in 15 h"), or, in amber, a limit reset to use first. On hover and focus: the whole item (a narrow window cuts
-// it), Warden's order of the accounts, and what main keeps for the user and why.
-// Then "Usage read N min ago", which reads usage again on click. In the desktop app the strip also moves the window
-// (there is no classic title bar) and ends with the window's own controls, Close in red on hover.
-import { CloudOff, Copy, Hourglass, Minus, RefreshCw, Square, X } from '@lucide/vue';
+// The thin top strip. It starts with the button that collapses the sidebar (Ctrl+B). The status bar names the account
+// that gets the work now and why ("Work goes to Claude 2: its week resets in 15 h"), or, in amber, a limit reset to use
+// first. On hover and focus: the whole item (a narrow window cuts it), Warden's order of the accounts, and what main
+// keeps for the user and why. Then "Usage read N min ago", which reads usage again on click. In the desktop app the
+// strip also moves the window (there is no classic title bar) and ends with the window's own controls, Close in red on
+// hover.
+import { CloudOff, Copy, Hourglass, Minus, PanelLeft, RefreshCw, Square, X } from '@lucide/vue';
 import { computed } from 'vue';
-import ProviderMark from '../components/ProviderMark.vue';
+import AccountIcon from '../components/AccountIcon.vue';
 import WButton from '../components/WButton.vue';
+import WIconButton from '../components/WIconButton.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { closeWindow, desktop, minimize, toggleMaximize } from '../desktop';
 import { ago, workGoesTo } from '../format';
 import { refreshUsage, store } from '../store';
+import { collapsed, toggleSidebar } from './sidebar';
 
 const read = computed(() => {
   const at = store.state?.lastRead;
@@ -22,17 +25,28 @@ const work = computed(() => (store.state ? workGoesTo(store.state, store.now) : 
 
 const caption =
   'inline-flex w-11.5 cursor-default items-center justify-center text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator';
-const control = `${caption} hov:bg-active press:bg-press`;
+const control = `${caption} hov:bg-chip-off press:bg-press`;
 // Close turns Windows red with a white X on hover, a darker red when pressed, as in any Windows program.
 const closeControl = 'hov:bg-close-hover hov:text-on-close press:bg-close-press press:text-on-close';
 </script>
 
 <template>
   <header
-    class="flex h-12 shrink-0 items-center gap-3 pl-2"
+    class="flex h-12 shrink-0 items-center gap-2 pl-4"
     :data-tauri-drag-region="desktop.inApp ? 'deep' : undefined"
   >
-    <div role="status" class="flex min-w-0 flex-auto items-center gap-1.5 text-12 text-secondary">
+    <WIconButton
+      size="sm"
+      :icon="PanelLeft"
+      :label="collapsed ? 'Expand the sidebar' : 'Collapse the sidebar'"
+      :tip="`${collapsed ? 'Expand' : 'Collapse'} the sidebar (Ctrl+B)`"
+      :aria-expanded="!collapsed"
+      aria-controls="sidebar"
+      aria-keyshortcuts="Control+B"
+      data-sidebar-toggle
+      @click="toggleSidebar"
+    />
+    <div role="status" class="flex min-w-0 flex-auto items-center gap-1.5 text-13 text-secondary">
       <template v-if="!store.connected">
         <CloudOff class="size-3.5 text-attn-icon" aria-hidden="true" />
         <span class="text-attn">Warden is not reachable. Showing the last state it sent.</span>
@@ -40,12 +54,12 @@ const closeControl = 'hov:bg-close-hover hov:text-on-close press:bg-close-press 
       <WTooltip
         v-else-if="work"
         :text="work.tooltip"
-        :class="['inline-flex min-w-0 items-center gap-1.5', work.attn ? 'text-attn' : '']"
+        :class="['inline-flex min-w-0 items-center gap-1.5 px-1', work.attn ? 'text-attn' : '']"
         data-work
       >
         <Hourglass v-if="work.attn" class="size-3.5 shrink-0 text-attn-icon" aria-hidden="true" />
         <span class="shrink-0 whitespace-nowrap">{{ `${work.lead} ` }}</span>
-        <ProviderMark :provider="work.account.provider" size="xs" />
+        <AccountIcon :account="work.account" />
         <!-- One flex item, so the text after the name stays with it when read out. -->
         <span class="min-w-0 truncate"
           ><span :class="['font-medium', work.attn ? '' : 'text-text']">{{ work.account.label }}</span

@@ -7,12 +7,16 @@
 // (checks/fixtures/ui-state.ts), so no real account is read. `?desktop` pages run where the desktop window runs them
 // (at http://warden.localhost with its API there too, under the window's policy), passed on to the same preview server. Any
 // request the policy blocks fails the check.
+//
+// The states are shared out among a few workers, each with a preview server and a browser context of its own. ONLY=a,b
+// checks just those states, and SIZE=1772x1100 sets their window's size.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { build, preview, type Plugin } from 'vite';
 import {
   candidates,
@@ -84,7 +88,8 @@ type Fixture =
   | 'news'
   | 'newsPlain'
   | 'newsNone'
-  | 'newsChecking';
+  | 'newsChecking'
+  | 'accentOrange';
 
 /** What to do on a page once it is ready, to reach a state such as a menu's modal (Playwright selectors). */
 /** `hover` rests the pointer on an element; `press` also holds the button down on it, until the page is checked. */
@@ -131,6 +136,22 @@ export const PAGES: {
   /** A window size other than the usual 1280 × 800 (first-run setup at the window's smallest). */
   viewport?: { width: number; height: number };
 }[] = [
+  {
+    // The whole app in the orange accent: its buttons and switches, and apart from amber.
+    name: 'overview-accent-orange',
+    path: '/',
+    fixture: 'accentOrange',
+    ready: 'main [role=table]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    // An accent picked: the check moves, the tooltip names the swatch under the pointer.
+    name: 'settings-accent',
+    path: '/#/settings/appearance',
+    fixture: 'accentOrange',
+    ready: '[data-swatch=orange][aria-checked=true]',
+    steps: [{ hover: '[data-swatch=teal]' }, { waitFor: '[role=tooltip]:has-text("Teal")' }],
+  },
   {
     name: 'settings-main-signed-out',
     path: '/#/settings/accounts',
@@ -212,7 +233,7 @@ export const PAGES: {
       {
         clickKeepingPosition: 'nav[aria-label=Main] a[href="#/memory"]',
         target: 'section[aria-labelledby=accounts-heading]',
-        nextTarget: '[data-figure=now]',
+        nextTarget: '[data-day-strip]',
       },
       { waitFor: '[data-memory-chart]' },
     ],
@@ -243,7 +264,8 @@ export const PAGES: {
       {
         clickKeepingPosition: 'button[aria-label="Previous day"]',
         target: 'button[aria-label="Previous day"]',
-        nextTarget: 'header:has(button[aria-label="Next day"]:not([aria-disabled])) button[aria-label="Previous day"]',
+        nextTarget:
+          '[data-day-strip]:has(button[aria-label="Next day"]:not([aria-disabled])) button[aria-label="Previous day"]',
       },
       { waitFor: 'text=Share at peak' },
       { waitFor: '[data-memory-chart]' },
@@ -318,26 +340,35 @@ export const PAGES: {
     ready: '[data-memory-none]',
   },
   {
-    // The day's calendar open: the recorded days marked, the day shown filled, today ringed, later days disabled.
-    // (A recorded dot that is shown: in the month's first days the grid's leading days of the month before are hidden.)
-    name: 'memory-calendar',
+    // The days from the keyboard: one tab stop, Home to the first; a day without recordings says so in its tooltip.
+    name: 'memory-day-tooltip',
     path: '/#/memory',
     fixture: 'memory',
-    ready: '[data-memory-chart]',
-    steps: [{ click: '[data-day-picker]' }, { waitFor: '[data-calendar] [data-recorded]:visible' }],
+    ready: '[data-day-strip] [data-value][aria-disabled]',
+    steps: [
+      { focus: '[data-day-strip] [data-value][tabindex="0"]' },
+      { key: 'Home' },
+      { waitFor: '[role=tooltip]:has-text("Nothing was recorded on this day.")' },
+    ],
   },
   {
-    // The calendar on a past day: that day filled, today with its plain ring.
-    name: 'memory-calendar-past-day',
+    // A day picked in the strip: that day filled, today with its line.
+    name: 'memory-day-picked',
     path: '/#/memory',
     fixture: 'memory',
     ready: '[data-memory-chart]',
     steps: [
-      { click: 'button[aria-label="Previous day"]' },
+      { click: '[data-day-strip] [data-value]:not([aria-disabled]):not([aria-pressed=true]) >> nth=0' },
       { waitFor: 'text=Share at peak' },
-      { click: '[data-day-picker]' },
-      { waitFor: '[data-calendar] [data-recorded]:visible' },
+      { waitFor: '[data-day-strip] [aria-pressed=true]:not([aria-current])' },
     ],
+  },
+  {
+    name: 'memory-sidebar-collapsed',
+    path: '/#/memory',
+    fixture: 'memory',
+    ready: '[data-memory-chart]',
+    steps: [{ key: 'Control+b' }, { waitFor: 'aside[data-collapsed]' }],
   },
   {
     // The computer above 90% in use: its number, share and meter in amber.
@@ -500,21 +531,21 @@ export const PAGES: {
     name: 'overview-codex-weekly-reset',
     path: '/',
     fixture: 'codexWeeklyReset',
-    ready: '[role=cell]:has-text("No 5-hour limit") >> text="Weekly limit has reset"',
+    ready: '[data-limit=five]:has-text("No 5-hour limit") >> text="Weekly limit has reset"',
   },
   {
     name: 'overview-sessions-tree',
     path: '/',
     fixture: 'tree',
-    ready: '[aria-labelledby=sessions-heading] >> text=Started by',
+    ready: '[aria-labelledby=now-heading] >> text=Started by',
   },
   {
-    // The window at its smallest: the sessions table runs below the panel's bottom edge, its screen-reader-only text
+    // The window at its smallest: the Now list runs below the panel's bottom edge, its screen-reader-only text
     // with it, and the page itself still does not scroll.
     name: 'overview-sessions-tree-small',
     path: '/',
     fixture: 'tree',
-    ready: '[aria-labelledby=sessions-heading] >> text=Started by',
+    ready: '[aria-labelledby=now-heading] >> text=Started by',
     viewport: { width: 800, height: 560 },
   },
   {
@@ -522,57 +553,54 @@ export const PAGES: {
     name: 'overview-narrow-browser',
     path: '/',
     fixture: 'tree',
-    ready: '[aria-labelledby=sessions-heading] >> text=Started by',
+    ready: '[aria-labelledby=now-heading] >> text=Started by',
     viewport: { width: 640, height: 560 },
   },
   {
     name: 'overview-sessions-tree-filtered',
     path: '/',
     fixture: 'tree',
-    ready: '[aria-labelledby=sessions-heading] >> text=Started by',
-    steps: [{ click: 'button[role=checkbox][aria-label$="of Second"]' }, { waitFor: 'text=Show all' }],
+    ready: '[aria-labelledby=now-heading] >> text=Started by',
+    steps: [{ click: '[data-account-card]:has(button[aria-label$="of Second"])' }, { waitFor: 'text=Show all' }],
   },
   {
     // Codex checked: its waiting session sits under the main session that started it, which shows faded.
     name: 'overview-sessions-tree-faded',
     path: '/',
     fixture: 'tree',
-    ready: '[aria-labelledby=sessions-heading] >> text=Started by',
-    steps: [{ click: 'button[role=checkbox][aria-label$="of Codex"]' }, { waitFor: 'text=Show all' }],
+    ready: '[aria-labelledby=now-heading] >> text=Started by',
+    steps: [{ click: '[data-account-card]:has(button[aria-label$="of Codex"])' }, { waitFor: 'text=Show all' }],
   },
   {
     // A Doing now the column cuts short, focused from the keyboard: the whole text in the shared tooltip.
     name: 'overview-sessions-doing-tooltip',
     path: '/',
     fixture: 'longDoing',
-    ready: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]',
-    steps: [
-      { focus: '[aria-labelledby=sessions-heading] button[data-doing="claude:s2"]' },
-      { waitFor: '[role=tooltip]' },
-    ],
+    ready: '[data-now-row=s2]',
+    steps: [{ focus: '[data-now-row=s2] [data-session-name]' }, { waitFor: '[role=tooltip]' }],
   },
   {
-    // Ended and not-known sessions hidden (the small switch off): Codex's ended session stays as the faded parent of a
+    // Ended and not-known sessions folded away: Codex's ended session stays as the faded parent of a
     // shown session on Second.
     name: 'overview-sessions-quiet-hidden',
     path: '/',
     fixture: 'quietHidden',
-    ready: '[data-quiet-toggle] [role=switch][aria-checked=false]',
+    ready: '[data-now=quiet] button[aria-expanded=false]',
   },
   {
-    // The small switch, on, hovered through its label, then pressed through it (the switch shows it as its own).
+    // The heading that folds them, hovered, then pressed.
     name: 'overview-sessions-quiet-hover',
     path: '/',
     fixture: 'normal',
-    ready: '[data-quiet-toggle] [role=switch][aria-checked=true]',
-    steps: [{ hover: '[data-quiet-toggle] label' }],
+    ready: '[data-now=quiet] button[aria-expanded=true]',
+    steps: [{ hover: '[data-now=quiet] button[data-band]' }],
   },
   {
     name: 'overview-sessions-quiet-press',
     path: '/',
     fixture: 'normal',
-    ready: '[data-quiet-toggle] [role=switch][aria-checked=true]',
-    steps: [{ press: '[data-quiet-toggle] label' }, { waitFor: '[data-quiet-toggle] [role=switch][data-label-press]' }],
+    ready: '[data-now=quiet] button[aria-expanded=true]',
+    steps: [{ press: '[data-now=quiet] button[data-band]' }],
   },
   {
     name: 'overview-resets',
@@ -586,16 +614,12 @@ export const PAGES: {
     viewport: { width: 1600, height: 900 },
   },
   {
-    // The resets filter open: each account with a reset, and only each one's soonest.
+    // The resets' chips: each account with a reset, and only each one's soonest; one under the pointer.
     name: 'overview-resets-filter',
     path: '/',
     fixture: 'resets',
     ready: '[aria-labelledby=resets-heading] [data-expires-soon]',
-    steps: [
-      { click: '[aria-label="Filter limit resets"]' },
-      { waitFor: '[aria-labelledby=resets-heading] [role=menuitemcheckbox]' },
-      { hover: '[role=menuitemcheckbox] >> text=Only the soonest per account' },
-    ],
+    steps: [{ hover: '[data-reset-filter] button >> nth=0' }],
     viewport: { width: 1600, height: 900 },
   },
   {
@@ -750,13 +774,13 @@ export const PAGES: {
     ready: 'main [role=table]',
     steps: [
       {
-        clickKeepingPosition: 'button[role=checkbox][aria-label$="of Second"]',
-        target: '[role=table][aria-labelledby=sessions-heading]',
+        clickKeepingPosition: '[data-account-card]:has(button[aria-label$="of Second"])',
+        target: 'section[aria-labelledby=now-heading]',
       },
       { waitFor: 'text=Show all' },
-      { clickKeepingPosition: 'text=Show all', target: '[role=table][aria-labelledby=sessions-heading]' },
+      { clickKeepingPosition: 'text=Show all', target: 'section[aria-labelledby=now-heading]' },
       { waitGone: 'text=Show all' },
-      { click: 'button[role=checkbox][aria-label$="of Second"]' },
+      { click: '[data-account-card]:has(button[aria-label$="of Second"])' },
       { waitFor: 'text=Show all' },
     ],
   },
@@ -905,19 +929,16 @@ export const PAGES: {
     ],
   },
   {
-    name: 'settings-rename-account',
+    name: 'settings-edit-account',
     path: '/#/settings/accounts',
     fixture: 'normal',
     ready: '[aria-label=Accounts] [role=row]',
     steps: [
       {
-        click: 'button[aria-label="More options for Second"]',
+        click: 'button[aria-label="Edit Second"]',
       },
       {
-        click: '[role=menuitem]:has-text("Rename")',
-      },
-      {
-        waitFor: '#rename-name',
+        waitFor: '#edit-name',
       },
     ],
   },
@@ -928,27 +949,10 @@ export const PAGES: {
     ready: '[aria-label=Accounts] [role=row]',
     steps: [
       {
-        click: 'button[aria-label="More options for Second"]',
-      },
-      {
-        click: '[role=menuitem]:has-text("Remove")',
+        click: 'button[aria-label="Remove Second"]',
       },
       {
         waitFor: 'text=Remove Second?',
-      },
-    ],
-  },
-  {
-    name: 'settings-accounts-menu',
-    path: '/#/settings/accounts',
-    fixture: 'normal',
-    ready: '[aria-label=Accounts] [role=row]',
-    steps: [
-      {
-        click: 'button[aria-label="More options for Second"]',
-      },
-      {
-        waitFor: '[role=menuitem]',
       },
     ],
   },
@@ -986,87 +990,73 @@ export const PAGES: {
     ready: 'main [role=table]',
   },
   {
-    name: 'desktop-app-menu',
+    // Settings from the keyboard, then Escape: focus goes in, and back to the button that opened it.
+    name: 'desktop-settings-keyboard-closed',
     path: '/?desktop',
     fixture: 'desktop',
     ready: 'main [role=table]',
     steps: [
-      {
-        click: '[aria-label="Warden menu"]',
-      },
-      {
-        waitFor: '[role=menu] [role=group] >> text="Settings"',
-      },
-    ],
-  },
-  {
-    // The same menu opened from the keyboard: its first item, App, has focus and shows the focus outline.
-    name: 'desktop-app-menu-keyboard',
-    path: '/?desktop',
-    fixture: 'desktop',
-    ready: 'main [role=table]',
-    steps: [
-      { focus: '[aria-label="Warden menu"]' },
-      { key: 'Enter' },
-      { waitFor: '[role=menu] [role=group] >> text="Settings"' },
-      { waitFor: '[role=menuitem]:focus-visible >> text="App"' },
-    ],
-  },
-  {
-    // App chosen from the menu with the keyboard: Settings opens once the menu has closed, focus inside it
-    // (with the menu's closing animation, which the unit tests do not have).
-    name: 'desktop-app-menu-app',
-    path: '/?desktop',
-    fixture: 'desktop',
-    ready: 'main [role=table]',
-    steps: [
-      { focus: '[aria-label="Warden menu"]' },
-      { key: 'Enter' },
-      { waitFor: '[role=menuitem]:focus-visible' },
+      { focus: 'aside button:has-text("Settings")' },
       { key: 'Enter' },
       { waitFor: '[role=dialog] h2 >> text="App"' },
       { focused: ':is([role=dialog], [role=dialog] *)' },
-      // Still there once the menu has gone: nothing took focus back from Settings.
-      { waitGone: '[role=menu]' },
-      { focused: ':is([role=dialog], [role=dialog] *)' },
-    ],
-  },
-  {
-    name: 'desktop-app-menu-appearance',
-    path: '/?desktop',
-    fixture: 'desktop',
-    ready: 'main [role=table]',
-    steps: [
-      { focus: '[aria-label="Warden menu"]' },
-      { key: 'Enter' },
-      { waitFor: '[role=menuitem]:focus-visible >> text="App"' },
-      { key: 'ArrowDown' },
-      { key: 'Enter' },
-      { waitFor: '[role=dialog] h2 >> text="Appearance"' },
-      { focused: ':is([role=dialog], [role=dialog] *)' },
-    ],
-  },
-  {
-    // Accounts chosen the same way, then Escape: focus is back on the menu's button (the item it came from is gone).
-    name: 'desktop-app-menu-accounts-closed',
-    path: '/?desktop',
-    fixture: 'desktop',
-    ready: 'main [role=table]',
-    steps: [
-      { focus: '[aria-label="Warden menu"]' },
-      { key: 'Enter' },
-      { waitFor: '[role=menuitem]:focus-visible' },
-      { key: 'ArrowDown' },
-      { key: 'ArrowDown' },
-      { key: 'Enter' },
-      { waitFor: '[role=dialog] h2 >> text=Accounts' },
-      { focused: ':is([role=dialog], [role=dialog] *)' },
-      { waitGone: '[role=menu]' },
-      { focused: ':is([role=dialog], [role=dialog] *)' },
       { key: 'Escape' },
       { waitGone: '[role=dialog]' },
-      { focused: '[aria-label="Warden menu"]' },
+      { focused: 'aside button' },
     ],
+  },
+  {
+    // The last row of Settings, App.
+    name: 'desktop-settings-quit',
+    path: '/?desktop#/settings/app',
+    fixture: 'desktop',
+    ready: '[data-quit]',
+    steps: [{ focus: '[data-quit]' }],
+    viewport: { width: 800, height: 600 },
+  },
+  {
+    // Collapsed by its button: the icons, the accounts' tiles, News' count.
+    name: 'overview-sidebar-collapsed',
+    path: '/?desktop',
+    fixture: 'desktop',
+    ready: 'main [role=table]',
+    steps: [
+      { click: '[data-sidebar-toggle]' },
+      { waitFor: 'aside[data-collapsed]' },
+      { focused: '[data-sidebar-toggle][aria-expanded=false]' },
+    ],
+  },
+  {
+    // An account in the collapsed sidebar, named in the tooltip beside it.
+    name: 'sidebar-collapsed-account',
+    path: '/',
+    fixture: 'normal',
+    ready: 'main [role=table]',
+    steps: [
+      { key: 'Control+b' },
+      { waitFor: 'aside[data-collapsed]' },
+      { focus: '[data-collapsed-account] >> nth=0' },
+      { waitFor: '[role=tooltip]' },
+    ],
+  },
+  {
+    name: 'sidebar-collapsed-update',
+    path: '/?desktop',
+    fixture: 'desktopUpdate',
+    ready: 'main [role=table]',
+    steps: [
+      { key: 'Control+b' },
+      { waitFor: 'aside[data-collapsed]' },
+      { focus: 'aside button[aria-label="Install and restart, Warden 0.2.0"]' },
+      { waitFor: '[role=tooltip]' },
+    ],
+  },
+  {
+    name: 'sidebar-collapsed-downloading',
+    path: '/?desktop',
+    fixture: 'desktopDownloading',
+    ready: '[role=progressbar]',
+    steps: [{ key: 'Control+b' }, { waitFor: 'aside[data-collapsed] [role=progressbar]' }],
   },
   {
     name: 'desktop-close-hovered',
@@ -1177,6 +1167,12 @@ export const PAGES: {
  * and every other call answers nothing.
  */
 function fakeTauri(): void {
+  // What a page keeps in its window (the sidebar collapsed) does not carry over to the next state.
+  try {
+    localStorage.clear();
+  } catch {
+    // about:blank has none.
+  }
   if (!new URLSearchParams(location.search).has('desktop')) return;
   let next = 1;
   Object.assign(globalThis, {
@@ -1280,6 +1276,7 @@ function fakeApi(current: () => Fixture): Plugin {
                         ? resetSuggestedState(now)
                         : normalState(now);
         if (fixture === 'hooksOff') state.hooksOff = true;
+        if (fixture === 'accentOrange') state.settings.accent = 'orange';
         if (fixture.startsWith('news')) state.desktop = { startWithWindows: true };
         if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
         if (fixture === 'newsChecking') state.news.checking = true;
@@ -1431,10 +1428,21 @@ function fakeApi(current: () => Fixture): Plugin {
   };
 }
 
-async function main(): Promise<void> {
+/** The states ONLY names, at SIZE when that is set; else those `--base` affects; else all of them. */
+function selected(): typeof PAGES {
+  const only = process.env.ONLY?.split(',');
+  const size = process.env.SIZE?.split('x').map(Number);
+  if (only) {
+    const pages = PAGES.filter((p) => only.includes(p.name));
+    return size ? pages.map((p) => ({ ...p, viewport: { width: size[0]!, height: size[1]! } })) : pages;
+  }
   const baseIndex = process.argv.indexOf('--base');
-  const pages =
-    baseIndex < 0 ? PAGES : affectedPages(PAGES, changedFiles(process.argv[baseIndex + 1] ?? 'master', true).files);
+  if (baseIndex < 0) return PAGES;
+  return affectedPages(PAGES, changedFiles(process.argv[baseIndex + 1] ?? 'master', true).files);
+}
+
+async function main(): Promise<void> {
+  const pages = selected();
   console.log(
     `a11y: selected ${pages.length}/${PAGES.length} states: ${pages.map((p) => p.name).join(', ') || '(none)'}`,
   );
@@ -1444,6 +1452,31 @@ async function main(): Promise<void> {
   mkdirSync(shots, { recursive: true });
 
   await build({ root: uiRoot, logLevel: 'warn' });
+  const browser = await chromium.launch({ channel: 'msedge' });
+  // Each worker takes the next state until none is left, light and dark of one state being two jobs.
+  const jobs = THEMES.flatMap((theme) => pages.map((p) => ({ theme, p })));
+  const workers = Math.min(jobs.length, Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2))));
+  let failures = 0;
+  try {
+    const counts = await Promise.all(Array.from({ length: workers }, () => checkStates(browser, shots, jobs)));
+    failures = counts.reduce((sum, n) => sum + n, 0);
+  } finally {
+    await browser.close();
+  }
+  console.log(
+    `a11y: ${pages.length} page(s) x ${THEMES.length} themes, ${failures} violation(s); screenshots in artifacts/screenshots/`,
+  );
+  if (failures) process.exitCode = 1;
+}
+
+interface Job {
+  theme: (typeof THEMES)[number];
+  p: (typeof PAGES)[number];
+}
+
+/** One worker: its own preview server (each answers one state at a time) and pages. Answers how many failures. */
+async function checkStates(browser: Browser, shots: string, jobs: Job[]): Promise<number> {
+  const uiRoot = join(ROOT, 'ui');
   const axeSource = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
   let fixture: Fixture = 'normal';
   const server = await preview({
@@ -1456,10 +1489,9 @@ async function main(): Promise<void> {
   if (!base) throw new Error('vite preview did not report its address');
   const windowCsp = desktopCsp();
 
-  const browser = await chromium.launch({ channel: 'msedge' });
   let failures = 0;
   try {
-    for (const theme of THEMES) {
+    const open = async (theme: Job['theme']) => {
       const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: theme });
       // The desktop window's page and API, passed on to the preview server with the window's own policy.
       await context.route(`${DESKTOP_ORIGIN}/**`, async (route) => {
@@ -1480,14 +1512,24 @@ async function main(): Promise<void> {
       });
       const page = await context.newPage();
       await page.addInitScript(fakeTauri);
-      let blocked: string[] = [];
       page.on('console', (m) => {
         if (/Content Security Policy/i.test(m.text())) blocked.push(m.text());
       });
       // The printed address: the token becomes a cookie and leaves the address bar.
       await page.goto(new URL(`/?token=${TOKEN}`, base).href, { waitUntil: 'load' });
       if (new URL(page.url()).search !== '') throw new Error(`the token stayed in the address: ${page.url()}`);
-      for (const p of pages) {
+      return { context, page };
+    };
+    let blocked: string[] = [];
+    let at: { theme: Job['theme']; context: BrowserContext; page: Page } | undefined;
+    for (let job = jobs.shift(); job; job = jobs.shift()) {
+      const { theme, p } = job;
+      if (at?.theme !== theme) {
+        await at?.context.close();
+        at = { theme, ...(await open(theme)) };
+      }
+      const { page } = at;
+      try {
         fixture = p.fixture;
         blocked = [];
         await page.goto('about:blank');
@@ -1650,22 +1692,21 @@ async function main(): Promise<void> {
           failures++;
           console.error(`FAIL ${p.name} (${theme}): the Content-Security-Policy blocked something: ${text}`);
         }
-        // Let go and move the pointer off to the window's corner, so no hover or press carries to the next page.
-        await page.mouse.up();
-        await page.mouse.move(0, 0);
+      } catch (e) {
+        failures++;
+        console.error(`FAIL ${p.name} (${theme}): ${e instanceof Error ? e.message : String(e)}`);
       }
-      await context.close();
+      // Let go and move the pointer off to the window's corner, so no hover or press carries to the next page.
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
     }
+    await at?.context.close();
   } finally {
-    await browser.close();
     const http = server.httpServer;
     if ('closeAllConnections' in http) http.closeAllConnections();
     await new Promise<void>((resolve) => server.httpServer.close(() => resolve()));
   }
-  console.log(
-    `a11y: ${pages.length} page(s) x ${THEMES.length} themes, ${failures} violation(s); screenshots in artifacts/screenshots/`,
-  );
-  if (failures) process.exitCode = 1;
+  return failures;
 }
 
 if (import.meta.main) await main();

@@ -54,10 +54,10 @@ async function confirm(): Promise<void> {
     :blocking="busy"
     :return-to="props.returnTo"
   >
-    <form class="flex w-full max-w-120 flex-col gap-5 rounded-2xl bg-modal p-7 shadow-modal" @submit.prevent="confirm">
+    <form class="flex w-full max-w-120 flex-col gap-5 rounded-2xl bg-modal p-6 shadow-modal" @submit.prevent="confirm">
       <div class="flex flex-col gap-1">
-        <h2 class="text-18 font-semibold">Use a {{ name(shown) }} on {{ shown?.account.label }}?</h2>
-        <span class="text-14 text-tertiary">{{ resetEffect(shown?.title ?? '') }} This can't be undone.</span>
+        <h2 class="text-16 font-semibold">Use a {{ name(shown) }} on {{ shown?.account.label }}?</h2>
+        <span class="text-13 text-secondary">{{ resetEffect(shown?.title ?? '') }} This can't be undone.</span>
       </div>
       <p v-if="error" role="alert" class="text-13 font-medium text-attn" data-use-reset-error>{{ error }}</p>
       <div class="flex justify-end gap-2">

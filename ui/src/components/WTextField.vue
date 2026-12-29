@@ -12,11 +12,11 @@ const props = withDefaults(defineProps<{ kind?: 'text' | 'path' | 'search'; labe
 });
 
 const BASE =
-  'h-9 rounded-lg border border-control bg-modal text-text hov:border-secondary press:border-secondary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indicator disabled:opacity-55';
+  'h-8 rounded-lg border border-control bg-panel text-text hov:border-control-press press:border-control-press focus-visible:border-transparent focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-indicator disabled:opacity-55';
 const KIND = {
-  text: 'px-2.5 text-14 font-medium',
+  text: 'px-2.5 text-13 font-medium',
   path: 'px-2.5 font-mono text-12 placeholder:font-sans placeholder:text-tertiary',
-  search: 'w-full pr-2.5 pl-8 text-14 placeholder:text-tertiary',
+  search: 'w-full pr-2.5 pl-8 text-13 placeholder:text-tertiary',
 };
 </script>
 
@@ -24,7 +24,7 @@ const KIND = {
   <label v-if="props.kind === 'search'" :class="['relative block', $attrs.class]">
     <span class="sr-only">{{ props.label }}</span>
     <Search
-      class="pointer-events-none absolute top-1/2 left-2.5 size-3.75 -translate-y-1/2 text-icon"
+      class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-icon"
       aria-hidden="true"
     />
     <input

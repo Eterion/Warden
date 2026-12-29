@@ -128,7 +128,7 @@ function onKey(e: KeyboardEvent): void {
       v-if="guide && guideX !== null && !dismissed"
       aria-hidden="true"
       :class="[
-        'pointer-events-none absolute top-0 z-10 w-max rounded-md bg-primary px-2.5 py-1.5 text-12 text-on-primary shadow-modal',
+        'pointer-events-none absolute top-0 z-10 w-max rounded-lg bg-tip px-2.5 py-1.5 text-12 text-on-tip shadow-tip',
         tipLeft ? 'ml-3' : '-ml-3 -translate-x-full',
       ]"
       :style="{

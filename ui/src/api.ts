@@ -116,6 +116,9 @@ export interface Delegation {
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The app's accent: what can be acted on is drawn in it. */
+export type Accent = 'blue' | 'teal' | 'orange' | 'rose' | 'graphite';
+
 export type MemoryScale = 'sessions' | 'computer';
 
 export interface MemoryFilter {
@@ -128,6 +131,7 @@ export interface Settings {
   reserve: number;
   usageIntervalMin: number;
   theme: Theme;
+  accent: Accent;
   /** Desktop app: closing the window leaves Warden in the tray. */
   keepInTray: boolean;
   /** The user's usual work hours, or null: every hour counts. */

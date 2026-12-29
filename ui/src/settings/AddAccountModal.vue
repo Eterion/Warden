@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// Add a new account through its official sign-in, or an existing Warden folder.
+// Add a new account through its official sign-in, or an existing Warden folder. It takes the first colour of its
+// provider that no other account has.
 import { FolderOpen } from '@lucide/vue';
 import { RadioGroupRoot } from 'reka-ui';
 import { computed, ref, watch } from 'vue';
 import { api, type Candidate, type Provider } from '../api';
 import AppModal from '../components/AppModal.vue';
-import ProviderMark from '../components/ProviderMark.vue';
+import ProviderTile from '../components/ProviderTile.vue';
 import RadioCard from '../components/RadioCard.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import ToggleChip from '../components/ToggleChip.vue';
@@ -109,16 +110,16 @@ const providers = [
 <template>
   <AppModal v-model:open="open" title="Add account" :stacked="props.stacked">
     <form
-      class="flex max-h-full w-full max-w-115 flex-col gap-5 overflow-y-auto rounded-2xl bg-modal p-7 shadow-modal"
+      class="flex max-h-full w-full max-w-115 flex-col gap-5 overflow-y-auto rounded-2xl bg-modal p-6 shadow-modal"
       @submit.prevent="submit"
     >
       <div class="flex flex-col gap-1">
-        <h2 class="text-18 font-semibold">Add account</h2>
+        <h2 class="text-16 font-semibold">Add account</h2>
       </div>
 
       <RadioGroupRoot v-model="provider" aria-label="Provider" orientation="horizontal" class="grid grid-cols-2 gap-3">
         <RadioCard v-for="p in providers" :key="p.id" :value="p.id" :title="p.label" :text="p.text">
-          <template #icon><ProviderMark :provider="p.id" size="lg" /></template>
+          <template #icon><ProviderTile :provider="p.id" /></template>
         </RadioCard>
       </RadioGroupRoot>
 
@@ -132,14 +133,14 @@ const providers = [
         full
       />
 
-      <div class="flex flex-col border-t border-divider-strong">
-        <div class="flex items-center gap-3 border-b border-divider py-3">
-          <label for="add-name" class="w-16 shrink-0 text-14 text-tertiary">Name</label>
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center gap-3">
+          <label for="add-name" class="w-16 shrink-0 text-13 text-secondary">Name</label>
           <WTextField id="add-name" v-model="name" maxlength="60" class="min-w-0 flex-auto" />
         </div>
-        <div class="flex items-center gap-3 border-b border-divider py-3">
+        <div class="flex items-center gap-3">
           <template v-if="mode === 'existing'">
-            <label for="add-folder" class="w-16 shrink-0 text-14 text-tertiary">Folder</label>
+            <label for="add-folder" class="w-16 shrink-0 text-13 text-secondary">Folder</label>
             <div class="flex min-w-0 flex-auto gap-2">
               <WTextField
                 id="add-folder"
@@ -152,13 +153,13 @@ const providers = [
             </div>
           </template>
           <template v-else>
-            <span class="w-16 shrink-0 text-14 text-tertiary">Folder</span>
-            <span class="min-h-9 min-w-0 flex-auto content-center font-mono text-12 wrap-anywhere text-secondary">{{
+            <span class="w-16 shrink-0 text-13 text-secondary">Folder</span>
+            <span class="min-h-8 min-w-0 flex-auto content-center font-mono text-12 wrap-anywhere text-secondary">{{
               preview
             }}</span>
           </template>
         </div>
-        <div v-if="mode === 'existing' && suggestions.length" class="flex flex-col gap-2 pt-3">
+        <div v-if="mode === 'existing' && suggestions.length" class="flex flex-col gap-2 pt-1">
           <span id="found-label" class="text-13 text-tertiary">Signed-in folders Warden found</span>
           <div role="group" aria-labelledby="found-label" class="flex flex-wrap gap-2">
             <ToggleChip

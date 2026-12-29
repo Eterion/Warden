@@ -23,7 +23,7 @@ export const STATE_LABEL: Record<Shown, string> = {
   working: 'Working',
   waiting: 'Waiting for you',
   idle: 'Idle',
-  done: 'Done',
+  done: 'Ended',
   unknown: 'State not known, no status hook',
 };
 
@@ -35,7 +35,7 @@ export function sortSessions(list: Session[]): Session[] {
 }
 
 /**
- * A session's name as the table shows it: its own, else the end of its id (as the ID column shows it; Codex's ids are
+ * A session's name as the table shows it: its own, else the end of its id (as its tooltip shows it; Codex's ids are
  * time-ordered, so their starts repeat).
  */
 export function sessionName(s: { id: string; name: string | null }): string {
@@ -173,7 +173,7 @@ export function sparkPoints(bins: Bin[], now: number): Point[] {
   return out;
 }
 
-export const SPARK = { width: 100, height: 28, pad: 2 } as const;
+export const SPARK = { width: 100, height: 36, pad: 0 } as const;
 
 export interface SparkPaths {
   line: string;

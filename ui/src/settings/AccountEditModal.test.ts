@@ -17,7 +17,7 @@ const ALT = account({ id: 'a 1', label: 'Alt' });
 
 /** Opens the modal the way Settings does: closed first, then open. */
 async function openModal(
-  mode: 'rename' | 'remove',
+  mode: 'edit' | 'remove',
   answer?: () => ReturnType<typeof state> | { status: number; error: string },
 ) {
   store.state = state([ALT]);
@@ -46,13 +46,14 @@ async function openModal(
 }
 
 describe('AccountEditModal', () => {
-  it('renames: starts from the current name and saves the new one', async () => {
-    const { open, calls, submit } = await openModal('rename');
-    const input = document.getElementById('rename-name') as HTMLInputElement;
+  it('edits: starts from the current name and saves the new one', async () => {
+    const { open, calls, submit } = await openModal('edit');
+    const input = document.getElementById('edit-name') as HTMLInputElement;
     expect(input.value).toBe('Alt');
     expect(input.maxLength).toBe(60);
     input.value = 'Work';
     input.dispatchEvent(new Event('input'));
+    expect(calls).toEqual([]);
     await submit();
     expect(calls).toEqual([{ method: 'PATCH', path: '/api/accounts/a%201', body: { label: 'Work' } }]);
     expect(open.value).toBe(false);
@@ -69,7 +70,7 @@ describe('AccountEditModal', () => {
   });
 
   it("stays open with the server's sentence when it refuses", async () => {
-    const { open, submit } = await openModal('rename', () => ({ status: 400, error: 'A name is needed.' }));
+    const { open, submit } = await openModal('edit', () => ({ status: 400, error: 'A name is needed.' }));
     await submit();
     expect(document.querySelector('[role=alert]')?.textContent).toBe('A name is needed.');
     expect(open.value).toBe(true);

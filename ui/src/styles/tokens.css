@@ -23,137 +23,133 @@
  */
 
 @theme {
-  /* Colours: zinc neutrals, colour only for status, no accent colour. */
+  /* Colours: pure greys and three meanings. The accent (blue unless the user picks another) is what you can act on, and
+     green, amber and red are status. Only the providers' marks and the Memory chart have colours of their own. */
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  /* Window, panels and surfaces */
-  --color-win: light-dark(#f4f4f5, #18181b); /* window background, sidebar and top strip */
-  --color-panel: light-dark(#ffffff, #121214); /* content panel */
-  --color-modal: light-dark(#ffffff, #18181b); /* modal content */
-  --color-nav: light-dark(#f4f4f5, #121214); /* modal sidebar */
-  --color-panel-soft: light-dark(#fafafa, #121214);
-  --color-head-bg: light-dark(#fafafa, rgba(255, 255, 255, 0.03)); /* table header row */
-  --color-tag-bg: light-dark(#f4f4f5, rgba(255, 255, 255, 0.07));
-  --color-selected-bg: light-dark(rgba(9, 9, 11, 0.035), rgba(255, 255, 255, 0.04));
-  --color-active: light-dark(#ffffff, rgba(255, 255, 255, 0.08)); /* active sidebar item (design: `current`) */
-  --color-active-hover: light-dark(#fafafa, rgba(255, 255, 255, 0.11)); /* the current nav item, hovered */
-  --color-overlay: light-dark(rgba(9, 9, 11, 0.25), rgba(9, 9, 11, 0.6)); /* behind a modal */
-  --color-overlay2: light-dark(rgba(9, 9, 11, 0.2), rgba(9, 9, 11, 0.45)); /* behind a second modal */
+  /* Surfaces: one canvas for the whole window (sidebar, top strip, pages, Settings), cards on it, and small modals. */
+  --color-win: light-dark(#f7f7f7, #101010);
+  --color-panel: light-dark(#ffffff, #181818); /* cards */
+  --color-modal: light-dark(#ffffff, #1d1d1d); /* small modals */
+  --color-active: light-dark(#ffffff, #202020); /* the current nav item, raised off the canvas */
+  --color-active-hover: light-dark(#fbfbfb, #262626);
+  --color-overlay: light-dark(rgba(23, 23, 23, 0.28), rgba(0, 0, 0, 0.6)); /* behind a modal */
+  --color-overlay2: light-dark(rgba(23, 23, 23, 0.2), rgba(0, 0, 0, 0.5)); /* behind a second modal */
+  --color-tip: light-dark(#252525, #2e2e2e); /* tooltips */
+  --color-on-tip: light-dark(#ffffff, #ededed);
 
   /* Lines */
-  --color-ring: light-dark(rgba(9, 9, 11, 0.05), rgba(255, 255, 255, 0.1));
-  --color-ring-strong: light-dark(rgba(9, 9, 11, 0.1), rgba(255, 255, 255, 0.1));
-  --color-divider: light-dark(rgba(9, 9, 11, 0.05), rgba(255, 255, 255, 0.05));
-  --color-divider-strong: light-dark(rgba(9, 9, 11, 0.1), rgba(255, 255, 255, 0.1));
-  --color-outline-border: light-dark(rgba(9, 9, 11, 0.1), rgba(255, 255, 255, 0.15)); /* outline buttons */
+  --color-card-line: light-dark(rgba(23, 23, 23, 0.07), rgba(255, 255, 255, 0.07)); /* a card's edge */
+  --color-divider: light-dark(rgba(23, 23, 23, 0.05), rgba(255, 255, 255, 0.05)); /* hairlines inside a card */
+  --color-divider-strong: light-dark(rgba(23, 23, 23, 0.12), rgba(255, 255, 255, 0.12)); /* gridlines, tree lines */
+  --color-outline-border: light-dark(rgba(23, 23, 23, 0.12), rgba(255, 255, 255, 0.13)); /* outline buttons, chips */
 
   /* Text and icons */
-  --color-text: light-dark(#09090b, #fafafa);
-  --color-secondary: light-dark(#52525b, #a1a1aa);
-  --color-tertiary: light-dark(#71717a, #a1a1aa);
-  --color-icon: light-dark(#71717a, #a1a1aa);
-  --color-icon-faded: light-dark(#8a8a93, #71717a); /* icons of a faded sessions row */
-  --color-icon-hover: light-dark(#3f3f46, #d4d4d8); /* a bare icon button on hover; pressed, it takes the text colour */
+  --color-text: light-dark(#171717, #ededed);
+  --color-secondary: light-dark(#575757, #ababab);
+  --color-tertiary: light-dark(#6e6e6e, #8e8e8e);
+  --color-icon: light-dark(#6e6e6e, #8d8d8d);
+  --color-icon-faded: light-dark(#898989, #737373); /* icons of a faded sessions row */
+  --color-icon-hover: light-dark(#3d3d3d, #d0d0d0); /* a bare icon button on hover; pressed, it takes the text colour */
+
+  /* The accent: what you can act on. Filled (primary buttons, a switch that is on, a ticked box, a slider's fill), soft
+     (a chip that is on, the "Next in line" tag), and as text and icons (the current nav item, focus). These are blue's;
+     the other accents' own sets are under the theme, by <html data-accent>. */
+  --color-primary: light-dark(#2563eb, #2a6bf3);
+  --color-primary-hover: light-dark(#1d55d3, #2565ed);
+  --color-primary-press: light-dark(#1a49b5, #1f5fe7);
+  --color-on-primary: light-dark(#ffffff, #ffffff);
+  --color-accent-text: light-dark(#1a4fc4, #9fc0fe);
+  --color-accent-icon: light-dark(#2563eb, #79a7fe);
+  --color-accent-soft: light-dark(#eaf1ff, rgba(91, 146, 254, 0.15));
+  --color-accent-soft-hover: light-dark(#dde8ff, rgba(91, 146, 254, 0.21));
+  --color-accent-soft-press: light-dark(#cfdefe, rgba(91, 146, 254, 0.27));
+  --color-indicator: light-dark(#2563eb, #5b92fe);
+  /* The accents as Settings, Appearance offers them, each its own colour whichever is in force. */
+  --color-swatch-blue: light-dark(#2563eb, #5b92fe);
+  --color-swatch-teal: light-dark(#0f766e, #4ba39b);
+  --color-swatch-orange: light-dark(#bd3a08, #f2622f);
+  --color-swatch-rose: light-dark(#c81e5b, #f06788);
+  --color-swatch-graphite: light-dark(#424242, #bcbcbc);
+  --color-on-swatch: light-dark(#ffffff, #171717); /* the check in a chosen swatch */
 
   /* Controls */
-  --color-primary: light-dark(#18181b, #fafafa);
-  --color-on-primary: light-dark(#ffffff, #09090b);
-  --color-control: light-dark(#71717a, #71717a); /* outlines of switches, radios and checkboxes (3:1) */
-  --color-fill: light-dark(#18181b, #d4d4d8); /* slider and progress fill */
-  --color-track: light-dark(#e4e4e7, #27272a);
-  /* A track on the window background; also the working spinner's still ring, a decorative track, not an icon colour
-     that needs 3:1 (so it has no contrast pair of its own). */
-  --color-track-win: light-dark(#d4d4d8, #3f3f46);
-  --color-switch-on: light-dark(#18181b, #f4f4f5);
-  --color-switch-off-bg: light-dark(#ffffff, transparent);
-  --color-knob-on: light-dark(#ffffff, #09090b);
-  --color-knob-off: light-dark(#ffffff, #fafafa);
-  --color-thumb: light-dark(#ffffff, #fafafa); /* slider thumb */
-  --color-thumb-hover: light-dark(#f4f4f5, #e4e4e7); /* slider thumb, hovered */
-  --color-thumb-press: light-dark(#d4d4d8, #d4d4d8); /* slider thumb, pressed */
-  --color-control-press: light-dark(#3f3f46, #a1a1aa); /* knob and outline of a pressed switch that is off */
-  --color-indicator: light-dark(#09090b, #fafafa); /* outline of a selected card */
-  --color-chip-off: light-dark(#f4f4f5, #27272a);
-  --color-chip-off-text: light-dark(#3f3f46, #d4d4d8);
-  --color-chip-on: light-dark(#18181b, #fafafa);
-  --color-chip-on-text: light-dark(#ffffff, #09090b);
-  --color-seg-track: light-dark(#f4f4f5, #27272a); /* segmented control */
-  --color-seg-sel: light-dark(#ffffff, #52525b);
-  --color-seg-sel-text: light-dark(#09090b, #fafafa);
-  --color-seg-text: light-dark(#52525b, #a1a1aa);
-  --color-seg-sel-hover: light-dark(#fafafa, #5d5d66); /* the chosen segment, hovered */
+  --color-control: light-dark(#828282, #797979); /* edges of fields and boxes, and a switch's track when off (3:1) */
+  --color-control-press: light-dark(#626262, #8d8d8d); /* the same, hovered or pressed */
+  --color-knob: light-dark(#ffffff, #ffffff);
+  --color-track: light-dark(#eaeaea, #272727); /* usage bars and sliders on a card */
+  /* A track on the canvas; also the working spinner's still ring, a decorative track, not an icon colour that needs
+     3:1 (so it has no contrast pair of its own). */
+  --color-track-win: light-dark(#e4e4e4, #272727);
+  --color-chip-off: light-dark(rgba(23, 23, 23, 0.055), rgba(255, 255, 255, 0.07)); /* a quiet fill: tags, hover */
+  --color-chip-off-text: light-dark(#484848, #c5c5c5);
+  --color-seg-track: light-dark(#ebebeb, #262626); /* segmented control */
+  --color-seg-sel: light-dark(#ffffff, #404040);
 
-  /* Hover and pressed (the hov: and press: variants below). Neutral controls are lit with chip-off or active on
-     hover and press on pressing; press-strong is for what is already chip-off at rest. Filled controls (primary
-     buttons, chips and switches that are on) go a step lighter. Rows and cards take only a faint tint, so quiet text
-     on them keeps 4.5:1. */
-  --color-press: light-dark(#e4e4e7, #303035);
-  --color-press-strong: light-dark(#d4d4d8, #3f3f46);
-  --color-primary-hover: light-dark(#27272a, #e4e4e7);
-  --color-primary-press: light-dark(#3f3f46, #d4d4d8);
-  --color-row-hover: light-dark(rgba(9, 9, 11, 0.015), rgba(255, 255, 255, 0.025));
-  --color-row-press: light-dark(rgba(9, 9, 11, 0.03), rgba(255, 255, 255, 0.05));
-  /* A switched-off account's row (Settings, Accounts): a subtle grey, faint enough that quiet text keeps
+  /* Hover and pressed (the hov: and press: variants below): ink laid over whatever is under it, a step more when
+     pressed; filled controls go a step darker. Rows and cards take only a faint tint, so quiet text on them keeps
      4.5:1. */
-  --color-row-off: light-dark(#fafafa, rgba(255, 255, 255, 0.025));
-  --color-selected-hover: light-dark(rgba(9, 9, 11, 0.05), rgba(255, 255, 255, 0.065)); /* a checked row, hovered */
-  --color-selected-press: light-dark(rgba(9, 9, 11, 0.07), rgba(255, 255, 255, 0.09)); /* a checked row, pressed */
+  --color-press: light-dark(rgba(23, 23, 23, 0.09), rgba(255, 255, 255, 0.11));
+  --color-press-strong: light-dark(rgba(23, 23, 23, 0.14), rgba(255, 255, 255, 0.16));
+  --color-row-hover: light-dark(rgba(23, 23, 23, 0.018), rgba(255, 255, 255, 0.025));
+  --color-row-press: light-dark(rgba(23, 23, 23, 0.04), rgba(255, 255, 255, 0.045));
+  /* A switched-off account's row (Settings, Accounts): faint enough that quiet text keeps 4.5:1. */
+  --color-row-off: light-dark(rgba(23, 23, 23, 0.018), rgba(255, 255, 255, 0.02));
 
   /* The window's Close caption button: standard Windows red on hover, darker when pressed, with a white X. */
   --color-close-hover: light-dark(#c42b1c, #c42b1c);
   --color-close-press: light-dark(#a3241a, #a3241a);
   --color-on-close: light-dark(#ffffff, #ffffff);
 
-  /* Destructive actions (Remove), in menus. */
-  --color-danger: light-dark(#b91c1c, #f87171);
+  /* Destructive actions (Remove). */
+  --color-danger: light-dark(#bd2430, #ff8587);
 
-  /* Status: usage bars green below 50%, orange from 50%, red from 80% */
-  /* Green-700 and orange-700 in light mode keep 3:1 against their track as well as the panel and the window (the
-     500/600 shades fall below 3:1 against the track). */
-  --color-bar-low: light-dark(#15803d, #22c55e);
-  --color-bar-mid: light-dark(#c2410c, #fbbf24);
-  --color-bar-high: light-dark(#b91c1c, #f87171);
+  /* Status: usage bars, green below 50%, amber-orange from 50%, red from 80%; each 3:1 on its track and around it. */
+  --color-bar-low: light-dark(#3d8b5c, #62bf8a);
+  --color-bar-mid: light-dark(#bb6b1f, #e2a350);
+  --color-bar-high: light-dark(#c4414a, #e8757a);
   /* A Warden account whose login is idle (expired): its last reading, in a neutral grey (3:1 on both tracks). */
-  --color-bar-idle: light-dark(#71717a, #a1a1aa);
-  /* Main's hand-off point on its weekly bar: a tick taller than the bar, 3:1 on the panel, the track and the rows. */
-  --color-bar-mark: light-dark(#18181b, #f4f4f5);
+  --color-bar-idle: light-dark(#7d7d7d, #8d8d8d);
+  /* Main's hand-off point on its weekly bar: a tick taller than the bar, 3:1 on the card and the track. */
+  --color-bar-mark: light-dark(#171717, #ededed);
 
-  /* The Memory page's chart, the one place colour is not status: a band per account in its provider's shades, in
-     settings order (a fourth account of one provider takes the first again), and greys for Other sign-in and Left
-     running. Claude's start from its own orange (main, the same in both themes), then darker in light and lighter, then
-     darker, in dark; muted terracotta, apart from the usage bars' orange and red and from amber. Codex's are a blue
-     slate, apart from the two greys. Each is 3:1 against the panel. The band of the table row under the pointer takes
-     chart-hover. Hours Warden was not running are an empty band in chart-gap, labelled in tertiary text. */
+  /* Status: session states, as icons and as words. */
+  --color-act-working: light-dark(#575757, #ababab);
+  --color-act-idle: light-dark(#7d7d7d, #8d8d8d);
+  --color-ok: light-dark(#17753e, #5bd68f); /* green words */
+  --color-attn: light-dark(#94500a, #f5b95c); /* amber words */
+  --color-attn-icon: light-dark(#c06207, #f0a13a);
+
+  --color-claude: #d97757; /* Claude's own mark, a logo; Codex's takes the text colour */
+
+  /* The Memory chart's bands: Claude accounts in shades of its orange, Codex accounts in slate, in settings order; Other
+     sign-in, Left running and Warden itself are greys. The band of the table row under the pointer takes chart-hover.
+     Hours Warden was not running are an empty band in chart-gap, labelled in tertiary text. */
   --color-chart-claude-1: light-dark(#d97757, #d97757);
   --color-chart-claude-2: light-dark(#884e44, #f0b39b);
-  --color-chart-claude-3: light-dark(#5a2818, #905846);
+  --color-chart-claude-3: light-dark(#5a2818, #955c4a);
   --color-chart-codex-1: light-dark(#637fa7, #7e9ac4);
   --color-chart-codex-2: light-dark(#48648e, #aabfde);
   --color-chart-codex-3: light-dark(#334a70, #5b769e);
-  --color-chart-other-sign-in: light-dark(#8b8b94, #68686f);
-  --color-chart-left: light-dark(#35353a, #d7d7de);
-  --color-chart-warden: light-dark(#626269, #a0a0a9);
-  --color-chart-hover: light-dark(#09090b, #fafafa);
+  --color-chart-other-sign-in: light-dark(#8e8e8e, #707070);
+  --color-chart-left: light-dark(#404040, #d5d5d5);
+  --color-chart-warden: light-dark(#696969, #a3a3a3);
+  --color-chart-hover: light-dark(#171717, #fafafa);
   --color-chart-hover-outline: light-dark(#ffffff, #000000);
-  --color-chart-gap: light-dark(#fafafa, rgba(255, 255, 255, 0.035));
-  /* The chart's baseline and its ticks: firmer than the gridlines, 3:1 on the panel and on the empty band. */
-  --color-axis: light-dark(#8a8a93, #71717a);
+  --color-chart-gap: light-dark(rgba(23, 23, 23, 0.025), rgba(255, 255, 255, 0.03));
+  /* The chart's baseline and its ticks: firmer than the gridlines, 3:1 on the card and on the empty band. */
+  --color-axis: light-dark(#888888, #757575);
 
-  /* Status: session states */
-  --color-act-working: light-dark(#27272a, #e4e4e7);
-  --color-act-waiting: light-dark(#d97706, #fbbf24);
-  --color-act-idle: light-dark(#71717a, #a1a1aa);
-
-  /* Status: amber means it needs you or is near a limit */
-  --color-attn: light-dark(#92400e, #fcd34d); /* amber text */
-  --color-attn-icon: light-dark(#b45309, #fbbf24); /* amber icons, and amber tags in Settings */
-  --color-attn-bg: light-dark(#fffbeb, #1a160a);
-  --color-attn-ring: light-dark(rgba(217, 119, 6, 0.25), rgba(251, 191, 36, 0.25));
-  --color-ok: light-dark(#15803d, #4ade80);
-  --color-ok-bg: light-dark(#f0fdf4, rgba(74, 222, 128, 0.08));
-  --color-ok-ring: light-dark(rgba(22, 163, 74, 0.25), rgba(74, 222, 128, 0.25));
+  /* The small windows drawn in Settings, Appearance: each theme's own surfaces, whatever the theme in force. */
+  --color-pic-light-win: light-dark(#f2f2f2, #f2f2f2);
+  --color-pic-light-card: light-dark(#ffffff, #ffffff);
+  --color-pic-light-ink: light-dark(#d7d7d7, #d7d7d7);
+  --color-pic-dark-win: light-dark(#131313, #131313);
+  --color-pic-dark-card: light-dark(#242424, #242424);
+  --color-pic-dark-ink: light-dark(#474747, #474747);
+  --color-pic-accent: light-dark(#3e79f3, #3e79f3); /* follows the accent */
 
   /* Type: Inter, one unitless line height on the root, no per-element line heights. */
   --font-*: initial;
@@ -179,32 +175,38 @@
   /* Spacing: Tailwind's 4px scale (p-2 = 8px, gap-1.5 = 6px, h-9 = 36px). */
   --spacing: 4px;
 
-  /* Radii: 8px on controls, cards, tables and the content panel; 16px on modals. */
+  /* Radii: 8px on controls, 6px on tags, 12px on cards, 16px on modals. */
   --radius-*: initial;
   --radius-xs: 2px;
-  --radius-sm: 4px; /* tags */
-  --radius-md: 6px;
-  --radius-lg: 8px; /* controls, cards, tables, content panel */
+  --radius-sm: 4px;
+  --radius-check: 5px; /* checkboxes */
+  --radius-md: 6px; /* tags */
+  --radius-lg: 8px; /* controls */
+  --radius-xl: 12px; /* cards */
   --radius-2xl: 16px; /* modals */
   --radius-full: 9999px;
 
-  /* Shadows */
+  /* Shadows: a little depth in light; in dark, surfaces are told apart by their lightness and their edge. */
   --shadow-*: initial;
-  --shadow-active:
-    0 1px 2px light-dark(rgba(0, 0, 0, 0.06), transparent), 0 0 0 1px light-dark(rgba(9, 9, 11, 0.05), transparent);
-  --shadow-button: 0 1px 2px rgba(0, 0, 0, 0.1); /* primary button */
-  --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.25); /* switch knob when on */
-  --shadow-thumb: 0 0 0 1px var(--color-control), 0 1px 2px rgba(0, 0, 0, 0.15); /* slider thumb */
-  --shadow-seg: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--color-ring); /* selected segmented option */
-  /* Today in the Memory page calendar while it is also the day shown: a ring in the fill's own text colour, inset
-     from the filled edge. */
-  --shadow-today-selected: inset 0 0 0 2px var(--color-primary), inset 0 0 0 3px var(--color-on-primary);
+  --shadow-card:
+    0 1px 2px light-dark(rgba(23, 23, 23, 0.04), transparent),
+    0 4px 16px light-dark(rgba(23, 23, 23, 0.03), transparent);
+  --shadow-active: 0 1px 2px light-dark(rgba(23, 23, 23, 0.06), transparent), 0 0 0 1px var(--color-card-line);
+  --shadow-button: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px light-dark(rgba(23, 23, 23, 0.2), transparent);
+  --shadow-outline: 0 1px 1px light-dark(rgba(23, 23, 23, 0.04), transparent);
+  --shadow-knob: 0 1px 2px rgba(23, 23, 23, 0.28);
+  --shadow-thumb: 0 0 0 1px var(--color-primary), 0 1px 3px rgba(23, 23, 23, 0.25); /* slider thumb */
+  --shadow-thumb-hover: 0 0 0 1px var(--color-primary), 0 0 0 5px var(--color-accent-soft-hover);
+  --shadow-thumb-press: 0 0 0 1px var(--color-primary), 0 0 0 5px var(--color-accent-soft-press);
+  --shadow-thumb-off: 0 0 0 1px var(--color-control);
+  --shadow-seg: 0 1px 2px light-dark(rgba(23, 23, 23, 0.12), rgba(0, 0, 0, 0.3)); /* the segmented control's thumb */
+  --shadow-tip: 0 0 0 1px light-dark(transparent, rgba(255, 255, 255, 0.08)), 0 4px 16px rgba(0, 0, 0, 0.18);
   --shadow-modal:
-    0 0 0 1px light-dark(transparent, rgba(255, 255, 255, 0.1)),
-    0 20px 50px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5)),
-    0 4px 12px light-dark(rgba(0, 0, 0, 0.06), transparent);
+    0 0 0 1px light-dark(rgba(23, 23, 23, 0.05), rgba(255, 255, 255, 0.1)),
+    0 24px 60px light-dark(rgba(23, 23, 23, 0.2), rgba(0, 0, 0, 0.55)),
+    0 4px 12px light-dark(rgba(23, 23, 23, 0.06), transparent);
 
-  /* Motion: the working spinner turns slowly (1.8 s a turn). Modals and menus open with a soft scale and a mild
+  /* Motion: the working spinner turns slowly (1.8 s a turn). Modals open with a soft scale and a mild
      overshoot and close quicker; only while they open or close. With reduced motion they only fade (below). */
   --animate-*: initial;
   --animate-spin-slow: spin 1.8s linear infinite;
@@ -212,8 +214,7 @@
   --animate-fade-out: fade-out 130ms ease-in forwards;
   --animate-modal-in: modal-in 200ms cubic-bezier(0.34, 1.4, 0.64, 1);
   --animate-modal-out: modal-out 130ms ease-in forwards;
-  --animate-menu-in: menu-in 150ms cubic-bezier(0.34, 1.4, 0.64, 1);
-  --animate-menu-out: menu-out 100ms ease-in forwards;
+  --animate-appear: fade-in 180ms ease-out;
 
   @keyframes fade-in {
     from {
@@ -237,23 +238,13 @@
       scale: 0.97;
     }
   }
-  @keyframes menu-in {
-    from {
-      opacity: 0;
-      scale: 0.97;
-    }
-  }
-  @keyframes menu-out {
-    to {
-      opacity: 0;
-      scale: 0.98;
-    }
-  }
 
   /* Component sizes from the design */
+  --spacing-sidebar: 232px;
+  --spacing-sidebar-collapsed: 60px;
   --spacing-sidebar-bar: 32px; /* sidebar weekly bar: w-sidebar-bar h-bar */
   --spacing-bar: 6px; /* usage bars */
-  --spacing-sparkline: 100px;
+  --spacing-day: 34px; /* a day in the Memory page's strip, at its narrowest */
 }
 
 :root {
@@ -263,6 +254,62 @@
   line-height: 1.5;
   background: var(--color-win);
   color: var(--color-text);
+}
+
+/* The other accents: each sets every token blue sets above (checks/contrast.ts checks them all, in both themes). Orange
+   leans to red, away from amber. Graphite in dark is a light fill, so what sits on it (text, a knob) is dark. */
+:root[data-accent='teal'] {
+  --color-primary: light-dark(#0f766e, #06827b);
+  --color-primary-hover: light-dark(#0c665f, #007c75);
+  --color-primary-press: light-dark(#0a5650, #047670);
+  --color-on-primary: light-dark(#ffffff, #ffffff);
+  --color-accent-text: light-dark(#04645f, #8fcbc5);
+  --color-accent-icon: light-dark(#0f766e, #6ab4ad);
+  --color-accent-soft: light-dark(#e1f5f2, rgba(75, 163, 155, 0.17));
+  --color-accent-soft-hover: light-dark(#d1efeb, rgba(75, 163, 155, 0.23));
+  --color-accent-soft-press: light-dark(#c0e7e2, rgba(75, 163, 155, 0.29));
+  --color-indicator: light-dark(#0f766e, #4ba39b);
+  --color-pic-accent: light-dark(#1f8d85, #1f8d85);
+}
+:root[data-accent='orange'] {
+  --color-primary: light-dark(#bd3a08, #cd4613);
+  --color-primary-hover: light-dark(#a63207, #c74007);
+  --color-primary-press: light-dark(#8d2a06, #c03b00);
+  --color-on-primary: light-dark(#ffffff, #ffffff);
+  --color-accent-text: light-dark(#9c3006, #ff9d78);
+  --color-accent-icon: light-dark(#bd3a08, #f2622f);
+  --color-accent-soft: light-dark(#feeee8, rgba(242, 98, 47, 0.15));
+  --color-accent-soft-hover: light-dark(#fee2d8, rgba(242, 98, 47, 0.21));
+  --color-accent-soft-press: light-dark(#fdd4c6, rgba(242, 98, 47, 0.27));
+  --color-indicator: light-dark(#bd3a08, #f2622f);
+  --color-pic-accent: light-dark(#d65227, #d65227);
+}
+:root[data-accent='rose'] {
+  --color-primary: light-dark(#c81e5b, #d63265);
+  --color-primary-hover: light-dark(#b0194f, #cf2a5f);
+  --color-primary-press: light-dark(#971443, #c8225a);
+  --color-on-primary: light-dark(#ffffff, #ffffff);
+  --color-accent-text: light-dark(#a8124a, #ffa8b7);
+  --color-accent-icon: light-dark(#c81e5b, #fb819b);
+  --color-accent-soft: light-dark(#feecf0, rgba(240, 103, 136, 0.15));
+  --color-accent-soft-hover: light-dark(#fddfe6, rgba(240, 103, 136, 0.21));
+  --color-accent-soft-press: light-dark(#fcd0da, rgba(240, 103, 136, 0.27));
+  --color-indicator: light-dark(#c81e5b, #f06788);
+  --color-pic-accent: light-dark(#da4b71, #da4b71);
+}
+:root[data-accent='graphite'] {
+  --color-primary: light-dark(#424242, #d5d5d5);
+  --color-primary-hover: light-dark(#343434, #e3e3e3);
+  --color-primary-press: light-dark(#282828, #f1f1f1);
+  --color-on-primary: light-dark(#ffffff, #171717);
+  --color-knob: light-dark(#ffffff, #1c1c1c);
+  --color-accent-text: light-dark(#3d3d3d, #dedede);
+  --color-accent-icon: light-dark(#424242, #d5d5d5);
+  --color-accent-soft: light-dark(#e8e8e8, rgba(255, 255, 255, 0.12));
+  --color-accent-soft-hover: light-dark(#dedede, rgba(255, 255, 255, 0.17));
+  --color-accent-soft-press: light-dark(#d4d4d4, rgba(255, 255, 255, 0.22));
+  --color-indicator: light-dark(#424242, #bcbcbc);
+  --color-pic-accent: light-dark(#7f7f7f, #7f7f7f);
 }
 
 /* Only the app's own areas scroll (the sidebar, the content panel, a modal's body); the page itself never does. The
@@ -287,40 +334,62 @@ body {
 }
 
 /* Table layouts from the design, as utilities so components stay free of raw sizes. */
-@utility grid-cols-overview {
-  /* Checkbox, account, 5-hour limit, weekly limit, extra usage, the last 2 hours and the "now" chip. A note about
-     the reading, when there is one, sits under the two limits. */
-  grid-template-columns: 20px minmax(198px, 1.2fr) minmax(128px, 1fr) minmax(128px, 1fr) minmax(88px, 0.7fr) minmax(
-      196px,
-      1.1fr
-    );
+@utility card {
+  /* The one surface content sits on. */
+  border: 1px solid var(--color-card-line);
+  border-radius: var(--radius-xl);
+  background-color: var(--color-panel);
+  box-shadow: var(--shadow-card);
 }
 
-@utility min-w-overview {
-  /* The columns' minimums, their gaps and the row padding; the account column fits a name, role and email. */
-  min-width: 870px;
+@utility grid-cols-accounts {
+  /* The Overview's accounts: name, 5-hour limit, weekly limit, the last 2 hours, sessions now. */
+  grid-template-columns: minmax(216px, 1.4fr) minmax(136px, 1fr) minmax(136px, 1fr) minmax(96px, 0.7fr) 104px;
+}
+@utility grid-cols-accounts-extra {
+  /* The same with Extra usage, while an account has spent some. */
+  grid-template-columns: minmax(216px, 1.4fr) minmax(136px, 1fr) minmax(136px, 1fr) 92px minmax(96px, 0.7fr) 104px;
+}
+@utility min-w-accounts {
+  min-width: 930px;
 }
 
-@utility grid-cols-overview-no-extra {
-  /* The same without Extra usage, while no account has spent any. */
-  grid-template-columns: 20px minmax(198px, 1.2fr) minmax(128px, 1fr) minmax(128px, 1fr) minmax(196px, 1.1fr);
+/* The Overview's Now list. What a row shows depends on the card's own width. */
+@utility now-list {
+  container: now-list / inline-size;
 }
-
-@utility min-w-overview-no-extra {
-  min-width: 766px;
+@utility grid-cols-now {
+  /* What it is, what it does, on which account, for how long. In a narrow card, what it does goes under the name. */
+  grid-template-columns: minmax(0, 1fr) 20px 52px;
+  @container now-list (min-width: 760px) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px 56px;
+  }
+  @container now-list (min-width: 960px) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 128px 56px;
+  }
 }
-
-@utility grid-cols-sessions {
-  /* State, session, doing now, project, account, subagents, id (8 mono characters), running for. Each row is one
-     line: session, doing now, project and account truncate; project and account grow from their minimums, so a wide
-     table shows them whole. */
-  grid-template-columns:
-    28px minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(112px, 0.7fr) minmax(120px, 0.7fr) 76px 68px
-    76px;
+@utility now-doing {
+  @container now-list (max-width: 759.9px) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: 0 0 10px 26px;
+    margin-top: -6px;
+  }
 }
-
-@utility min-w-sessions {
-  min-width: 900px;
+@utility now-project {
+  @container now-list (max-width: 959.9px) {
+    display: none;
+  }
+}
+@utility now-account {
+  /* In a narrow card the mark stands alone; the name stays for screen readers and in the line's tooltip. */
+  @container now-list (max-width: 759.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 @utility memory-table-frame {
@@ -359,6 +428,12 @@ body {
 @utility grid-cols-figures {
   /* Equal columns, each wide enough for the Computer title and switch on one line. */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
+
+  /* Four figures stand four, two or one in a row, never three with one left over: below the width of four, each asks
+     for half the row. */
+  &:has(> :nth-child(4)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(256px, min(50% - 8px, (1072px - 100%) * 999))), 1fr));
+  }
 }
 
 @utility min-w-memory {
@@ -410,8 +485,19 @@ body {
 }
 
 @utility grid-cols-account-list {
-  /* Account, hooks (a word, and Repair when needed; one width for every row), delegated-work switch, menu. */
-  grid-template-columns: minmax(0, 1fr) 184px 48px 32px;
+  /* Account, hooks (a word, and Repair when needed, under it in a small window; one width for every row),
+     delegated-work switch, actions. */
+  grid-template-columns: minmax(0, 1fr) clamp(112px, 26%, 176px) 44px 60px;
+}
+
+@utility grid-cols-theme {
+  /* The theme's three pictures. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@utility theme-half {
+  /* The dark half of the System picture, laid over the light one. */
+  clip-path: inset(0 0 0 50%);
 }
 
 @utility grid-cols-work-hours {
@@ -423,11 +509,31 @@ body {
   grid-template-columns: 20px minmax(0, 1fr);
 }
 
-/* The provider marks: Claude's spark as an image; Codex's mark drawn in the text colour, so it is black in light
-   mode and white in dark. */
+/* The provider marks, drawn in the current text colour, so an account's mark takes the account's colour. */
+.claude-mark {
+  background: currentColor;
+  mask: url('../assets/icons/claude-spark-tight.png') center / contain no-repeat;
+}
+
 .codex-mark {
-  background: var(--color-text);
+  background: currentColor;
   mask: url('../assets/icons/codex-black-tight.png') center / contain no-repeat;
+}
+
+/* The sidebar's width glides; the page beside it is laid out once, at its new width, and slides to its place
+   (App.vue). What only one state shows fades in. */
+.sidebar-glide {
+  transition: width 180ms cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.sidebar-label {
+  transition: opacity 140ms ease-out;
+}
+
+/* A switch's knob and a segmented control's thumb slide to the new choice. */
+.slides {
+  transition:
+    translate 150ms cubic-bezier(0.3, 0.7, 0.2, 1),
+    width 150ms cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 /* Spinners stand still while the window is hidden or minimized (pauseSpinners in components/spin.ts). */
@@ -475,10 +581,15 @@ body {
   opacity: 0;
 }
 
-/* The working spinner turns only when motion is welcome; modals and menus then only fade, quickly. */
+/* The working spinner turns only when motion is welcome; modals then only fade, quickly. */
 @media (prefers-reduced-motion: reduce) {
   .animate-spin-slow {
     animation: none;
+  }
+  .sidebar-glide,
+  .sidebar-label,
+  .slides {
+    transition: none;
   }
   /* The animate-* utilities read these variables, whatever state variant they sit under. */
   :root {
@@ -486,8 +597,6 @@ body {
     --animate-fade-out: fade-out 80ms ease-in forwards;
     --animate-modal-in: fade-in 100ms ease-out;
     --animate-modal-out: fade-out 80ms ease-in forwards;
-    --animate-menu-in: fade-in 100ms ease-out;
-    --animate-menu-out: fade-out 80ms ease-in forwards;
   }
 }
 
@@ -533,22 +642,4 @@ body {
   &:where(.group[data-label-press]:not([aria-disabled='true'], :disabled) *) {
     @slot;
   }
-}
-
-/* Menus hug their items, within the window; a menu taller than the room left scrolls. */
-@utility max-w-menu {
-  max-width: var(--reka-dropdown-menu-content-available-width, 100vw);
-}
-
-@utility max-h-menu {
-  max-height: var(--reka-dropdown-menu-content-available-height, 100vh);
-}
-
-@utility origin-menu {
-  transform-origin: var(--reka-dropdown-menu-content-transform-origin);
-}
-
-/* A popover (the Memory page's calendar) grows from its trigger, as a menu does. */
-@utility origin-popover {
-  transform-origin: var(--reka-popover-content-transform-origin);
 }

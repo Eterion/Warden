@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 import { api, type NewsItem, type NewsVersion, type Provider } from '../api';
 import CopyChip from '../components/CopyChip.vue';
 import PageHeader from '../components/PageHeader.vue';
-import ProviderMark from '../components/ProviderMark.vue';
+import ProviderTile from '../components/ProviderTile.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import WButton from '../components/WButton.vue';
 import WIconButton from '../components/WIconButton.vue';
@@ -76,7 +76,6 @@ const canOpen = computed(() => !!store.state?.desktop);
         <WButton
           variant="quiet"
           size="sm"
-          on="panel"
           :icon="RefreshCw"
           :busy="checking"
           :aria-label="checking ? undefined : `${checked}. Check now`"
@@ -103,9 +102,7 @@ const canOpen = computed(() => !!store.state?.desktop);
         <WWidget title="Worth your time" heading-id="picks-heading">
           <WList v-if="picks.length" bare>
             <WListItem v-for="p in picks" :key="p.entry + p.title" plain class="flex items-start gap-3 px-4 py-3.5">
-              <span class="inline-flex size-5.5 shrink-0 items-center justify-center">
-                <ProviderMark :provider="p.provider" size="md" :label="NAME[p.provider]" />
-              </span>
+              <ProviderTile :provider="p.provider" size="lg" :label="NAME[p.provider]" />
               <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
                 <div class="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                   <h3 class="max-w-full text-14 font-semibold wrap-anywhere">{{ p.title }}</h3>
@@ -146,9 +143,7 @@ const canOpen = computed(() => !!store.state?.desktop);
         >
           <WList v-if="everything" bare>
             <WListItem v-for="e in entries" :key="e.id" plain class="flex items-center gap-3 px-4 py-1.5">
-              <span class="inline-flex size-5.5 shrink-0 items-center justify-center">
-                <ProviderMark :provider="e.provider" size="sm" :label="NAME[e.provider]" />
-              </span>
+              <ProviderTile :provider="e.provider" size="sm" :label="NAME[e.provider]" />
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="text-13 wrap-break-word">{{ e.title }}</span>
                 <span v-if="e.summary" class="text-12 wrap-break-word text-tertiary">{{ e.summary }}</span>
@@ -167,9 +162,7 @@ const canOpen = computed(() => !!store.state?.desktop);
           </WList>
           <WList v-else-if="also.length" bare>
             <WListItem v-for="p in also" :key="p.entry + p.title" plain class="flex items-center gap-3 px-4 py-1">
-              <span class="inline-flex size-5.5 shrink-0 items-center justify-center">
-                <ProviderMark :provider="p.provider" size="sm" :label="NAME[p.provider]" />
-              </span>
+              <ProviderTile :provider="p.provider" size="sm" :label="NAME[p.provider]" />
               <span class="flex min-w-0 flex-1 items-center gap-2">
                 <span class="min-w-0 text-13 wrap-break-word">{{ p.title }}</span>
                 <WTag v-if="fresh(p)">New</WTag>
@@ -194,7 +187,7 @@ const canOpen = computed(() => !!store.state?.desktop);
             <span class="text-12 text-tertiary">{{
               everything ? 'Every changelog entry of the last 30 days' : "Left out: API, admin and other apps' news"
             }}</span>
-            <WButton variant="quiet" size="sm" on="panel" data-news-everything @click="wantsAll = !everything">{{
+            <WButton variant="quiet" size="sm" data-news-everything @click="wantsAll = !everything">{{
               everything ? 'Show the picks only' : 'Show everything'
             }}</WButton>
           </div>
@@ -211,9 +204,7 @@ const canOpen = computed(() => !!store.state?.desktop);
               class="flex items-center gap-3 px-4 py-2.5"
               :data-version="v.provider"
             >
-              <span class="inline-flex size-5.5 shrink-0 items-center justify-center">
-                <ProviderMark :provider="v.provider" size="md" />
-              </span>
+              <ProviderTile :provider="v.provider" size="lg" />
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="text-13 font-semibold">{{ CLI[v.provider].name }}</span>
                 <span class="text-12 text-secondary tabular-nums">

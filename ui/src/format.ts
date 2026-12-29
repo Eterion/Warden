@@ -459,9 +459,10 @@ export function expectedSignIn(account: Pick<Account, 'identity'>): string {
   return account.identity ? `Expected ${account.identity.email}` : 'Expected the account it was added with';
 }
 
-/** Main's crown has a spoken name. */
-export function badgeLabel(account: Pick<Account, 'id'>): string {
-  return account.id === 'main' ? 'Main account' : '';
+/** What main's small tag says: "Main", or where its own name says that already, "Claude app"; null for the others. */
+export function mainTag(account: Pick<Account, 'id' | 'label'>): string | null {
+  if (account.id !== 'main') return null;
+  return account.label.trim().toLowerCase() === 'main' ? 'Claude app' : 'Main';
 }
 
 /** The folder a new account would get, as the server makes it (detect::new_account_folder). */

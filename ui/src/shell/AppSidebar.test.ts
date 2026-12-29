@@ -1,21 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { watch } from 'vue';
+import { defineComponent } from 'vue';
 import type { Theme } from '../api';
 import { desktop } from '../desktop';
-import { closeModal, go, openSettings, route } from '../route';
+import { closeModal, go, route } from '../route';
 import AppearanceSection from '../settings/AppearanceSection.vue';
 import SettingsModal from '../settings/SettingsModal.vue';
 import { apply, store } from '../store';
 import { fakeServer } from '../test/api';
-import { account, state } from '../test/state';
+import { NOW, account, state } from '../test/state';
 import AppSidebar from './AppSidebar.vue';
-
-vi.mock('../desktop', async (real) => ({ ...(await real<typeof import('../desktop')>()), quit: vi.fn() }));
-vi.mock('../route', async (real) => {
-  const r = await real<typeof import('../route')>();
-  return { ...r, openSettings: vi.fn(r.openSettings) };
-});
+import { collapsed, toggleSidebar, useSidebarKey } from './sidebar';
+import TopStrip from './TopStrip.vue';
 
 afterEach(() => {
   desktop.inApp = false;
@@ -23,7 +19,6 @@ afterEach(() => {
   store.connected = true;
   closeModal();
   delete document.documentElement.dataset.theme;
-  vi.mocked(openSettings).mockClear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -52,148 +47,136 @@ function themeServer(theme: Theme) {
 }
 
 describe('AppSidebar', () => {
-  async function openMenu(bar = mount(AppSidebar, { attachTo: document.body })) {
-    desktop.inApp = true;
-    await flushPromises();
-    // From the keyboard: the test DOM has no pointer events for Reka's trigger.
-    await bar.get('[aria-label="Warden menu"]').trigger('keydown', { key: 'Enter' });
-    await flushPromises();
-    return bar;
-  }
-
-  const item = (bar: Awaited<ReturnType<typeof openMenu>>, label: string) => {
-    const found = bar.findAll('[role=menuitem]').find((i) => i.text() === label);
-    if (!found) throw new Error(`no menu item ${label}`);
-    return found;
-  };
-
-  /** Picks a menu item; Settings opens a couple of timer turns after the menu has closed. */
-  const choose = async (bar: Awaited<ReturnType<typeof openMenu>>, label: string) => {
-    await item(bar, label).trigger('click');
-    await flushPromises();
-    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
-    await flushPromises();
-  };
-
   const escape = async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
-    // Reka gives focus back to a menu's button on the next tick.
+    // Reka gives focus back on the next tick.
     await new Promise((r) => setTimeout(r, 0));
   };
 
-  it("groups App, Appearance and Accounts under Settings in Warden's menu, then Quit after a divider", async () => {
-    const bar = await openMenu();
-    const group = bar.get('[role=menu] [role=group]');
-    expect(group.element.firstElementChild?.textContent).toBe('Settings');
-    expect(group.element.firstElementChild?.id).toBe(group.attributes('aria-labelledby'));
-    expect(group.findAll('[role=menuitem]').map((i) => i.text())).toEqual(['App', 'Appearance', 'Accounts']);
-    const divider = bar.get('[role=separator]');
-    expect(group.element.nextElementSibling).toBe(divider.element);
-    expect(divider.element.nextElementSibling).toBe(item(bar, 'Quit Warden').element);
-    bar.unmount();
-  });
-
-  it('opens each Settings section once the menu has closed, focus on its button by then', async () => {
-    for (const [label, section] of [
-      ['App', 'app'],
-      ['Appearance', 'appearance'],
-      ['Accounts', 'accounts'],
-    ] as const) {
-      const bar = await openMenu();
-      const button = bar.get('[aria-label="Warden menu"]').element;
-      // As Settings opens, the menu has closed and its button has focus: nothing moves focus after Settings takes it.
-      let atOpen: { expanded: string | null; focus: Element | null } | null = null;
-      const stop = watch(
-        route.settingsOpen,
-        (now) => {
-          if (now) atOpen = { expanded: button.getAttribute('aria-expanded'), focus: document.activeElement };
-        },
-        { flush: 'sync' },
-      );
-      await choose(bar, label);
-      stop();
-      expect(route.section.value).toBe(section);
-      expect(atOpen).toEqual({ expanded: 'false', focus: button });
-      bar.unmount();
-      closeModal();
-    }
-  });
-
-  it("tells Settings to give focus back to the menu's button, since the menu item will be gone", async () => {
-    const bar = await openMenu();
-    const button = bar.get('[aria-label="Warden menu"]').element;
-    await choose(bar, 'Accounts');
-    const [section, returnTo] = vi.mocked(openSettings).mock.lastCall!;
-    expect(section).toBe('accounts');
-    expect(returnTo?.()).toBe(button);
-    bar.unmount();
-  });
-
-  it('drops a menu choice that a newer action overtakes before it opens: Settings or another dialog opened, or the menu again', async () => {
-    const turns = async () => {
-      for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
-      await flushPromises();
-    };
-    // Accounts chosen; before it opens, the sidebar's Settings opens App. App stays.
-    let bar = await openMenu();
-    await item(bar, 'Accounts').trigger('click');
-    await flushPromises();
-    openSettings();
-    await turns();
-    expect(route.section.value).toBe('app');
-    bar.unmount();
-    closeModal();
-
-    // Accounts chosen; before it opens, the menu opens again. Nothing opens.
-    bar = await openMenu();
-    await item(bar, 'Accounts').trigger('click');
-    await flushPromises();
-    await openMenu(bar);
-    await turns();
-    expect(route.settingsOpen.value).toBe(false);
-    bar.unmount();
-
-    // Accounts chosen; before it opens, another dialog opens (a reset's confirmation). Settings does not open over it.
-    bar = await openMenu();
-    await item(bar, 'Accounts').trigger('click');
-    await flushPromises();
-    const other = document.createElement('div');
-    other.setAttribute('role', 'dialog');
-    document.body.append(other);
-    await turns();
-    expect(route.settingsOpen.value).toBe(false);
-    other.remove();
-    bar.unmount();
-  });
-
-  it('opens each section with focus inside; Escape gives it back to the button, and the menu still does after', async () => {
+  it('opens Settings at App with focus inside; Escape gives it back to the button', async () => {
     store.state = state([account({ id: 'main', label: 'Main' })]);
     fakeServer(() => store.state!);
     const settings = mount(SettingsModal, { attachTo: document.body });
-    desktop.inApp = true;
     const bar = mount(AppSidebar, { attachTo: document.body });
-    const button = bar.get('[aria-label="Warden menu"]').element;
-    for (const label of ['App', 'Appearance', 'Accounts']) {
-      await openMenu(bar);
-      await choose(bar, label);
-      const dialog = document.querySelector('[role=dialog]');
-      expect([...(dialog?.querySelectorAll('h2') ?? [])].map((h) => h.textContent)).toContain(label);
-      expect(dialog?.contains(document.activeElement)).toBe(true);
-
-      await escape();
-      expect(document.querySelector('[role=dialog]')).toBeNull();
-      expect(document.activeElement).toBe(button);
-    }
-
-    // The menu again, closed with Escape: focus is on its button again, not lost.
-    await openMenu(bar);
-    expect(bar.findAll('[role=menuitem]')).toHaveLength(4);
+    const button = bar.findAll<HTMLButtonElement>('button').find((b) => b.text() === 'Settings')!;
+    button.element.focus();
+    await button.trigger('click');
+    await flushPromises();
+    expect(route.section.value).toBe('app');
+    const dialog = document.querySelector('[role=dialog]');
+    expect(dialog?.contains(document.activeElement)).toBe(true);
     await escape();
-    expect(bar.findAll('[role=menuitem]')).toHaveLength(0);
-    expect(document.activeElement).toBe(button);
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    expect(document.activeElement).toBe(button.element);
     bar.unmount();
     settings.unmount();
+  });
+
+  describe('collapsed', () => {
+    const press = (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(e);
+      return e;
+    };
+    const Keys = defineComponent({ setup: () => (useSidebarKey(), () => null) });
+    afterEach(() => {
+      if (collapsed.value) toggleSidebar();
+      localStorage.clear();
+    });
+
+    it('goes and comes back with the button at the start of the top strip, saying so, and is remembered', async () => {
+      const strip = mount(TopStrip);
+      const bar = mount(AppSidebar);
+      const button = strip.get('[data-sidebar-toggle]');
+      expect(strip.findAll('button')[0]!.element).toBe(button.element);
+      expect(button.attributes('aria-controls')).toBe(bar.attributes('id'));
+      expect(button.attributes('aria-expanded')).toBe('true');
+      expect(button.attributes('aria-keyshortcuts')).toBe('Control+B');
+      expect(button.attributes('aria-label')).toBe('Collapse the sidebar');
+      await button.trigger('click');
+      expect(button.attributes('aria-expanded')).toBe('false');
+      expect(button.attributes('aria-label')).toBe('Expand the sidebar');
+      expect(bar.attributes('data-collapsed')).toBeDefined();
+      expect(localStorage.getItem('warden.sidebar')).toBe('collapsed');
+      // A window opened later starts collapsed.
+      vi.resetModules();
+      expect((await import('./sidebar')).collapsed.value).toBe(true);
+      await button.trigger('click');
+      expect(bar.attributes('data-collapsed')).toBeUndefined();
+      expect(localStorage.getItem('warden.sidebar')).toBe('open');
+      strip.unmount();
+      bar.unmount();
+    });
+
+    it('follows Ctrl+B, once per press, and not with other keys or under a dialog', () => {
+      const keys = mount(Keys);
+      expect(press({ key: 'b', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(collapsed.value).toBe(true);
+      press({ key: 'b', ctrlKey: true, repeat: true });
+      press({ key: 'b' });
+      press({ key: 'b', ctrlKey: true, shiftKey: true });
+      expect(collapsed.value).toBe(true);
+      const dialog = document.createElement('div');
+      dialog.setAttribute('role', 'dialog');
+      document.body.append(dialog);
+      press({ key: 'b', ctrlKey: true });
+      expect(collapsed.value).toBe(true);
+      dialog.remove();
+      press({ key: 'B', ctrlKey: true });
+      expect(collapsed.value).toBe(false);
+      keys.unmount();
+    });
+
+    it('keeps every page, account and button by name, each account with its week and whether it works', async () => {
+      const st = state([account({ id: 'main', label: 'Main' }), account({ id: 's', label: 'Second' })]);
+      st.main!.usage = {
+        readAt: NOW,
+        fiveHour: null,
+        weekly: { usedPercent: 85, resetsAt: NOW + 3_600_000 },
+        perModelWeekly: [],
+        extra: null,
+      };
+      st.sessions = [
+        {
+          id: 'w',
+          parentId: null,
+          accountId: 'main',
+          provider: 'claude',
+          state: 'working',
+          doing: 'Editing files',
+          project: null,
+          name: 'Fix the login page',
+          startedAt: NOW,
+          lastEventAt: NOW,
+          endedAt: null,
+          subagents: [],
+          signedInAs: null,
+          source: 'hook',
+        },
+      ];
+      st.news.unseen = 3;
+      store.now = NOW;
+      store.state = st;
+      toggleSidebar();
+      const bar = mount(AppSidebar, { attachTo: document.body });
+      expect(bar.findAll('nav a').map((a) => a.text())).toEqual(['Overview', 'Memory', 'News 3 new']);
+      expect(bar.get('[data-news-badge]').text()).toBe('3');
+      const accounts = bar.findAll<HTMLButtonElement>('[data-collapsed-account]');
+      expect(accounts.map((a) => a.attributes('aria-label'))).toEqual([
+        'Main, Week 85% used, working',
+        'Second, Weekly limit not read yet',
+      ]);
+      expect(accounts.map((a) => a.find('[data-busy-dot]').exists())).toEqual([true, false]);
+      expect(bar.findAll('button').some((b) => b.text() === 'Settings')).toBe(true);
+      // The name in the shared tooltip, from the keyboard too.
+      accounts[0]!.element.focus();
+      await flushPromises();
+      expect(document.getElementById(accounts[0]!.attributes('aria-describedby') ?? '')?.textContent).toBe(
+        'Main\nWeek 85% used\nWorking',
+      );
+      bar.unmount();
+    });
   });
 
   it('opens Add account on its own from the button beside Accounts; closing it any way goes back to the page', async () => {
@@ -262,9 +245,9 @@ describe('AppSidebar', () => {
     settings.unmount();
   });
 
-  it('has no menu in the browser, only the name with the owl', () => {
+  it('names Warden beside its mark, with no menu', () => {
     const bar = mount(AppSidebar);
-    expect(bar.find('[aria-label="Warden menu"]').exists()).toBe(false);
+    expect(bar.find('[aria-haspopup]').exists()).toBe(false);
     expect(bar.text()).toContain('Warden');
     expect(bar.find('img').attributes('alt')).toBe('');
     bar.unmount();
@@ -391,7 +374,7 @@ describe('AppSidebar', () => {
     const bar = mount(AppSidebar);
     const current = () => bar.findAll('nav a[aria-current=page]').map((a) => a.text());
     expect(bar.findAll('nav a').map((a) => [a.text(), a.attributes('href')])).toEqual([
-      ['Overview', '#'],
+      ['Overview', '#/overview'],
       ['Memory', '#/memory'],
       ['News', '#/news'],
     ]);
@@ -418,9 +401,12 @@ describe('AppSidebar', () => {
     go('news');
     await flushPromises();
     expect(current()).toEqual(['News']);
-    openSettings();
+    go('settings/app');
     closeModal();
     expect(location.hash).toBe('#/news');
+    go('overview');
+    await flushPromises();
+    expect(current()).toEqual(['Overview']);
     go('');
     await flushPromises();
     expect(current()).toEqual(['Overview']);

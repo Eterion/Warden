@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { store } from '../store';
 import type { Reset, Session } from '../api';
@@ -24,6 +24,17 @@ afterEach(() => {
   store.connected = true;
   vi.unstubAllGlobals();
 });
+
+/** The accounts' rows, and each one's filter button (over the row, under its content). */
+const cards = (page: ReturnType<typeof mount>) => page.findAll('[data-account-card]');
+const filterOf = (page: ReturnType<typeof mount>, name: string) =>
+  page.get(`button[aria-pressed][aria-label="Show only the sessions of ${name}"]`);
+
+// Every page goes with its test, its tooltips' and dialogs' places in the body with it.
+enableAutoUnmount(afterEach);
+
+/** The chips of the Limit resets card: an account each, then Soonest only. */
+const chips = (page: ReturnType<typeof mount>) => page.findAll('[data-reset-filter] button');
 
 describe('OverviewPage', () => {
   it('says when the core is not running', () => {
@@ -51,14 +62,14 @@ describe('OverviewPage', () => {
       account({ id: 'p', label: 'Personal', enabled: false }),
     ]);
     const page = mount(OverviewPage);
-    const rows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    expect(rows).toHaveLength(3);
-    expect(rows[1]!.text()).toContain('61% used');
-    expect(rows[1]!.text()).toContain('85% used');
-    // A fresh reading needs no note; the Reading column is gone.
-    expect(rows[1]!.text()).not.toContain('Read 2 min ago');
-    expect(page.findAll('[role=columnheader]').map((h) => h.text())).not.toContain('Reading');
-    expect(rows[2]!.text()).toContain('No Codex sessions yet');
+    const rows = cards(page);
+    expect(rows).toHaveLength(2);
+    // Read out as one thing: the number and what it is.
+    expect(rows[0]!.findAll('[data-used]').map((u) => u.attributes('aria-label'))).toEqual(['61% used', '85% used']);
+    expect(rows[0]!.findAll('[data-used]').map((u) => u.text().replace(/\s+/g, ''))).toEqual(['61%', '85%']);
+    // A fresh reading needs no note.
+    expect(rows[0]!.text()).not.toContain('Read 2 min ago');
+    expect(rows[1]!.text()).toContain('No Codex sessions yet');
     expect(page.text()).not.toContain('Personal');
   });
 
@@ -75,11 +86,11 @@ describe('OverviewPage', () => {
       };
       store.state = state([account({ id: 'main', label: 'Main', usage })]);
       const page = mount(OverviewPage);
-      const row = page.findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
+      const row = cards(page)[0]!;
       expect(row.get('p[aria-hidden=true]').text()).toBe('Read 3 h ago');
       expect(row.find('.text-attn').exists()).toBe(false);
       store.state.main!.usageError = { kind: 'loginExpired' };
-      const again = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
+      const again = cards(mount(OverviewPage))[0]!;
       expect(again.get('.text-attn').text()).toBe("Sign in again for main's usage");
       expect(again.find('.bg-bar-idle').exists()).toBe(false);
     },
@@ -103,8 +114,8 @@ describe('OverviewPage', () => {
     ]);
     const page = mount(OverviewPage, { attachTo: document.body });
     try {
-      const row = page.findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
-      const [, , five, week] = row.findAll('[role=cell]');
+      const row = cards(page)[0]!;
+      const [five, week] = row.findAll('[data-limit]');
       expect(five!.get('.sr-only').text()).toBe(IDLE_READING);
       const visibleFive = five!.element.cloneNode(true) as HTMLElement;
       visibleFive.querySelector('.sr-only')!.remove();
@@ -113,7 +124,7 @@ describe('OverviewPage', () => {
       expect(row.find('p').exists()).toBe(false);
       expect(row.find('.text-attn').exists()).toBe(false);
 
-      const triggers = row.findAll('[data-grace-area-trigger]');
+      const triggers = row.findAll('[data-limit] [data-grace-area-trigger]');
       expect(triggers.map((trigger) => trigger.element.tagName)).toEqual(hasFive ? ['BUTTON', 'SPAN'] : ['BUTTON']);
       expect(triggers.every((trigger) => trigger.find('.bg-bar-idle').exists())).toBe(true);
       const button = (hasFive ? five : week)!.get<HTMLButtonElement>('button[aria-label="Idle login"]');
@@ -145,16 +156,18 @@ describe('OverviewPage', () => {
         usageError: { kind: 'loginExpired' },
       }),
     ]);
-    const row = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
-    const [, , five, week] = row.findAll('[role=cell]');
+    const row = cards(mount(OverviewPage))[0]!;
+    const [five, week] = row.findAll('[data-limit]');
     expect(five!.get('.sr-only').text()).toBe(IDLE_READING);
-    expect(five!.get('span:not(.sr-only)').text()).toBe('No 5-hour limit');
+    expect(five!.text()).toContain('No 5-hour limit');
     expect(week!.text()).toBe('Not read yet');
-    expect(row.find('[data-grace-area-trigger]').exists()).toBe(false);
-    expect(row.findAll('button').map((button) => button.attributes('role'))).toEqual(['checkbox']);
+    expect(row.find('[data-limit] [data-grace-area-trigger]').exists()).toBe(false);
+    expect(row.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
+      'Show only the sessions of Second',
+    ]);
   });
 
-  it('passes mouse clicks on tooltip bars to the row and leaves keyboard filtering to the checkbox', async () => {
+  it('passes mouse clicks on tooltip bars to the card and leaves keyboard filtering to its button', async () => {
     store.now = NOW;
     const limit = { usedPercent: 20, resetsAt: NOW + HOUR };
     const usage = { readAt: NOW, fiveHour: limit, weekly: limit, perModelWeekly: [], extra: null };
@@ -163,26 +176,25 @@ describe('OverviewPage', () => {
       account({ id: 's', label: 'Second', usage, usageError: { kind: 'loginExpired' } }),
     ]);
     const page = mount(OverviewPage);
-    const [, ...rows] = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    const barsByRow = rows.map((row) => row.findAll('[data-grace-area-trigger]'));
+    const rows = cards(page);
+    // The Next in line tag explains itself too, so only the triggers around a bar count here; the chart has its own.
+    const barsByRow = rows.map((row) => row.findAll('[data-limit] [data-grace-area-trigger]'));
     expect(barsByRow.map((bars) => bars.length)).toEqual([1, 2]);
     for (const [index, row] of rows.entries()) {
-      const checkbox = row.get('[role=checkbox]');
+      const button = row.get('button[aria-pressed]');
       for (const bar of barsByRow[index]!) {
-        expect(bar.classes()).not.toContain('hov:bg-selected-hover');
-        expect(bar.classes()).not.toContain('press:bg-selected-press');
         expect(bar.classes()).not.toContain('cursor-default');
         await bar.trigger('click', { detail: 0 });
-        expect(checkbox.attributes('aria-checked')).toBe('false');
+        expect(button.attributes('aria-pressed')).toBe('false');
         await bar.trigger('click', { detail: 1 });
-        expect(checkbox.attributes('aria-checked')).toBe('true');
-        await checkbox.trigger('click', { detail: 0 });
-        expect(checkbox.attributes('aria-checked')).toBe('false');
+        expect(button.attributes('aria-pressed')).toBe('true');
+        await button.trigger('click', { detail: 0 });
+        expect(button.attributes('aria-pressed')).toBe('false');
       }
     }
   });
 
-  it('centres each text-only limit cell in its row', () => {
+  it('says it in words where there is no reading of a limit, without a bar', () => {
     store.now = NOW;
     const limit = { usedPercent: 10, resetsAt: NOW + HOUR };
     const usage = { readAt: NOW, fiveHour: null, weekly: limit, perModelWeekly: [], extra: null };
@@ -190,14 +202,14 @@ describe('OverviewPage', () => {
       account({ id: 'c', label: 'Codex', provider: 'codex', usage }),
       account({ id: 's', label: 'Second', usage: { ...usage, fiveHour: limit, weekly: null } }),
     ]);
-    const rows = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]');
-    const five = rows[1]!.findAll('[role=cell]')[2]!;
-    const week = rows[2]!.findAll('[role=cell]')[3]!;
+    const page = mount(OverviewPage);
+    const five = cards(page)[0]!.get('[data-limit=five]');
+    const week = cards(page)[1]!.get('[data-limit=week]');
     expect(five.text()).toBe('No 5-hour limit');
     expect(week.text()).toBe('Not read yet');
     for (const cell of [five, week]) {
-      expect(cell.classes()).toContain('self-stretch');
-      expect(cell.classes()).toContain('justify-center');
+      expect(cell.find('.bg-track').exists()).toBe(false);
+      expect(cell.find('[data-used]').exists()).toBe(false);
     }
   });
 
@@ -215,7 +227,7 @@ describe('OverviewPage', () => {
       account({ id: 's', label: 'Second', usage }),
       account({ id: 'l', label: 'No Logs', provider: 'codex', usageError: { kind: 'noLogs' } }),
     ]);
-    const [, ...rows] = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]');
+    const rows = cards(mount(OverviewPage));
     expect(rows).toHaveLength(3);
     for (const [index, [note, limitText]] of [
       ['Weekly limit has reset', 'No 5-hour limit'],
@@ -223,9 +235,7 @@ describe('OverviewPage', () => {
       ['No Codex sessions yet', 'Not read yet'],
     ].entries()) {
       const row = rows[index]!;
-      const five = row.findAll('[role=cell]')[2]!;
-      expect(five.classes()).toContain('justify-center');
-      expect(five.classes()).not.toContain('gap-1.25');
+      const five = row.get('[data-limit=five]');
       const visibleNote = five.get('[aria-hidden=true].text-tertiary');
       expect(visibleNote.element.previousElementSibling?.textContent?.trim()).toBe(limitText);
       expect(visibleNote.text()).toBe(note);
@@ -234,7 +244,7 @@ describe('OverviewPage', () => {
     }
   });
 
-  it('keeps an amber usage problem and its accompanying age beneath both limits of a text-only 5-hour row', () => {
+  it('keeps an amber usage problem and its accompanying age beneath both limits of a text-only 5-hour limit', () => {
     store.now = NOW;
     const problem = 'Kept apart until you confirm the new sign-in';
     const age = 'Weekly limit has reset';
@@ -253,8 +263,8 @@ describe('OverviewPage', () => {
         usageError: { kind: 'identityChanged' },
       }),
     ]);
-    const row = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
-    const five = row.findAll('[role=cell]')[2]!;
+    const row = cards(mount(OverviewPage))[0]!;
+    const five = row.get('[data-limit=five]');
     expect(five.get('.sr-only').text()).toBe(`${problem}. ${age}.`);
     expect(five.findAll('span:not(.sr-only)').map((span) => span.text())).toEqual(['No 5-hour limit']);
     const note = row.get('p[aria-hidden=true].col-span-2');
@@ -273,8 +283,8 @@ describe('OverviewPage', () => {
     };
     store.state = state([account({ id: 'main', label: 'Main', usage }), account({ id: 's', label: 'Second', usage })]);
     store.state.delegation.handOffAt = 98;
-    const rows = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]');
-    const marks = rows[1]!.findAll('[data-mark]');
+    const rows = cards(mount(OverviewPage));
+    const marks = rows[0]!.findAll('[data-mark]');
     expect(marks).toHaveLength(1);
     expect(marks[0]!.attributes('style')).toContain('left: 98%');
     // The bar with the mark explains it on hover and keyboard focus, and to screen readers, from the core's figures.
@@ -293,22 +303,49 @@ describe('OverviewPage', () => {
     const said = `Main takes delegated work only up to 98% now: it keeps 2% for you, shrinking with the 4 of 45 work hours left before ${resetTime(fri, NOW)}.`;
     expect(explained.attributes('aria-label')).toBe(said);
     expect(page.findAllComponents({ name: 'WTooltip' }).some((w) => w.props('text') === said)).toBe(true);
-    expect(rows[2]!.findAll('[data-mark]')).toHaveLength(0);
+    expect(rows[1]!.findAll('[data-mark]')).toHaveLength(0);
     // At 100% there is nothing to mark.
     store.state.delegation.handOffAt = 100;
     expect(mount(OverviewPage).findAll('[data-mark]')).toHaveLength(0);
   });
 
-  it('has no "Delegated work" line under the accounts, and no "Main" under a renamed main (its crown says it)', () => {
+  it('tags main quietly under a name of its own, and as the Claude app where its name says Main', () => {
     store.state = state([account({ id: 'main', label: 'Home' }), account({ id: 's', label: 'Second' })]);
-    const page = mount(OverviewPage);
-    const rows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    expect(rows[1]!.findAll('[role=cell]')[1]!.text()).not.toContain('Main');
-    expect(rows[1]!.find('[aria-label="Main account"]').exists()).toBe(true);
-    expect(rows[2]!.text()).not.toContain('Delegated work');
-    // No hint under the Accounts heading, nor "All accounts" beside Sessions while nothing is checked.
-    expect(page.text()).not.toContain('Check accounts to show only their sessions.');
-    expect(page.text()).not.toContain('All accounts');
+    const names = (page: ReturnType<typeof mount>) =>
+      cards(page).map((c) => c.get('.text-14.font-semibold').element.parentElement!);
+    expect(names(mount(OverviewPage)).map((n) => [...n.children].map((e) => e.textContent!.trim()))).toEqual([
+      ['Home', 'Main', 'Next in line'],
+      ['Second'],
+    ]);
+    store.state = state([account({ id: 'main', label: 'Main' })]);
+    expect([...names(mount(OverviewPage))[0]!.children].map((e) => e.textContent!.trim())).toEqual([
+      'Main',
+      'Claude app',
+      'Next in line',
+    ]);
+  });
+
+  it('tags the account that gets the work now, the reason in its tooltip', async () => {
+    store.now = NOW;
+    store.state = state([account({ id: 'main', label: 'Main' }), account({ id: 's', label: 'Second' })]);
+    store.state.delegation = { ...store.state.delegation, mainWorksItself: false, delegated: { accountId: 's' } };
+    const page = mount(OverviewPage, { attachTo: document.body });
+    const tagged = () => cards(page).map((c) => c.find('[data-next-in-line]').exists());
+    expect(tagged()).toEqual([false, true]);
+    const tag = page.get<HTMLButtonElement>('[data-next-in-line]');
+    expect(tag.text()).toBe('Next in line');
+    tag.element.focus();
+    await flushPromises();
+    expect(document.getElementById(tag.attributes('aria-describedby') ?? '')?.textContent).toContain(
+      'Work goes to Second',
+    );
+    store.state = {
+      ...store.state,
+      delegation: { ...store.state.delegation, mainWorksItself: true, delegated: null },
+    };
+    await flushPromises();
+    expect(tagged()).toEqual([true, false]);
+    page.unmount();
   });
 
   it('shows a changed sign-in in amber words', () => {
@@ -327,12 +364,12 @@ describe('OverviewPage', () => {
     store.state = state([
       account({ id: 'main', label: 'Main', identity: { email: 'ann@example.com', organization: null } }),
     ]);
-    const row = mount(OverviewPage).findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
+    const row = cards(mount(OverviewPage))[0]!;
     expect(row.text()).toContain('Main');
     expect(row.text()).toContain('ann@example.com');
   });
 
-  it('shows Extra usage only for spend above zero, and drops the column while no account has any', () => {
+  it('shows Extra usage only for spend above zero, and leaves it out for the others', () => {
     const extra = (usedCredits: number) => ({
       readAt: NOW,
       fiveHour: null,
@@ -352,9 +389,9 @@ describe('OverviewPage', () => {
     ]);
     const page = mount(OverviewPage);
     expect(page.text()).toContain('Extra usage');
-    const rows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    expect(rows[1]!.text()).toContain('$12.40 of $50');
-    expect(rows[2]!.text()).not.toContain('$');
+    const rows = cards(page);
+    expect(rows[0]!.get('[data-extra]').text()).toContain('$12.40 of $50');
+    expect(rows[1]!.text()).not.toContain('$');
   });
 
   function session(s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state'>): Session {
@@ -401,10 +438,24 @@ describe('OverviewPage', () => {
     return mount(OverviewPage);
   }
 
-  const sessionRows = (page: ReturnType<typeof mount>) =>
-    page.findAll('[aria-labelledby=sessions-heading] [role=row]').slice(1);
+  type Page = ReturnType<typeof mount>;
+  type Row = ReturnType<Page['findAll']>[number];
+  const sessionRows = (page: Page) => page.findAll('[aria-labelledby=now-heading] [data-now-row]');
+  const nameOf = (row: Row) => row.get('[data-session-name]').text();
+  const names = (page: Page) => sessionRows(page).map(nameOf);
+  const stateOf = (row: Row) => row.get('.now-doing [role=img]').attributes('aria-label');
+  const accountOf = (row: Row) => row.get('.now-account');
+  /** The groups as their lines say them, top to bottom, and one of them by its key. */
+  const groups = (page: Page) =>
+    page.findAll('[data-now] [data-band]').map((b) =>
+      b
+        .findAll('span:not(:has(svg))')
+        .map((x) => x.text())
+        .join(' '),
+    );
+  const band = (page: Page, key: string) => page.get(`[data-now=${key}] [data-band]`);
 
-  it('nests each delegated session under the main session that started it', async () => {
+  it('nests each delegated session under the main session that started it, in the most urgent one’s group', async () => {
     store.now = NOW;
     const st = state([
       account({ id: 'main', label: 'Main' }),
@@ -420,33 +471,30 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    const names = () => sessionRows(page).map((r) => r.findAll('[role=cell]')[1]!);
-    // The parent keeps its place; its waiting child comes first under it; the orphan stands at the top level.
-    expect(names().map((c) => c.text())).toEqual([
+    // Its child waits, so the whole tree needs the user; the waiting child comes first under its parent. The orphan
+    // stands at the top level.
+    expect(groups(page)).toEqual(['Needs you 1', 'Idle 2']);
+    expect(names(page)).toEqual([
       'Overview design',
       'Review. Started by Overview design',
       'Admin. Started by Overview design',
       'Status skill',
       'Orphan',
     ]);
-    expect(names()[1]!.find('.sr-only').text()).toBe('. Started by Overview design');
-    expect(names()[0]!.findAll('[aria-hidden=true]')).toHaveLength(0);
-    for (const k of [1, 2]) expect(names()[k]!.findAll('[aria-hidden=true]')).toHaveLength(1);
-    expect(page.get('[aria-label="Sessions shown by state"]').text()).toContain('1 waiting for you');
-    // Filtered to Second: its child stays under its parent, which shows faded, only for it.
-    await page.get('button[role=checkbox][aria-label$="of Second"]').trigger('click');
-    expect(names().map((c) => c.text())).toEqual([
+    const lines = (row: Row) => row.findAll('[data-line]').length;
+    expect(sessionRows(page).map((r) => lines(r) > 0)).toEqual([false, true, true, false, false]);
+    // Filtered to Second: its child stays under its parent, which shows faded, only for it, and makes nothing urgent.
+    await filterOf(page, 'Second').trigger('click');
+    expect(names(page)).toEqual([
       'Overview design. Shown only for the sessions under it',
       'Admin. Started by Overview design',
       'Orphan',
     ]);
     expect(sessionRows(page).map((r) => r.classes().includes('icons-faded'))).toEqual([true, false, false]);
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '1 working 0 waiting for you 1 idle',
-    );
+    expect(groups(page)).toEqual(['Working 1', 'Idle 1']);
   });
 
-  it('shows the faded parent of a checked account that only has child sessions, and does not count it', async () => {
+  it('shows the faded parent of a checked account that only has child sessions, with no amber', async () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' }), account({ id: 'c', label: 'Codex', provider: 'codex' })]);
     st.sessions = [
@@ -458,6 +506,7 @@ describe('OverviewPage', () => {
         project: 'warden',
         name: 'Overview design',
         subagents: [{ type: 'Explore' }],
+        signedInAs: 'sam@example.com',
       }),
       session({
         id: 'm0',
@@ -473,51 +522,55 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    const names = () => sessionRows(page).map((r) => r.findAll('[role=cell]')[1]!.text());
     // The ended parent is past its 10 minutes (the core no longer keeps it): its child stands at the top level,
     // filtered or not.
-    expect(names()).not.toContain('Long gone');
-    expect(names()).toContain('Old work');
+    expect(names(page)).not.toContain('Long gone');
+    expect(names(page)).toContain('Old work');
 
-    await page.get('button[role=checkbox][aria-label$="of Codex"]').trigger('click');
-    expect(names()).toEqual([
+    await filterOf(page, 'Codex').trigger('click');
+    expect(names(page)).toEqual([
       'Overview design. Shown only for the sessions under it',
       'Review. Started by Overview design',
       'Old work',
     ]);
     const [parent, child] = sessionRows(page);
-    // Faded: no amber, its text tertiary, its icons dimmed; the provider mark keeps its colour (3:1).
-    expect(parent!.classes()).toEqual(expect.arrayContaining(['icons-faded', 'text-tertiary']));
-    expect(parent!.classes()).not.toContain('bg-attn-bg');
-    const cells = parent!.findAll('[role=cell]');
-    expect(cells[2]!.classes()).toContain('text-tertiary');
-    expect(cells[2]!.classes()).not.toContain('text-attn');
-    expect(cells[3]!.classes()).toContain('text-tertiary');
-    expect(cells[4]!.find('img').classes()).not.toContain('opacity-55');
+    // Faded: no amber word, its text tertiary, its icons dimmed; the provider mark keeps its colour (3:1).
+    expect(parent!.classes()).toContain('icons-faded');
+    expect(parent!.findAll('.text-attn')).toHaveLength(0);
+    expect(parent!.get('[data-session-name]').classes()).toContain('text-tertiary');
+    expect(parent!.get('[data-doing]').classes()).toContain('text-tertiary');
+    expect(parent!.get('[data-account-mark]').classes()).not.toContain('text-icon-faded');
     expect(child!.classes()).not.toContain('icons-faded');
-    expect(child!.find('[role=cell]').attributes('aria-label')).toBe('Working');
-    // Only the Codex sessions count.
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '1 working 0 waiting for you 1 idle',
-    );
-    expect(page.text()).not.toContain('No sessions for the checked accounts');
+    expect(stateOf(child!)).toBe('Working');
+    expect(page.text()).not.toContain('No sessions for the chosen accounts');
   });
 
-  it('shows the end of each session id in its own column, so time-ordered ids started together differ', () => {
+  it("says a line's whole text and the end of its id in its name's tooltip, so ids started together differ", async () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' })]);
     // Codex's ids are UUID v7: sessions started within about a minute share their first 8 characters.
     st.sessions = [
       session({ id: '019a8c3e-1f2a-7b3c-9d4e-5f6a7b8c9d0e', accountId: 'main', state: 'working', name: 'Same task' }),
-      session({ id: '019a8c3e-4b5c-7d6e-8f90-a1b2c3d4e5f6', accountId: 'main', state: 'working', name: 'Same task' }),
+      session({
+        id: '019a8c3e-4b5c-7d6e-8f90-a1b2c3d4e5f6',
+        accountId: 'main',
+        state: 'working',
+        name: 'Same task',
+        doing: '',
+      }),
     ];
     store.state = st;
-    const page = mount(OverviewPage);
-    const heads = page.findAll('[aria-labelledby=sessions-heading] [role=columnheader]').map((h) => h.text());
-    expect(heads.slice(5)).toEqual(['Subagents', 'ID', 'Running for']);
-    const ids = sessionRows(page).map((r) => r.findAll('[role=cell]')[6]!);
-    expect(ids.map((c) => c.text())).toEqual(['7b8c9d0e', 'c3d4e5f6']);
-    expect(ids[0]!.classes()).toEqual(expect.arrayContaining(['font-mono', 'text-tertiary']));
+    const page = mount(OverviewPage, { attachTo: document.body });
+    const said: string[] = [];
+    for (const row of sessionRows(page)) {
+      const name = row.get<HTMLButtonElement>('button[data-session-name]');
+      name.element.focus();
+      await flushPromises();
+      said.push(document.getElementById(name.attributes('aria-describedby') ?? '')!.textContent!);
+      name.element.blur();
+    }
+    expect(said).toEqual(['Same task\nEditing files\nOn Main\nID 7b8c9d0e', 'Same task\nOn Main\nID c3d4e5f6']);
+    page.unmount();
   });
 
   it('draws each part of the connectors once, through the row border and padding without overlap', () => {
@@ -535,117 +588,86 @@ describe('OverviewPage', () => {
     store.state = st;
     const page = mount(OverviewPage);
     // Per row, per level: the parts drawn there.
+    const levels = (r: Row) => r.findAll('.self-stretch > [aria-hidden=true].self-stretch');
     const parts = sessionRows(page).map((r) =>
-      r
-        .findAll('[role=cell]')[1]!
-        .findAll(':scope > [aria-hidden=true]')
-        .map((level) =>
-          level
-            .findAll('[data-line]')
-            .map((l) => l.attributes('data-line'))
-            .join('+'),
-        ),
+      levels(r).map((level) =>
+        level
+          .findAll('[data-line]')
+          .map((l) => l.attributes('data-line'))
+          .join('+'),
+      ),
     );
     expect(parts).toEqual([[], ['rail+stub'], ['rail', 'rail+stub'], ['rail', 'elbow'], ['elbow'], ['', 'elbow']]);
-    for (const level of page.findAll('[aria-labelledby=sessions-heading] [role=cell] > [aria-hidden=true]')) {
+    for (const level of sessionRows(page).flatMap(levels)) {
       const lines = level.findAll('[data-line]');
       // One vertical and one horizontal line at most in a level, each from one element.
       expect(lines.filter((l) => l.classes().includes('border-l'))).toHaveLength(Math.min(1, lines.length));
       expect(lines.filter((l) => l.classes().includes('border-b')).length).toBeLessThanOrEqual(1);
       for (const l of lines) {
         const c = l.classes();
-        // From the top of the row's border to the bottom of its padding: the border and py-2.25 above, py-2.25 below.
-        if (c.includes('border-l')) expect(c).toContain('-top-2.5');
-        if (l.attributes('data-line') === 'rail') expect(c).toContain('-bottom-2.25');
+        // From the top of the row's border to its bottom edge: the cell is as high as the row.
+        if (c.includes('border-l')) expect(c).toContain('-top-px');
+        if (l.attributes('data-line') === 'rail') expect(c).toContain('bottom-0');
         // The stub starts right of the rail, which has the pixel they share.
         if (l.attributes('data-line') === 'stub') expect(c).toContain('left-2.25');
       }
     }
-    expect(sessionRows(page)[0]!.classes()).toContain('py-2.25');
+    const [row] = sessionRows(page);
+    expect(row!.classes()).toContain('min-h-11');
+    expect(row!.classes().some((c) => c.startsWith('py-'))).toBe(false);
   });
 
-  it('lists sessions with waiting rows first and counts them in the legend', () => {
+  it('lists the sessions under what needs the user, what works and what is idle, each group with its count', () => {
     const page = withSessions();
+    expect(groups(page)).toEqual(['Needs you 1', 'Working 1', 'Idle 1']);
     const rows = sessionRows(page);
-    expect(rows.map((r) => r.find('[role=cell]').attributes('aria-label'))).toEqual([
-      'Waiting for you',
-      'Working',
-      'Idle',
-    ]);
-    expect(rows[0]!.classes()).toContain('bg-attn-bg');
+    expect(rows.map(stateOf)).toEqual(['Waiting for you', 'Working', 'Idle']);
+    // The amber is the hand's; the words of what waits are only firmer.
+    expect(rows[0]!.findAll('.text-attn-icon')).toHaveLength(1);
+    expect(rows[0]!.get('[data-doing]').classes()).toEqual(expect.arrayContaining(['font-medium', 'text-text']));
+    expect(rows.slice(1).flatMap((r) => r.findAll('.text-attn-icon'))).toHaveLength(0);
     expect(rows[0]!.text()).toContain('#55402: Fix login');
     expect(rows[0]!.text()).toContain('Asks to run a command');
     expect(rows[1]!.find('button[aria-label*=subagents]').attributes('aria-label')).toBe('2 subagents: Explore, Plan');
     expect(rows[1]!.text()).toContain('30m');
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '1 working 1 waiting for you 1 idle',
-    );
     expect(page.text()).not.toContain('Session off');
     expect(page.text()).not.toContain('Session old');
   });
 
-  it("keeps the legend's working spinner still while nothing works, so the window draws nothing", async () => {
+  it('turns a spinner only for a session that works, so the window draws nothing while none does', async () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' })]);
     st.sessions = [session({ id: 'i1', accountId: 'main', state: 'idle' })];
     store.state = st;
     const page = mount(OverviewPage);
-    const legend = () => page.get('[aria-label="Sessions shown by state"]');
-    expect(legend().findAll('.animate-spin-slow')).toHaveLength(0);
     expect(page.findAll('.animate-spin-slow')).toHaveLength(0);
     store.state = { ...st, sessions: [session({ id: 'i1', accountId: 'main', state: 'working' })] };
     await flushPromises();
-    expect(legend().findAll('.animate-spin-slow')).toHaveLength(1);
+    expect(sessionRows(page)[0]!.findAll('.animate-spin-slow')).toHaveLength(1);
   });
 
-  it('shows a Doing now the column cuts short in the shared tooltip, on hover and keyboard focus', async () => {
-    store.now = NOW;
-    const st = state([account({ id: 'main', label: 'Main' })]);
-    const long = 'Using azure devops work items and pipelines';
-    st.sessions = [
-      session({ id: 'long', accountId: 'main', state: 'working', doing: long }),
-      session({ id: 'short', accountId: 'main', state: 'working', doing: 'Editing files' }),
-    ];
-    store.state = st;
-    // Only the long one is wider than its column.
-    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
-    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.dataset.doing === 'claude:long' ? 400 : 0;
-      },
-    });
-    const page = mount(OverviewPage, { attachTo: document.body });
-    try {
-      await flushPromises();
-      const [longRow, shortRow] = sessionRows(page);
-      const button = longRow!.get<HTMLButtonElement>('button[data-doing]');
-      expect(button.text()).toBe(long);
-      expect(button.attributes('data-grace-area-trigger')).toBeDefined();
-      expect(button.attributes('title')).toBeUndefined();
-      button.element.focus();
-      await flushPromises();
-      expect(document.getElementById(button.attributes('aria-describedby') ?? '')?.textContent).toBe(long);
-      // One that fits is plain text: no tooltip, no focus stop.
-      expect(shortRow!.find('button[data-doing]').exists()).toBe(false);
-      expect(shortRow!.get('span[data-doing]').text()).toBe('Editing files');
-    } finally {
-      page.unmount();
-      if (own) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', own);
-      else delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
-    }
+  it('folds a group from its line, from the keyboard too, and shows it again', async () => {
+    const page = withSessions();
+    const working = band(page, 'working');
+    expect(working.element.tagName).toBe('BUTTON');
+    expect(working.attributes('aria-expanded')).toBe('true');
+    await working.trigger('click');
+    expect(working.attributes('aria-expanded')).toBe('false');
+    expect(sessionRows(page).map(stateOf)).toEqual(['Waiting for you', 'Idle']);
+    expect(groups(page)).toEqual(['Needs you 1', 'Working 1', 'Idle 1']);
+    await working.trigger('click');
+    expect(sessionRows(page)).toHaveLength(3);
   });
 
   it('shows the now chip and the sparkline per account', () => {
     const page = withSessions();
-    const accountRows = page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    expect(accountRows[1]!.find('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 working, 1 idle');
-    const second = accountRows[2]!;
-    expect(second.find('[aria-label^="Now:"]').classes()).toContain('bg-attn-bg');
-    expect(second.find('svg').attributes('aria-label')).toBe(
+    const [main, second] = cards(page);
+    expect(main!.get('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 working, 1 idle');
+    expect(second!.get('[aria-label^="Now:"]').findAll('.text-attn')).toHaveLength(1);
+    expect(second!.get('svg[role=img]').attributes('aria-label')).toBe(
       'Second, last 2 hours: up to 2 sessions working, waited for you once',
     );
-    expect(second.findAll('circle')).toHaveLength(1);
+    expect(second!.findAll('[data-waited]')).toHaveLength(1);
   });
 
   it('shows a session signed in as someone else in amber and counts it for no account', () => {
@@ -664,16 +686,17 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    const account0 = page.findAll('[aria-labelledby=accounts-heading] [role=row]')[1]!;
+    const account0 = cards(page)[0]!;
     expect(account0.text()).not.toContain('main@example.com');
     expect(account0.get('button.text-attn').text()).toBe('Signed in as me@home.example');
     expect(account0.find('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 idle');
     const rows = sessionRows(page);
-    expect(rows[0]!.findAll('[role=cell]')[4]!.text()).toBe('Signed in as me@home.example');
-    expect(rows[1]!.findAll('[role=cell]')[4]!.text()).toBe('Main');
+    expect(accountOf(rows[0]!).text()).toBe('Signed in as me@home.example');
+    expect(accountOf(rows[0]!).classes()).toContain('text-attn');
+    expect(accountOf(rows[1]!).text()).toBe('Main');
   });
 
-  it('keeps every sessions row on one line: name, doing now, project and account truncate, the full text in title (Doing now: in its tooltip when cut short)', () => {
+  it('keeps every session on one line: its texts truncate, whole in the tooltip', () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' }), account({ id: 'x', label: 'Second account' })]);
     st.sessions = [
@@ -691,28 +714,22 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    const rows = sessionRows(page);
-    const [, child, signedIn] = rows;
-    const cells = child!.findAll('[role=cell]');
-    const name = cells[1]!.get('.truncate');
-    expect(name.attributes('title')).toBe('A long session name that would wrap in a narrow table');
+    const [parent, child, signedIn] = sessionRows(page);
+    const tips = page.findAllComponents({ name: 'WTooltip' }).map((t) => String(t.props('text')));
+    expect(tips).toContain(
+      'A long session name that would wrap in a narrow table\nWaiting for your next message\nOn Second account\nID k1',
+    );
+    expect(tips).toContain('Session w\nEditing files\nSigned in as someone-else@example.com\nID w');
     // Screen readers still hear who started it.
-    expect(name.text()).toBe('A long session name that would wrap in a narrow table. Started by Overview design');
-    const doing = cells[2]!.get('[data-doing]');
-    expect(doing.text()).toBe('Waiting for your next message');
-    expect(doing.attributes('title')).toBeUndefined();
-    expect(cells[2]!.attributes('title')).toBeUndefined();
-    expect(cells[3]!.attributes('title')).toBe('a-rather-long-project-name');
-    const label = cells[4]!.get('.truncate');
-    expect(label.text()).toBe('Second account');
-    expect(label.attributes('title')).toBe('Second account');
-    for (const el of [name, doing, cells[3]!, label]) {
-      expect(el.classes()).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
-      expect(el.classes()).not.toContain('break-words');
-    }
-    const other = signedIn!.findAll('[role=cell]')[4]!.get('.truncate');
-    expect(other.classes()).toContain('text-attn');
-    expect(other.attributes('title')).toBe('Signed in as someone-else@example.com');
+    expect(nameOf(child!)).toBe('A long session name that would wrap in a narrow table. Started by Overview design');
+    // The project stands beside the name of a session nobody here started; one under another is in its parent's.
+    expect(parent!.get('.now-project').text()).toBe('warden');
+    expect(child!.find('.now-project').exists()).toBe(false);
+    expect(accountOf(child!).text()).toBe('Second account');
+    for (const row of [parent!, child!, signedIn!])
+      for (const el of [row.get('[data-session-name]'), row.get('[data-doing]'), accountOf(row)])
+        expect(el.classes()).toContain('truncate');
+    expect(accountOf(signedIn!).attributes('title')).toBe('Signed in as someone-else@example.com');
     expect(page.html()).not.toContain('break-words');
   });
 
@@ -722,8 +739,8 @@ describe('OverviewPage', () => {
     expect(strip.classes()).toEqual(expect.arrayContaining(['h-9', 'min-w-32', 'overflow-x-auto']));
     expect(strip.find('button').exists()).toBe(false);
     expect(page.text()).not.toContain('Stop showing only');
-    await page.findAll('[aria-labelledby=accounts-heading] [role=row]')[2]!.trigger('click');
-    expect(page.get('button[role=checkbox][aria-checked=true]').attributes('aria-label')).toBe(
+    await cards(page)[1]!.trigger('click');
+    expect(page.get('[data-account-card] button[aria-pressed=true]').attributes('aria-label')).toBe(
       'Show only the sessions of Second',
     );
     expect(sessionRows(page)).toHaveLength(1);
@@ -736,7 +753,7 @@ describe('OverviewPage', () => {
     expect(sessionRows(page)).toHaveLength(3);
   });
 
-  it('sorts sessions of one state oldest first, and shows a finished one for 10 minutes, last and uncounted', () => {
+  it('sorts sessions of one state oldest first, and shows a finished one for 10 minutes, last and apart', () => {
     store.now = NOW;
     const st = state([account({ id: 'main', label: 'Main' })]);
     st.sessions = [
@@ -747,15 +764,8 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    expect(sessionRows(page).map((r) => r.findAll('[role=cell]')[1]!.text())).toEqual([
-      'Session wait',
-      'Session old',
-      'Session new',
-      'Session done',
-    ]);
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '2 working 1 waiting for you 0 idle',
-    );
+    expect(names(page)).toEqual(['Session wait', 'Session old', 'Session new', 'Session done']);
+    expect(groups(page)).toEqual(['Needs you 1', 'Working 2', 'Ended and not known 1']);
   });
 
   it('does not mark a waiting session from the session list in amber', () => {
@@ -763,7 +773,11 @@ describe('OverviewPage', () => {
     const st = state([account({ id: 'main', label: 'Main' })]);
     st.sessions = [session({ id: 'l', accountId: 'main', state: 'waiting', source: 'list' })];
     store.state = st;
-    expect(sessionRows(mount(OverviewPage))[0]!.classes()).not.toContain('bg-attn-bg');
+    const page = mount(OverviewPage);
+    const row = sessionRows(page)[0]!;
+    expect(row.findAll('.text-attn, .text-attn-icon')).toHaveLength(0);
+    expect(stateOf(row)).toBe('State not known, no status hook');
+    expect(groups(page)).toEqual(['Ended and not known 1']);
   });
 
   it('fades the whole row of an ended session and of one whose state is not known, but not a working one', () => {
@@ -783,28 +797,27 @@ describe('OverviewPage', () => {
     ];
     store.state = st;
     const page = mount(OverviewPage);
-    const [work, listed, ended] = sessionRows(page);
-    expect(work!.findAll('[role=cell]')[1]!.text()).toBe('Session work');
-    expect(work!.classes()).not.toContain('icons-faded');
-    expect(work!.classes()).not.toContain('text-tertiary');
-    expect(work!.findAll('[role=cell]')[2]!.classes()).toContain('text-secondary');
-    for (const [row, label] of [
-      [listed!, 'State not known, no status hook'],
-      [ended!, 'Done'],
+    const rows = new Map(sessionRows(page).map((r) => [r.attributes('data-now-row'), r]));
+    const work = rows.get('work')!;
+    expect(nameOf(work)).toBe('Session work');
+    expect(work.classes()).not.toContain('icons-faded');
+    expect(work.get('[data-session-name]').classes()).not.toContain('text-tertiary');
+    expect(work.get('[data-doing]').classes()).toContain('text-secondary');
+    for (const [id, label] of [
+      ['listed', 'State not known, no status hook'],
+      ['ended', 'Ended'],
     ] as const) {
-      expect(row.classes()).toEqual(expect.arrayContaining(['icons-faded', 'text-tertiary']));
-      expect(row.classes()).not.toContain('bg-attn-bg');
-      expect(row.findAll('[role=cell]')[0]!.attributes('aria-label')).toBe(label);
+      const row = rows.get(id)!;
+      expect(row.classes()).toContain('icons-faded');
+      expect(stateOf(row)).toBe(label);
       expect(row.text()).not.toContain('Shown only for the sessions under it');
-      // No amber anywhere in it: the doing text and a changed sign-in are tertiary too.
-      expect(row.findAll('.text-attn')).toHaveLength(0);
-      expect(row.findAll('[role=cell]')[2]!.classes()).toContain('text-tertiary');
+      // No amber anywhere in it: the doing text and a changed sign-in are quiet too.
+      expect(row.findAll('.text-attn, .text-attn-icon')).toHaveLength(0);
+      expect(row.get('[data-session-name]').classes()).toContain('text-tertiary');
+      expect(row.get('[data-doing]').classes()).toContain('text-tertiary');
     }
-    expect(ended!.text()).toContain('Signed in as sam@example.com');
-    // They still count as before: the listed one as not known (not shown in the counts), the ended one not at all.
-    expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-      '1 working 0 waiting for you 0 idle',
-    );
+    expect(rows.get('ended')!.text()).toContain('Signed in as sam@example.com');
+    expect(groups(page)).toEqual(['Working 1', 'Ended and not known 2']);
   });
 
   it('says when there are no sessions at all', () => {
@@ -813,7 +826,7 @@ describe('OverviewPage', () => {
     expect(mount(OverviewPage).text()).toContain('No sessions right now');
   });
 
-  describe('the ended and not-known checkbox', () => {
+  describe('the ended and not known group', () => {
     function quietState(show = true) {
       store.now = NOW;
       const st = state([account({ id: 'main', label: 'Main' }), account({ id: 'x', label: 'Second' })]);
@@ -827,101 +840,88 @@ describe('OverviewPage', () => {
       ];
       return st;
     }
-    const toggle = (page: ReturnType<typeof mount>) => page.find('[data-quiet-toggle]');
-    const box = (page: ReturnType<typeof mount>) => toggle(page).get('[role=switch]');
-    const names = (page: ReturnType<typeof mount>) => sessionRows(page).map((r) => r.findAll('[role=cell]')[1]!.text());
 
-    it('is a small switch that always shows, with how many after the account filter, 0 too', async () => {
+    it('comes last, counts what is in it after the account filter, and is not there with nothing in it', async () => {
       store.state = quietState();
       const page = mount(OverviewPage);
-      expect(toggle(page).text().replace(/\s+/g, ' ')).toBe('Ended and not known 3');
-      expect(box(page).attributes('aria-checked')).toBe('true');
-      expect(box(page).classes()).toContain('h-4');
-      // A labelled switch at the right end, after the counts.
-      const right = page.get('#sessions-heading').element.parentElement!.lastElementChild!;
-      expect(right.firstElementChild!.getAttribute('aria-label')).toBe('Sessions shown by state');
-      expect(right.lastElementChild).toBe(toggle(page).element);
-      expect(toggle(page).get('label').attributes('for')).toBe(box(page).attributes('id'));
-      await page.get('button[role=checkbox][aria-label$="of Second"]').trigger('click');
-      expect(toggle(page).text().replace(/\s+/g, ' ')).toBe('Ended and not known 1');
+      expect(groups(page)).toEqual(['Working 1', 'Idle 1', 'Ended and not known 2']);
+      expect(band(page, 'quiet').attributes('aria-expanded')).toBe('true');
+      await filterOf(page, 'Second').trigger('click');
+      expect(groups(page)).toEqual(['Working 1', 'Ended and not known 1']);
 
       const st = quietState();
       st.sessions = st.sessions.filter((s) => s.state !== 'done' && s.source !== 'list');
       store.state = st;
-      const none = mount(OverviewPage);
-      expect(toggle(none).text().replace(/\s+/g, ' ')).toBe('Ended and not known 0');
-      expect(box(none).attributes('aria-checked')).toBe('true');
+      expect(groups(mount(OverviewPage))).toEqual(['Working 1', 'Idle 1']);
     });
 
-    it('hides ended and not-known rows while off, keeping a faded parent of a shown one, and the counts', () => {
+    it('folded, keeps its line and its count, and an ended parent of a working session stays in its place', () => {
       store.state = quietState(false);
       const page = mount(OverviewPage);
-      expect(box(page).attributes('aria-checked')).toBe('false');
-      expect(names(page)).toEqual([
-        'Idle',
-        'Ended parent. Shown only for the sessions under it',
-        'Child. Started by Ended parent',
-      ]);
-      expect(sessionRows(page).map((r) => r.classes().includes('icons-faded'))).toEqual([false, true, false]);
-      expect(page.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-        '1 working 0 waiting for you 1 idle',
-      );
+      expect(band(page, 'quiet').attributes('aria-expanded')).toBe('false');
+      expect(groups(page)).toEqual(['Working 1', 'Idle 1', 'Ended and not known 2']);
+      expect(names(page)).toEqual(['Ended parent', 'Child. Started by Ended parent', 'Idle']);
+      expect(sessionRows(page).map((r) => r.classes().includes('icons-faded'))).toEqual([true, false, false]);
 
       store.state = quietState(true);
-      const shown = mount(OverviewPage);
-      expect(names(shown)).toHaveLength(5);
-      expect(names(shown)).toContain('Ended parent');
-      expect(shown.get('[aria-label="Sessions shown by state"]').text().replace(/\s+/g, ' ')).toBe(
-        '1 working 0 waiting for you 1 idle',
-      );
+      expect(names(mount(OverviewPage))).toHaveLength(5);
     });
 
-    it('says when only hidden sessions are left, or the filtered message while accounts are checked', async () => {
+    it('still says how many there are when only folded sessions are left', async () => {
       const st = quietState(false);
-      st.sessions = st.sessions.filter((s) => s.state === 'done' || s.source === 'list');
+      st.sessions = st.sessions.filter((s) => s.id === 'm2');
       store.state = st;
       const page = mount(OverviewPage);
-      expect(sessionRows(page)).toHaveLength(1);
-      expect(page.text()).toContain('Only ended and not-known sessions, hidden');
+      expect(sessionRows(page)).toHaveLength(0);
+      expect(groups(page)).toEqual(['Ended and not known 1']);
       expect(page.text()).not.toContain('No sessions right now');
-      await page.get('button[role=checkbox][aria-label$="of Second"]').trigger('click');
-      expect(page.text()).toContain('No sessions for the checked accounts');
+      await filterOf(page, 'Second').trigger('click');
+      expect(page.text()).toContain('No sessions for the chosen accounts');
     });
 
-    it('saves the choice when pressed', async () => {
+    it('remembers being folded, and says why when that could not be saved', async () => {
       store.state = quietState();
-      const calls = fakeServer(() => ({
-        ...store.state!,
-        settings: { ...store.state!.settings, showQuietSessions: false },
-      }));
+      let refuse = false;
+      const calls = fakeServer(() =>
+        refuse
+          ? { status: 500, error: 'Warden could not save its settings.' }
+          : { ...store.state!, settings: { ...store.state!.settings, showQuietSessions: false } },
+      );
       const page = mount(OverviewPage);
-      await box(page).trigger('click');
+      await band(page, 'quiet').trigger('click');
       await flushPromises();
       expect(calls).toEqual([{ method: 'PUT', path: '/api/settings', body: { showQuietSessions: false } }]);
-      expect(box(page).attributes('aria-checked')).toBe('false');
+      expect(band(page, 'quiet').attributes('aria-expanded')).toBe('false');
       expect(names(page)).not.toContain('Ended alone');
+
+      refuse = true;
+      await band(page, 'quiet').trigger('click');
+      await flushPromises();
+      expect(calls.at(-1)!.body).toEqual({ showQuietSessions: true });
+      expect(page.get('[aria-labelledby=now-heading] [role=alert]').text()).toBe('Warden could not save its settings.');
+      expect(band(page, 'quiet').attributes('aria-expanded')).toBe('false');
     });
   });
 
-  it('filters by several accounts, unchecks one from its box, and Show all clears the rest', async () => {
+  it('filters by several accounts, lets one go from its button, and Show all clears the rest', async () => {
     const page = withSessions();
-    const accountRows = () => page.findAll('[aria-labelledby=accounts-heading] [role=row]');
-    await accountRows()[1]!.trigger('click');
-    await accountRows()[2]!.trigger('click');
-    expect(page.findAll('button[role=checkbox][aria-checked=true]')).toHaveLength(2);
+    await cards(page)[0]!.trigger('click');
+    await cards(page)[1]!.trigger('click');
+    expect(page.findAll('[data-account-card] button[aria-pressed=true]')).toHaveLength(2);
     expect(sessionRows(page)).toHaveLength(3);
-    // The box sits inside the row: one click on it toggles once.
-    await page.get('[aria-label="Show only the sessions of Main"]').trigger('click');
-    expect(page.get('[aria-label="Show only the sessions of Main"]').attributes('aria-checked')).toBe('false');
+    // The button sits inside the row: one click on it toggles once.
+    await filterOf(page, 'Main').trigger('click');
+    expect(filterOf(page, 'Main').attributes('aria-pressed')).toBe('false');
     expect(sessionRows(page)).toHaveLength(1);
-    expect(accountRows()[2]!.classes()).toContain('bg-selected-bg');
-    expect(accountRows()[1]!.classes()).not.toContain('bg-selected-bg');
+    // Chosen, a row keeps a tint of its own.
+    expect(filterOf(page, 'Second').attributes('aria-pressed')).toBe('true');
+    expect(cards(page).map((c) => c.classes().includes('bg-chip-off'))).toEqual([false, true]);
 
     await page
       .findAll('button')
       .find((b) => b.text() === 'Show all')!
       .trigger('click');
-    expect(page.findAll('button[role=checkbox][aria-checked=true]')).toHaveLength(0);
+    expect(page.findAll('[data-account-card] button[aria-pressed=true]')).toHaveLength(0);
     expect(page.text()).not.toContain('Stop showing only');
     expect(sessionRows(page)).toHaveLength(3);
   });
@@ -932,19 +932,19 @@ describe('OverviewPage', () => {
     st.sessions = [session({ id: 'w1', accountId: 'main', state: 'working' })];
     store.state = st;
     const page = mount(OverviewPage);
-    await page.findAll('[aria-labelledby=accounts-heading] [role=row]')[2]!.trigger('click');
-    expect(page.text()).toContain('No sessions for the checked accounts');
+    await cards(page)[1]!.trigger('click');
+    expect(page.text()).toContain('No sessions for the chosen accounts');
   });
 
   it('forgets a checked account once it is switched off, showing every session again', async () => {
     const page = withSessions();
-    await page.findAll('[aria-labelledby=accounts-heading] [role=row]')[2]!.trigger('click');
+    await cards(page)[1]!.trigger('click');
     expect(sessionRows(page)).toHaveLength(1);
     const st = store.state!;
     store.state = { ...st, accounts: st.accounts.map((a) => (a.id === 'x' ? { ...a, enabled: false } : a)) };
     await page.vm.$nextTick();
     expect(page.text()).not.toContain('Stop showing only');
-    expect(sessionRows(page).map((r) => r.find('[role=cell]').attributes('aria-label'))).toEqual(['Working', 'Idle']);
+    expect(sessionRows(page).map(stateOf)).toEqual(['Working', 'Idle']);
   });
 
   it('lists the limit resets of the accounts in use beside them, and nothing while there are none', () => {
@@ -1077,13 +1077,8 @@ describe('OverviewPage', () => {
         .findAll('li')
         .map((i) => i.text());
     const hidden = (page: ReturnType<typeof mount>) => list(page).find('[data-resets-hidden]');
-    async function openFilter(page: ReturnType<typeof mount>) {
-      await page.get('button[aria-label="Filter limit resets"]').trigger('keydown', { key: 'Enter' });
-      await flushPromises();
-      return page.findAll('[role=menuitemcheckbox]');
-    }
 
-    it("counts each account's resets in the menu whatever the filter leaves out", async () => {
+    it("counts each account's resets on the chips whatever the filter leaves out", () => {
       const st = filterState(['c'], true);
       st.accounts = st.accounts.map((a) =>
         a.id === 'c'
@@ -1094,7 +1089,7 @@ describe('OverviewPage', () => {
       const page = mount(OverviewPage, { attachTo: document.body });
       // Only Main's soonest shows, and the heading counts just it.
       expect(list(page).get('[data-resets-shown]').text()).toBe('1');
-      const items = await openFilter(page);
+      const items = chips(page);
       expect(items.slice(0, 2).map((i) => i.get('[data-reset-count]').text())).toEqual(['2', '3']);
       page.unmount();
     });
@@ -1104,25 +1099,25 @@ describe('OverviewPage', () => {
       const page = mount(OverviewPage, { attachTo: document.body });
       expect(titles(page)).toHaveLength(4);
       expect(hidden(page).exists()).toBe(false);
-      const items = await openFilter(page);
+      const items = chips(page);
       // Each account with how many resets it has (said in full to a screen reader).
       expect(items.map((i) => i.text().replace(/\s+/g, ' '))).toEqual([
         'Main 2, 2 resets',
         'Codex 2, 2 resets',
-        'Only the soonest per account',
+        'Soonest only',
       ]);
       expect(items[0]!.get('[data-reset-count]').text()).toBe('2');
-      expect(items.map((i) => i.attributes('aria-checked'))).toEqual(['true', 'true', 'false']);
-      // The menu sits inside the list's section.
-      expect(list(page).find('[role=menu]').exists()).toBe(true);
+      expect(items.map((i) => i.attributes('aria-pressed'))).toEqual(['true', 'true', 'false']);
+      // The chips sit in the list's card, a named group.
+      expect(list(page).get('[role=group]').attributes('aria-label')).toBe('Filter limit resets');
       page.unmount();
     });
 
-    it('saves a choice and stays open for the next', async () => {
+    it('saves each choice', async () => {
       store.state = filterState(['n']);
       const calls = fakeServer(() => store.state!);
       const page = mount(OverviewPage, { attachTo: document.body });
-      let items = await openFilter(page);
+      const items = chips(page);
       await items[1]!.trigger('click');
       await flushPromises();
       // An id no account with a reset has (here one without resets) stays as it was.
@@ -1131,17 +1126,16 @@ describe('OverviewPage', () => {
         path: '/api/settings',
         body: { hiddenResetAccounts: ['n', 'c'] },
       });
-      // Focus stays in the menu: what the list shows now is said aloud.
+      // Focus stays on the chip: what the list shows now is said aloud.
       expect(page.get('[role=status]').text()).toBe('2 resets shown, 2 hidden.');
-      items = page.findAll('[role=menuitemcheckbox]');
-      expect(items).toHaveLength(3);
-      await items[2]!.trigger('click');
+      expect(chips(page)).toHaveLength(3);
+      await chips(page)[2]!.trigger('click');
       await flushPromises();
       expect(calls.at(-1)!.body).toEqual({ soonestResetOnly: true });
 
       store.state = filterState(['main', 'c']);
       await flushPromises();
-      await page.findAll('[role=menuitemcheckbox]')[0]!.trigger('click');
+      await chips(page)[0]!.trigger('click');
       await flushPromises();
       expect(calls.at(-1)!.body).toEqual({ hiddenResetAccounts: ['c'] });
       page.unmount();
@@ -1171,8 +1165,8 @@ describe('OverviewPage', () => {
       expect(rows[0]!.text()).toBe('The filter leaves out every reset.');
       expect(hidden(page).text()).toBe('4 hidden');
       expect(list(page).get('[data-resets-shown]').text()).toBe('0');
-      const items = await openFilter(page);
-      expect(items.map((i) => i.attributes('aria-checked'))).toEqual(['false', 'false', 'false']);
+      const items = chips(page);
+      expect(items.map((i) => i.attributes('aria-pressed'))).toEqual(['false', 'false', 'false']);
       page.unmount();
     });
 
@@ -1197,22 +1191,17 @@ describe('OverviewPage', () => {
       store.state = filterState();
       const { sent, answers } = slowSettings();
       const page = mount(OverviewPage, { attachTo: document.body });
-      await openFilter(page);
-      await page.findAll('[role=menuitemcheckbox]')[0]!.trigger('click');
-      await page.findAll('[role=menuitemcheckbox]')[1]!.trigger('click');
+      await chips(page)[0]!.trigger('click');
+      await chips(page)[1]!.trigger('click');
       await flushPromises();
       // Both show at once; the second waits for the first's answer.
-      expect(page.findAll('[role=menuitemcheckbox]').map((i) => i.attributes('aria-checked'))).toEqual([
-        'false',
-        'false',
-        'false',
-      ]);
+      expect(chips(page).map((i) => i.attributes('aria-pressed'))).toEqual(['false', 'false', 'false']);
       expect(sent).toEqual([{ hiddenResetAccounts: ['main'] }]);
       answers.shift()!();
       await flushPromises();
       expect(sent).toEqual([{ hiddenResetAccounts: ['main'] }, { hiddenResetAccounts: ['main', 'c'] }]);
       // The first answer (Codex still shown) never undoes the second choice meanwhile.
-      expect(page.findAll('[role=menuitemcheckbox]')[1]!.attributes('aria-checked')).toBe('false');
+      expect(chips(page)[1]!.attributes('aria-pressed')).toBe('false');
       answers.shift()!();
       await flushPromises();
       expect(store.state!.settings.hiddenResetAccounts).toEqual(['main', 'c']);
@@ -1227,8 +1216,7 @@ describe('OverviewPage', () => {
       store.state = st;
       const calls = fakeServer(() => store.state!);
       const page = mount(OverviewPage, { attachTo: document.body });
-      await openFilter(page);
-      await page.findAll('[role=menuitemcheckbox]')[0]!.trigger('click');
+      await chips(page)[0]!.trigger('click');
       await flushPromises();
       expect(calls.at(-1)!.body).toEqual({ hiddenResetAccounts: ['p', 'main'] });
       page.unmount();
@@ -1254,7 +1242,6 @@ describe('OverviewPage', () => {
     const restore: (() => void)[] = [];
     afterEach(() => {
       restore.splice(0).forEach((undo) => undo());
-      document.body.innerHTML = '';
     });
 
     /**
@@ -1453,7 +1440,7 @@ describe('OverviewPage', () => {
       // The page stands in for the scrolling panel. The bare list gets its corners from the widget frame.
       const panel = page.element as HTMLElement;
       Object.assign(panel.style, { overflowY: 'auto', position: 'relative' });
-      const frame = page.get('[aria-labelledby=resets-heading] > .border-divider-strong').element as HTMLElement;
+      const frame = page.get('[aria-labelledby=resets-heading] > .card').element as HTMLElement;
       Object.assign(frame.style, {
         borderTopLeftRadius: px(20),
         borderBottomLeftRadius: px(20),
@@ -1545,9 +1532,7 @@ describe('OverviewPage', () => {
       await useWithKeyboard(page, 'Use 5-hour reset on Main');
       // Still going: Codex is left out now, and its row with its Use button goes at once; the used row stays.
       after.settings = { ...after.settings, hiddenResetAccounts: ['c'] };
-      await page.get('button[aria-label="Filter limit resets"]').trigger('keydown', { key: 'Enter' });
-      await flushPromises();
-      await page.findAll('[role=menuitemcheckbox]')[1]!.trigger('click');
+      await chips(page)[1]!.trigger('click');
       await flushPromises();
       expect(page.find('[aria-label="Use Full reset (Weekly + 5 hr) on Codex"]').exists()).toBe(false);
       expect(page.findAll('[data-reset-key]').some((r) => r.text().includes('5-hour reset'))).toBe(true);
@@ -1574,13 +1559,11 @@ describe('OverviewPage', () => {
       await useWithKeyboard(page, 'Use Full reset on Main');
       // Still going: Codex ticked again, and all of each account's resets, show now beside the used row.
       after.settings = { ...after.settings, hiddenResetAccounts: [] };
-      await page.get('button[aria-label="Filter limit resets"]').trigger('keydown', { key: 'Enter' });
-      await flushPromises();
-      await page.findAll('[role=menuitemcheckbox]')[1]!.trigger('click');
+      await chips(page)[1]!.trigger('click');
       await flushPromises();
       expect(page.find('[aria-label="Use Full reset (Weekly + 5 hr) on Codex"]').exists()).toBe(true);
       after.settings = { ...after.settings, soonestResetOnly: false };
-      await page.findAll('[role=menuitemcheckbox]')[2]!.trigger('click');
+      await chips(page)[2]!.trigger('click');
       await flushPromises();
       expect(page.findAll('[aria-label="Use 5-hour reset on Main"]')).toHaveLength(1);
       finish();
@@ -1606,11 +1589,8 @@ describe('OverviewPage', () => {
         return ok(used);
       });
       const page = mount(OverviewPage, { attachTo: document.body });
-      await page.get('button[aria-label="Filter limit resets"]').trigger('keydown', { key: 'Enter' });
+      await chips(page)[2]!.trigger('click');
       await flushPromises();
-      await page.findAll('[role=menuitemcheckbox]')[2]!.trigger('click');
-      await flushPromises();
-      await page.get('button[aria-label="Filter limit resets"]').trigger('keydown', { key: 'Escape' });
       await useWithKeyboard(page, 'Use 5-hour reset on Main');
       await flushPromises();
       answerSave();
@@ -1650,7 +1630,7 @@ describe('OverviewPage', () => {
       await useWithKeyboard(page, 'Use Full reset on Main');
       await flushPromises();
       expect(page.find('[data-resets-all-hidden]').exists()).toBe(true);
-      expect(document.activeElement).toBe(page.get('button[aria-label="Filter limit resets"]').element);
+      expect(document.activeElement).toBe(chips(page)[0]!.element);
       page.unmount();
     });
 

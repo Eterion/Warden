@@ -3,15 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { go, route } from '../route';
 import { store } from '../store';
 import type { State } from '../api';
+import { desktop, quit } from '../desktop';
 import { fakeServer } from '../test/api';
 import { state } from '../test/state';
 import WSlider from '../components/WSlider.vue';
 import AppSection from './AppSection.vue';
 
+vi.mock('../desktop', async (real) => ({ ...(await real<typeof import('../desktop')>()), quit: vi.fn() }));
+
 enableAutoUnmount(afterEach);
 
 afterEach(() => {
   store.state = null;
+  desktop.inApp = false;
   vi.unstubAllGlobals();
   go('');
 });
@@ -41,6 +45,16 @@ describe('AppSection', () => {
     await page.get('#start-with-windows').trigger('click');
     await flushPromises();
     expect(calls.map((c) => c.body)).toEqual([{ keepInTray: true }, { startWithWindows: true }]);
+  });
+
+  it('ends with Quit Warden in the desktop window, and has none in a browser', async () => {
+    expect(setup().page.find('[data-quit]').exists()).toBe(false);
+    desktop.inApp = true;
+    const { page } = setup({ desktop: { startWithWindows: false } });
+    const last = page.findAll('.divide-y > *').at(-1)!;
+    expect(last.text()).toContain('Routing still works; live monitoring stops until you open it again.');
+    await last.get('[data-quit]').trigger('click');
+    expect(quit).toHaveBeenCalledTimes(1);
   });
 
   it('shows the log folder, and opens it only in the desktop app', async () => {

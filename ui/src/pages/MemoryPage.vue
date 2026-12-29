@@ -1,21 +1,22 @@
 <script setup lang="ts">
 // The Memory page: one day at a time, its own address (#/memory is today, #/memory/<yyyy-MM-dd> a past day), so back
 // and forward go through the days seen. Previous and Next go to the nearest day with recordings (Next stops at today,
-// saying why); between them the day opens a calendar to pick any day (MemoryDayPicker). The figures (MemoryFigures:
+// saying why); beside them a strip of the last days picks one (MemoryDayStrip), and
+// the title says it in words. The figures (MemoryFigures:
 // the AI sessions now and their share of the computer, today only; the peak and its time; the computer's memory in use
 // with its meter, amber above 90%; Warden itself), then the stack and account table. The Computer switch shows
 // whole-computer memory. Open group rows divide their band. Group checks are saved, and session checks stay here.
 // Today's page follows each new sample through the long poll (useMemoryDay, which
 // the Overview's Memory card shares), paused while the window is hidden; a past day is read once.
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Minus } from '@lucide/vue';
+import { ChevronDown, ChevronRight } from '@lucide/vue';
 import { useResizeObserver } from '@vueuse/core';
 import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { Provider } from '../api';
-import OwlIcon from '../components/OwlIcon.vue';
+import WardenIcon from '../components/WardenIcon.vue';
 import ProviderMark from '../components/ProviderMark.vue';
 import PageHeader from '../components/PageHeader.vue';
 import SessionTreeLines from '../components/SessionTreeLines.vue';
-import WButton from '../components/WButton.vue';
+import WCheckMark from '../components/WCheckMark.vue';
 import WIconButton from '../components/WIconButton.vue';
 import WTable from '../components/WTable.vue';
 import WTableRow from '../components/WTableRow.vue';
@@ -23,12 +24,12 @@ import WWidget from '../components/WWidget.vue';
 import {
   bandRows,
   chartModel,
+  dayTitle,
   figures,
   isoDay,
   memoryReadings,
   shareText,
   size,
-  stepDays,
   type Band,
   type BandColour,
   type BandRow,
@@ -49,7 +50,7 @@ import { go, route } from '../route';
 import { store, usedAccounts } from '../store';
 import MemoryChart from './MemoryChart.vue';
 import MemoryCellText from './MemoryCellText.vue';
-import MemoryDayPicker from './MemoryDayPicker.vue';
+import MemoryDayStrip from './MemoryDayStrip.vue';
 import MemoryFigures from './MemoryFigures.vue';
 
 const today = computed(() => isoDay(new Date(store.now)));
@@ -237,7 +238,6 @@ const tableCols = computed(() =>
       ? 'grid-cols-memory-past-from gap-x-2'
       : 'grid-cols-memory-past gap-x-2',
 );
-const steps = computed(() => stepDays(days.value, day.value, today.value));
 const nothing = computed(() => !!data.value && data.value.minutes.length === 0 && !isToday.value);
 /** Today, nothing ran all day: the message can take the chart's place. */
 const noSessions = computed(
@@ -353,43 +353,15 @@ async function toggle(r: TableRow): Promise<void> {
   <div class="flex flex-col">
     <PageHeader>
       <h1 class="text-20 font-semibold">Memory</h1>
-      <div class="ml-auto flex items-center gap-1">
-        <h2><MemoryDayPicker :day="day" :today="today" :recorded="days" @pick="show" /></h2>
-        <WIconButton
-          label="Previous day"
-          :icon="ChevronLeft"
-          size="sm"
-          :disabled-reason="steps.prev ? null : 'No earlier day was recorded.'"
-          @click="steps.prev && show(steps.prev)"
-        />
-        <WIconButton
-          label="Next day"
-          :icon="ChevronRight"
-          size="sm"
-          :disabled-reason="steps.next ? null : 'This is today: there is no later day.'"
-          @click="steps.next && show(steps.next)"
-        />
-        <WButton
-          variant="quiet"
-          size="sm"
-          on="panel"
-          class="ml-1"
-          :disabled-reason="isToday ? 'This is today.' : null"
-          @click="show(today)"
-          >Today</WButton
-        >
-      </div>
+      <h2 class="ml-1 flex-auto text-14 text-secondary" data-day>{{ dayTitle(day, today) }}</h2>
     </PageHeader>
+    <MemoryDayStrip class="mb-4" :day="day" :today="today" :recorded="days" :ready="!!data" @pick="show" />
 
     <p v-if="error && !data" class="text-14 text-secondary">
       {{ store.connected ? error : "Warden's core is not running. Start it, and this page fills in by itself." }}
     </p>
     <p v-else-if="!data" class="text-14 text-secondary">Reading the day…</p>
-    <div
-      v-else-if="nothing"
-      data-memory-empty
-      class="rounded-lg border border-divider-strong p-4 text-14 text-tertiary"
-    >
+    <div v-else-if="nothing" data-memory-empty class="card p-4 text-14 text-tertiary">
       Nothing recorded on this day.
     </div>
     <div v-else-if="figs" class="flex flex-col gap-4">
@@ -404,7 +376,7 @@ async function toggle(r: TableRow): Promise<void> {
 
       <div
         v-if="noSessions && !allHidden && !model?.computer && (figs.warden === null || !shown.has('warden'))"
-        class="flex flex-col items-start rounded-lg border border-divider-strong p-4 text-14 text-tertiary"
+        class="card flex flex-col items-start p-4 text-14 text-tertiary"
         data-memory-none
       >
         No AI sessions are running.
@@ -484,7 +456,7 @@ async function toggle(r: TableRow): Promise<void> {
           <WTableRow
             v-for="r in rows"
             :key="r.band.key"
-            class="group cursor-pointer py-2.25 text-13 hov:bg-row-hover press:not-has-[[aria-expanded]:active]:not-has-[[data-started-from]:active]:bg-row-press"
+            class="group cursor-pointer min-h-11 text-13 hov:bg-row-hover press:not-has-[[aria-expanded]:active]:not-has-[[data-started-from]:active]:bg-row-press"
             :data-band-row="r.band.key"
             :data-session-of="r.session ? r.group.key : undefined"
           >
@@ -495,20 +467,14 @@ async function toggle(r: TableRow): Promise<void> {
                 :aria-checked="r.checked"
                 :aria-disabled="(!r.session && savingGroups.has(r.group.key)) || undefined"
                 :aria-label="`Show ${r.band.label}${r.session ? ` under ${r.group.label}` : ''} in the chart`"
-                :class="[
-                  'inline-flex size-4 cursor-pointer items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator',
-                  r.checked !== false
-                    ? 'bg-primary text-on-primary group-hov:bg-primary-hover group-not-has-[[aria-expanded]:active]:group-not-has-[[data-started-from]:active]:group-press:bg-primary-press'
-                    : 'border-2 border-control group-hov:bg-chip-off group-not-has-[[aria-expanded]:active]:group-not-has-[[data-started-from]:active]:group-press:bg-press',
-                ]"
+                class="-m-0.5 inline-flex size-6 cursor-pointer items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-indicator"
               >
-                <Check v-if="r.checked === true" class="size-3" :stroke-width="3" aria-hidden="true" />
-                <Minus v-else-if="r.checked === 'mixed'" class="size-3" :stroke-width="3" aria-hidden="true" />
+                <WCheckMark :checked="r.checked" />
               </button>
             </span>
             <div role="cell" class="flex min-w-0 items-center self-stretch">
               <SessionTreeLines v-if="r.session" :depth="1" :rails="[]" :last="r.last" disclosure />
-              <div v-else class="size-6 shrink-0">
+              <div v-else class="-my-0.5 size-6 shrink-0">
                 <WIconButton
                   v-if="r.group.kind !== 'warden' && r.group.series.length"
                   size="xs"
@@ -517,16 +483,16 @@ async function toggle(r: TableRow): Promise<void> {
                   :aria-expanded="expanded.has(r.group.key)"
                 />
               </div>
-              <span
-                aria-hidden="true"
-                data-memory-swatch
-                :class="[
-                  'mr-2 size-3 shrink-0 rounded-xs',
-                  highlighted === r.band.key ? 'bg-chart-hover' : SWATCH[r.band.colour],
-                ]"
-              ></span>
-              <span class="flex min-w-0 items-center gap-1.5">
-                <OwlIcon v-if="r.band.kind === 'warden'" :size="12" class="shrink-0 text-icon" aria-hidden="true" />
+              <span class="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  data-memory-swatch
+                  :class="[
+                    'size-2.5 shrink-0 rounded-xs',
+                    highlighted === r.band.key ? 'bg-chart-hover' : SWATCH[r.band.colour],
+                  ]"
+                ></span>
+                <WardenIcon v-if="r.band.kind === 'warden'" :size="14" class="shrink-0 text-icon" aria-hidden="true" />
                 <ProviderMark
                   v-else-if="r.provider"
                   :provider="r.provider"
@@ -551,7 +517,7 @@ async function toggle(r: TableRow): Promise<void> {
               />
             </div>
             <span v-if="isToday" role="cell" class="flex items-center justify-end gap-1.5 text-secondary tabular-nums">
-              <span aria-hidden="true" class="relative h-2 w-8 shrink-0 rounded-full bg-track" data-now-track>
+              <span aria-hidden="true" class="relative h-2 w-10 shrink-0 rounded-full bg-track" data-now-track>
                 <!-- The panel-colour edge separates the fill from the grey track in every row state. -->
                 <span v-if="r.now && maxNow" class="absolute inset-px">
                   <span

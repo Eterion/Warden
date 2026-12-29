@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// A button with text. Primary comes first in a group; outline is the everyday one (sm: small, on a list row); quiet
-// sits among chips (md) or, small as the legends' text (sm), on the window background or, `on="panel"`, on the
-// content panel (the Limit resets filter), lighting with the panel's hover; link is underlined text. An icon, when
+// A button with text. Primary (the accent) comes first in a group; outline is the everyday one (sm: small, on a list row);
+// quiet has no edge until hovered (md, or sm as small as the legends' text); link is underlined text. An icon, when
 // given, comes before the text; busy sets aria-busy and turns the icon slowly. One that cannot be used says why
 // (`disabledReason`); one usable only sometimes passes `null` while it is, so it stays the same element and keeps focus.
 import type { Component } from 'vue';
@@ -19,8 +18,6 @@ const props = withDefaults(
     busy?: boolean;
     type?: 'button' | 'submit';
     disabledReason?: string | null;
-    /** What a small quiet button sits on: the window background (default) or the content panel. */
-    on?: 'win' | 'panel';
   }>(),
   {
     variant: 'outline',
@@ -29,35 +26,32 @@ const props = withDefaults(
     busy: false,
     type: 'button',
     disabledReason: undefined,
-    on: 'win',
   },
 );
 
 const BASE =
-  'inline-flex shrink-0 cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-indicator disabled:cursor-not-allowed disabled:opacity-40';
+  'inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap focus-visible:outline-2 focus-visible:outline-indicator disabled:cursor-not-allowed disabled:opacity-40';
 
 function look(): string {
   const icon = !!props.icon;
   switch (props.variant) {
     case 'primary':
-      return `h-9 rounded-lg bg-primary text-14 font-semibold text-on-primary shadow-button hov:bg-primary-hover press:bg-primary-press focus-visible:outline-offset-2 ${icon ? 'gap-1.5 pr-3.5 pl-2.75' : 'px-3.5'}`;
+      return `h-8 rounded-lg bg-primary text-13 font-semibold text-on-primary shadow-button hov:bg-primary-hover press:bg-primary-press focus-visible:outline-offset-2 ${icon ? 'gap-1.5 pr-3 pl-2.5' : 'px-3'}`;
     case 'outline':
-      if (props.size === 'sm')
-        return 'h-7 rounded-md px-2.5 text-12 font-semibold text-text inset-ring-1 inset-ring-outline-border hov:bg-chip-off press:bg-press focus-visible:outline-offset-2';
-      return `h-9 rounded-lg text-14 font-semibold text-text inset-ring-1 inset-ring-outline-border hov:bg-chip-off press:bg-press focus-visible:outline-offset-2 ${icon ? 'gap-2 pr-3.5 pl-3' : 'px-3.5'}`;
+      return `${props.size === 'sm' ? 'h-7 text-12' : 'h-8 text-13'} rounded-lg bg-panel font-medium text-text shadow-outline inset-ring-1 inset-ring-outline-border hov:bg-chip-off press:bg-press focus-visible:outline-offset-2 ${icon ? 'gap-1.5 pr-3 pl-2.5' : props.size === 'sm' ? 'px-2.5' : 'px-3'}`;
     case 'quiet':
       return props.size === 'md'
-        ? 'h-8 gap-1.5 rounded-lg pr-3 pl-2.5 text-14 font-medium text-secondary hov:bg-chip-off press:bg-press focus-visible:outline-offset-2'
-        : `h-7 gap-1.5 rounded-md px-2 text-12 text-secondary press:bg-press ${props.on === 'panel' ? 'hov:bg-chip-off' : 'hov:bg-active'}`;
+        ? 'h-8 gap-1.5 rounded-lg px-2.5 text-13 font-medium text-secondary hov:bg-chip-off press:bg-press focus-visible:outline-offset-2'
+        : 'h-7 gap-1.5 rounded-lg px-2 text-12 text-secondary hov:bg-chip-off press:bg-press';
     case 'link':
-      return 'h-6 rounded-sm px-1.5 text-12 text-secondary underline underline-offset-2 hov:text-text press:bg-press press:text-text';
+      return 'h-6 rounded-sm px-1.5 text-12 font-medium text-secondary underline-offset-2 hov:underline press:bg-press';
   }
 }
 
 function iconClass(): string {
-  if (props.variant === 'primary') return 'size-4';
+  if (props.variant === 'primary') return 'size-3.75';
   if (props.variant === 'quiet') return props.size === 'md' ? 'size-3.5' : 'size-3 text-icon';
-  return 'size-4 text-icon';
+  return 'size-3.75 text-icon';
 }
 </script>
 

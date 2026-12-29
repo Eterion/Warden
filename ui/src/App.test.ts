@@ -63,7 +63,7 @@ describe('App', () => {
       account({ id: 'a1', label: 'Work', usage, usageError: { kind: 'loginExpired' } }),
     ]);
     server();
-    go('');
+    go('overview');
     const app = mount(App, { attachTo: document.body, global: { stubs: { transition: false } } });
     await flushPromises();
     const main = app.get('main').element;
@@ -81,7 +81,7 @@ describe('App', () => {
     go('memory');
     await expectSettledPage('Memory');
 
-    go('');
+    go('overview');
     await expectSettledPage('Overview');
     app.unmount();
   });
@@ -90,6 +90,7 @@ describe('App', () => {
     store.state = state([]);
     store.now = NOW;
     server();
+    go('overview');
     const app = mount(App, { attachTo: document.body, global: { stubs: { transition: false } } });
     go('memory');
     await nextTick();
@@ -97,7 +98,7 @@ describe('App', () => {
     expect(app.get('main .page-leave-active[inert] h1').text()).toBe('Overview');
 
     store.state.settings.pageTransitions = false;
-    go('');
+    go('overview');
     await nextTick();
     expect(app.findAll('main h1').map((heading) => heading.text())).toEqual(['Overview']);
     expect(app.find('main .page-enter-active').exists()).toBe(false);
@@ -112,6 +113,7 @@ describe('App', () => {
       removeEventListener() {},
     }));
     server();
+    go('overview');
     const app = mount(App, { attachTo: document.body, global: { stubs: { transition: false } } });
     go('memory');
     await nextTick();

@@ -181,7 +181,7 @@ describe('WIconButton', () => {
     const nav = mount(WIconButton, { props: { label: 'Switch to dark theme', icon: Folder, size: 'nav' } });
     const classes = nav.get('button').classes();
     expect(classes).toEqual(
-      expect.arrayContaining(['size-9', 'rounded-lg', 'text-icon', 'hov:bg-active', 'press:bg-press']),
+      expect.arrayContaining(['size-9', 'rounded-lg', 'text-icon', 'hov:bg-chip-off', 'press:bg-press']),
     );
     expect(classes.some((c) => c.startsWith('hov:text-') || c.startsWith('press:text-'))).toBe(false);
     expect(nav.get('svg').classes()).toContain('size-4.5');
@@ -222,15 +222,15 @@ describe('NavItem', () => {
       props: { icon: Folder, href: '#/settings', current: true },
       slots: { default: 'Settings' },
     });
-    expect(link.element.tagName).toBe('A');
-    expect(link.attributes('href')).toBe('#/settings');
-    expect(link.attributes('type')).toBeUndefined();
-    expect(link.attributes('aria-current')).toBe('page');
+    expect(link.find('button').exists()).toBe(false);
+    expect(link.get('a').attributes('href')).toBe('#/settings');
+    expect(link.get('a').attributes('type')).toBeUndefined();
+    expect(link.get('a').attributes('aria-current')).toBe('page');
 
     const button = mount(NavItem, { props: { icon: Folder }, slots: { default: 'Overview' } });
-    expect(button.element.tagName).toBe('BUTTON');
-    expect(button.attributes('type')).toBe('button');
-    expect(button.attributes('aria-current')).toBeUndefined();
+    expect(button.find('a').exists()).toBe(false);
+    expect(button.get('button').attributes('type')).toBe('button');
+    expect(button.get('button').attributes('aria-current')).toBeUndefined();
   });
 });
 

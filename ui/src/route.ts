@@ -1,10 +1,11 @@
-// Which page shows and which modal is open, kept in the address (# for the Overview, #/memory for today's memory,
-// #/memory/2026-11-20 for a past day's; #/news; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add, or
-// #/add-account for Add account on its own, from the sidebar), so each state has its own link and the back button goes
-// back to it. A modal opens over the page it was opened on, which stays underneath.
+// Which page shows and which modal is open, kept in the address: # or #/overview for the Overview (what Warden opens
+// on), #/memory (today's; #/memory/2026-11-20 a past day's), #/news; #/settings/app, #/settings/appearance,
+// #/settings/accounts, #/settings/accounts/add, or #/add-account for Add account on its own, from the sidebar. So each
+// state has its own link and the back button goes back to it. A modal opens over the page it was opened on, which stays
+// underneath.
 
 import { useEventListener } from '@vueuse/core';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 
 export const SECTIONS = ['app', 'appearance', 'accounts'] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -27,17 +28,21 @@ interface PageAt {
   page: Page;
   /** The Memory page's day (yyyy-MM-dd); null: today. */
   day: string | null;
+  /** Its address, to go back to from a modal. */
+  hash: string;
 }
 
 /** The addresses that open a modal over the page. */
 const MODALS = ['settings', 'add-account'];
 /** The page under a modal: the one shown when it opened. */
-const lastPage = ref<PageAt>({ page: 'overview', day: null });
+const lastPage = shallowRef<PageAt>({ page: 'overview', day: null, hash: '' });
 const pageNow = computed<PageAt>(() => {
-  const [first, second] = parts.value;
+  const [first, second = ''] = parts.value;
   if (MODALS.includes(first ?? '')) return lastPage.value;
-  if (first === 'memory') return { page: 'memory', day: second && realDay(second) ? second : null };
-  return { page: first === 'news' ? 'news' : 'overview', day: null };
+  const at: PageAt = { page: 'overview', day: null, hash: hash.value };
+  if (first === 'memory') return { ...at, page: 'memory', day: realDay(second) ? second : null };
+  if (first === 'news') return { ...at, page: 'news' };
+  return at;
 });
 // At once, so a modal opened right after a page change keeps that page under it.
 watch(pageNow, (p) => (lastPage.value = p), { immediate: true, flush: 'sync' });
@@ -72,32 +77,13 @@ export function openAddAccount(): void {
   go('add-account');
 }
 
-/** Where Settings gives focus back as it closes, when what opened it is gone by then (a menu item). */
-let settingsReturn: (() => HTMLElement | null) | null = null;
-
-/** Opens Settings in a section; `returnTo` names where focus goes as it closes, in place of what had focus. */
-export function openSettings(section: Section = 'app', returnTo?: () => HTMLElement | null): void {
-  settingsReturn = returnTo ?? null;
+/** Opens Settings in a section. */
+export function openSettings(section: Section = 'app'): void {
   go(`settings/${section}`);
 }
 
-/** The element Settings was told to give focus back to, once (Settings asks as it closes). */
-export function takeSettingsReturn(): HTMLElement | null {
-  const to = settingsReturn?.() ?? null;
-  settingsReturn = null;
-  return to;
-}
-
-/** The address of the page under a modal, so closing it goes back there. */
-function pageHash(): string {
-  const p = lastPage.value;
-  if (p.page === 'memory') return p.day ? `#/memory/${p.day}` : '#/memory';
-  return p.page === 'news' ? '#/news' : '';
-}
-
+/** Back to the page underneath, in place, with no step for the back button; the Overview's address stays clean. */
 export function closeModal(): void {
-  // Back to the page underneath; the Overview's address stays clean rather than an empty "#".
-  const to = pageHash();
-  history.replaceState(null, '', location.pathname + location.search + to);
-  hash.value = to;
+  hash.value = lastPage.value.hash;
+  history.replaceState(null, '', location.pathname + location.search + hash.value);
 }

@@ -9,8 +9,11 @@ use crate::policy::{ALLOWED_OUTBOUND_HOSTS, https_host};
 use crate::secret::Secret;
 use crate::time::parse_rfc3339_ms;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::Read;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -25,9 +28,10 @@ const MAX_TYPES: u64 = 24 * 1024 * 1024;
 const MAX_ANSWER: u64 = 8 * 1024 * 1024;
 /// Titles, states and names longer than this are cut (Azure DevOps' own limit for a title is 255).
 const MAX_TEXT: usize = 255;
-/// How long to leave DevOps alone when it asks for it without saying how long, and the longest it can ask for.
+/// How long to leave DevOps alone when it asks for it without saying how long. What it says is kept to, up to a day (a
+/// longer one can only be a mistake, and would shut the page for good).
 const WAIT_S: u64 = 60;
-const MAX_WAIT_S: u64 = 15 * 60;
+const MAX_WAIT_S: u64 = 24 * 60 * 60;
 
 /// Which organisation's project the page shows. Only names: the token is never beside them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +145,8 @@ pub enum Request {
 }
 
 /// The fields a reading asks for.
-const FIELDS: [&str; 7] = [
+const FIELDS: [&str; 8] = [
+    "System.TeamProject",
     "System.WorkItemType",
     "System.State",
     "System.Title",
@@ -238,11 +243,18 @@ pub enum Refused {
 pub trait DevOpsEndpoint: Send + Sync {
     /// The answer's body, or why there is none.
     fn send(&self, at: &Connection, request: &Request, token: &Secret) -> Result<String, Refused>;
+
+    /// For how many seconds DevOps asked to be left alone in an answer it did give, as it does when it starts to slow a
+    /// user down; 0 when it did not. Asking takes it: the next call says what came since.
+    fn asked_to_wait(&self) -> u64 {
+        0
+    }
 }
 
 /// Azure DevOps itself, over HTTPS with Windows' own TLS.
 pub struct AzureDevOps {
     agent: ureq::Agent,
+    wait_s: AtomicU64,
 }
 
 impl AzureDevOps {
@@ -256,6 +268,7 @@ impl AzureDevOps {
             .build();
         Self {
             agent: config.into(),
+            wait_s: AtomicU64::new(0),
         }
     }
 }
@@ -322,21 +335,34 @@ impl DevOpsEndpoint for AzureDevOps {
             .headers()
             .get("Retry-After")
             .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
+            .and_then(wait_of);
+        if let Some(seconds) = retry_after {
+            self.wait_s.fetch_max(seconds, Ordering::Relaxed);
+        }
         read_answer(
             answer.status().as_u16(),
-            retry_after.as_deref(),
+            retry_after,
             answer.body_mut().as_reader(),
             request.max_answer(),
         )
     }
+
+    fn asked_to_wait(&self) -> u64 {
+        self.wait_s.swap(0, Ordering::Relaxed)
+    }
+}
+
+/// The seconds a `Retry-After` header asks for (DevOps sends a number, never a date).
+fn wait_of(header: &str) -> Option<u64> {
+    let seconds: u64 = header.trim().parse().ok()?;
+    Some(seconds.min(MAX_WAIT_S))
 }
 
 /// An answer's body, decided from its status before it is touched. A sign-in page counts as a refused token whatever
 /// its status.
 pub fn read_answer(
     status: u16,
-    retry_after: Option<&str>,
+    retry_after: Option<u64>,
     reader: impl Read,
     max: u64,
 ) -> Result<String, Refused> {
@@ -346,11 +372,8 @@ pub fn read_answer(
         403 => return Err(Refused::Forbidden),
         404 => return Err(Refused::NotFound),
         429 | 503 => {
-            let seconds = retry_after
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(WAIT_S);
             return Err(Refused::Busy {
-                seconds: seconds.clamp(1, MAX_WAIT_S),
+                seconds: retry_after.unwrap_or(WAIT_S).max(1),
             });
         }
         _ => return Err(Refused::Failed(format!("unexpected answer ({status})"))),
@@ -413,7 +436,7 @@ impl Types {
         self.tasks.contains(&kind.to_lowercase())
     }
 
-    /// The states that mean closed in every type that has them, so a query can leave them out.
+    /// The states that mean closed in every type that has them.
     fn closed_everywhere(&self) -> Vec<&str> {
         let mut closed: HashMap<&str, bool> = HashMap::new();
         for ((_, state), category) in &self.states {
@@ -429,6 +452,21 @@ impl Types {
             .collect();
         names.sort_unstable();
         names
+    }
+
+    /// The states that mean closed in some types and open in others, by the types they are closed in.
+    fn closed_in_some(&self) -> BTreeMap<&str, Vec<&str>> {
+        let everywhere = self.closed_everywhere();
+        let mut out: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for ((kind, state), category) in &self.states {
+            if matches!(category, Category::Completed | Category::Removed)
+                && !everywhere.contains(&state.as_str())
+            {
+                out.entry(kind).or_default().push(state);
+            }
+        }
+        out.values_mut().for_each(|states| states.sort_unstable());
+        out
     }
 }
 
@@ -589,7 +627,7 @@ pub struct WorkItem {
     pub assignee: Option<String>,
     /// It is assigned to the user themself.
     pub mine: bool,
-    /// Since when it has been in this state (ms).
+    /// Since when it has been in this state (ms); `null` when DevOps does not say.
     pub since: Option<i64>,
     /// When anything in it last changed (ms).
     pub changed_at: Option<i64>,
@@ -601,7 +639,7 @@ pub struct WorkItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub items: Vec<WorkItem>,
-    /// There were more than [`MAX_ITEMS`], so the ones untouched for longest are missing.
+    /// More than [`MAX_ITEMS`] are open, so the ones untouched for longest are missing.
     pub cut: bool,
 }
 
@@ -613,22 +651,33 @@ struct Raw {
     state: String,
     assignee: Option<String>,
     parent: Option<u32>,
+    project: String,
     since: Option<i64>,
     changed_at: Option<i64>,
 }
 
-/// The query for the user's items: `WHERE` is who they belong to. Open ones of this project only, changed last first.
+/// The query for the user's items: `who` is whom they belong to. Open ones of this project only, so [`MAX_ITEMS`]
+/// counts nothing else, changed last first.
 fn query(who: &str, types: &Types) -> Request {
-    let closed: Vec<String> = types
-        .closed_everywhere()
-        .iter()
-        .map(|s| format!("'{}'", s.replace('\'', "''")))
-        .collect();
-    let open = if closed.is_empty() {
-        String::new()
-    } else {
-        format!(" AND [System.State] NOT IN ({})", closed.join(", "))
+    let quoted = |name: &str| format!("'{}'", name.replace('\'', "''"));
+    let listed = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| quoted(n)).collect();
+        names.join(", ")
     };
+    let everywhere = types.closed_everywhere();
+    let mut open = String::new();
+    if !everywhere.is_empty() {
+        let _ = write!(open, " AND [System.State] NOT IN ({})", listed(&everywhere));
+    }
+    // "Done" can be the end of a task but not of a bug.
+    for (kind, states) in types.closed_in_some() {
+        let _ = write!(
+            open,
+            " AND ([System.WorkItemType] <> {} OR [System.State] NOT IN ({}))",
+            quoted(kind),
+            listed(&states)
+        );
+    }
     Request::Query {
         wiql: format!(
             "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND {who}{open} ORDER BY [System.ChangedDate] DESC"
@@ -673,6 +722,10 @@ pub fn read_items(
         }
     }
     let own: Vec<u32> = ever.into_iter().filter(|id| all.contains_key(id)).collect();
+    let project = own
+        .iter()
+        .find_map(|id| all.get(id))
+        .map(|raw| raw.project.clone());
     let mut parents: Vec<u32> = own
         .iter()
         .filter_map(|id| all.get(id))
@@ -683,7 +736,11 @@ pub fn read_items(
     parents.sort_unstable();
     parents.dedup();
     for raw in fetch(endpoint, at, token, &parents)? {
-        if open(&raw) {
+        // Another project's states can mean something else: only a parent known to be open takes the task's row, so a
+        // task is never hidden under one that is closed.
+        let known = Some(&raw.project) == project.as_ref()
+            && types.category(&raw.type_name, &raw.state).is_some();
+        if known && open(&raw) {
             all.insert(raw.id, raw);
         }
     }
@@ -722,7 +779,7 @@ pub fn read_items(
             stage: stage(&raw.state, types.category(&raw.type_name, &raw.state)),
             mine: mine.contains(&raw.id),
             tasks: tasks.get(&raw.id).copied().unwrap_or(0),
-            since: raw.since.or(raw.changed_at),
+            since: raw.since,
             changed_at: raw.changed_at,
             id: raw.id,
             type_name: raw.type_name,
@@ -756,6 +813,8 @@ fn fetch(
         title: String,
         #[serde(rename = "System.AssignedTo")]
         assignee: Option<Person>,
+        #[serde(rename = "System.TeamProject", default)]
+        project: String,
         #[serde(rename = "System.Parent")]
         parent: Option<u32>,
         #[serde(rename = "System.ChangedDate")]
@@ -786,6 +845,7 @@ fn fetch(
                     .map(|p| short(&p.name))
                     .filter(|n| !n.is_empty()),
                 parent: item.fields.parent,
+                project: item.fields.project,
                 since: when(item.fields.since),
                 changed_at: when(item.fields.changed),
             }
@@ -834,13 +894,15 @@ impl CredentialManager {
     const TARGET: &str = "Warden: Azure DevOps token";
 
     /// The entry of the Warden on this data folder: a run on another one (`--data-dir`) has its own, named after it.
-    pub fn new(data_dir: &std::path::Path) -> Self {
-        let usual = crate::store::default_data_dir();
+    /// However the folder is written, it is the same entry.
+    pub fn new(data_dir: &Path) -> Self {
+        let folder = one_name(data_dir);
+        let usual = crate::store::default_data_dir().map(|d| one_name(&d));
         Self {
-            target: if usual.is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(data_dir)) {
+            target: if usual.as_ref() == Some(&folder) {
                 Self::TARGET.to_owned()
             } else {
-                format!("{} ({})", Self::TARGET, data_dir.display())
+                format!("{} ({folder})", Self::TARGET)
             },
         }
     }
@@ -849,6 +911,24 @@ impl CredentialManager {
         keyring::Entry::new_with_target(&self.target, "Warden", "Azure DevOps")
             .map_err(|e| failure(&e))
     }
+}
+
+/// One name for a folder, whether it is written in full or from the working folder, in any case, in short names or
+/// through a link, and whether it is there yet: the part that is there as Windows resolves it, then the rest.
+#[cfg(windows)]
+fn one_name(folder: &Path) -> String {
+    let full = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+    let real = full.ancestors().find_map(|up| {
+        let real = crate::detect::without_verbatim_prefix(std::fs::canonicalize(up).ok()?);
+        let rest = full.strip_prefix(up).ok()?;
+        // Joining nothing would add a separator.
+        Some(if rest.as_os_str().is_empty() {
+            real
+        } else {
+            real.join(rest)
+        })
+    });
+    real.unwrap_or(full).display().to_string().to_lowercase()
 }
 
 /// Never the library's own text: one of its errors carries what was stored.
@@ -1007,7 +1087,7 @@ mod tests {
     #[test]
     fn an_answer_says_what_went_wrong() {
         let read = |status, retry: Option<&str>, body: &str| {
-            read_answer(status, retry, body.as_bytes(), 1000)
+            read_answer(status, retry.and_then(wait_of), body.as_bytes(), 1000)
         };
         assert_eq!(read(200, None, "{}"), Ok("{}".into()));
         for status in [203, 302, 401] {
@@ -1024,6 +1104,12 @@ mod tests {
             Err(Refused::Busy { seconds: 30 })
         );
         assert_eq!(read(503, None, ""), Err(Refused::Busy { seconds: WAIT_S }));
+        assert_eq!(
+            read(429, Some(" 7200 "), ""),
+            Err(Refused::Busy { seconds: 7200 }),
+            "as long as it says"
+        );
+        assert_eq!(read(503, Some("0"), ""), Err(Refused::Busy { seconds: 1 }));
         assert_eq!(
             read(429, Some("999999"), ""),
             Err(Refused::Busy {
@@ -1082,6 +1168,7 @@ mod tests {
         parent: Option<u32>,
     ) -> serde_json::Value {
         let mut fields = serde_json::json!({
+            "System.TeamProject": "Example Project",
             "System.WorkItemType": kind,
             "System.State": state,
             "System.Title": format!("  Item\n {id} "),
@@ -1199,7 +1286,36 @@ mod tests {
     }
 
     #[test]
-    fn a_query_leaves_out_only_states_that_are_closed_in_every_type() {
+    fn a_task_keeps_its_row_unless_its_parent_is_known_to_be_open() {
+        let mut elsewhere = item(1, "Bug", "New", None, None);
+        elsewhere["fields"]["System.TeamProject"] = "Another".into();
+        let mut no_date = item(6, "Task", "Active", Some("Ann"), Some(5));
+        no_date["fields"]
+            .as_object_mut()
+            .expect("fields")
+            .remove("Microsoft.VSTS.Common.StateChangeDate");
+        let fake = Fake {
+            items: vec![
+                elsewhere,
+                item(2, "Task", "Active", Some("Ann"), Some(1)),
+                item(3, "Bug", "Shipped", None, None),
+                item(4, "Task", "Active", Some("Ann"), Some(3)),
+                // Nobody may see 5, so it is not in the answer.
+                no_date,
+            ],
+            ever: vec![2, 4, 6],
+            mine: vec![2, 4, 6],
+            sent: Mutex::default(),
+        };
+        let items = read(&fake).items;
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 4, 6]);
+        // Not known, rather than when it last changed.
+        assert_eq!(items[2].since, None);
+        assert!(items[2].changed_at.is_some());
+    }
+
+    #[test]
+    fn a_query_asks_for_open_items_only() {
         let fake = Fake {
             items: vec![],
             ever: vec![],
@@ -1212,8 +1328,10 @@ mod tests {
             panic!("{sent:?}");
         };
         assert!(
-            wiql.contains("NOT IN ('closed', 'won''t do')"),
-            "\"Done\" is open for a bug: {wiql}"
+            wiql.contains(
+                "AND [System.State] NOT IN ('closed', 'won''t do') AND ([System.WorkItemType] <> 'task' OR [System.State] NOT IN ('done')) ORDER"
+            ),
+            "\"Done\" is open for a bug, not for a task: {wiql}"
         );
         // Nothing found: no items are asked for.
         assert_eq!(sent.len(), 4);
@@ -1287,6 +1405,17 @@ mod tests {
         store.remove().expect("remove");
         assert_eq!(kept.expose(), "made-up-token");
         assert!(elsewhere);
+        let target = |p: &Path| CredentialManager::new(p).target;
+        // The same folder however it is written, and before it is there.
+        let shouted = dir.path().to_string_lossy().to_uppercase();
+        assert_eq!(target(Path::new(&shouted)), store.target);
+        assert_eq!(target(&dir.path().join("a").join("..")), store.target);
+        let later = target(&dir.path().join("later"));
+        std::fs::create_dir(dir.path().join("later")).expect("folder");
+        assert_eq!(target(&dir.path().join("later")), later);
+        // From the working folder: named in full, so two folders called the same stay apart.
+        let here = std::env::current_dir().expect("working folder");
+        assert_eq!(target(Path::new("test")), target(&here.join("test")));
         assert!(store.get().expect("read").is_none());
         store.remove().expect("removing twice is fine");
     }

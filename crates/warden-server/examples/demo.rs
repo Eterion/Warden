@@ -880,6 +880,7 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
                     .filter(|i| ids.contains(&i.0))
                     .map(|&(id, kind, state, title, who, parent, since, changed)| {
                         let mut fields = serde_json::json!({
+                            "System.TeamProject": "Example",
                             "System.WorkItemType": kind,
                             "System.State": state,
                             "System.Title": title,

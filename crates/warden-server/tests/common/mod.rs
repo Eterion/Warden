@@ -96,6 +96,8 @@ pub struct FakeDevOps {
         )>,
     >,
     pub refuse: Mutex<Option<warden_core::devops::Refused>>,
+    /// How long it asks to be left alone in an answer it gives, once.
+    pub wait_s: std::sync::atomic::AtomicU64,
 }
 
 impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
@@ -143,6 +145,7 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
                     .filter(|i| ids.contains(&i.0))
                     .map(|&(id, kind, state, title, who, parent)| {
                         let mut fields = serde_json::json!({
+                            "System.TeamProject": "Example",
                             "System.WorkItemType": kind,
                             "System.State": state,
                             "System.Title": title,
@@ -160,6 +163,10 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
             }
         };
         Ok(answer.to_string())
+    }
+
+    fn asked_to_wait(&self) -> u64 {
+        self.wait_s.swap(0, std::sync::atomic::Ordering::Relaxed)
     }
 }
 

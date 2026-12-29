@@ -132,6 +132,10 @@ impl DevOpsEndpoint for Counted<'_> {
         self.1.fetch_add(1, Ordering::Relaxed);
         self.0.send(at, request, token)
     }
+
+    fn asked_to_wait(&self) -> u64 {
+        self.0.asked_to_wait()
+    }
 }
 
 impl Desk {
@@ -163,6 +167,17 @@ impl Desk {
             project: at.project().to_owned(),
             problem: self.lock().problem.clone(),
         }
+    }
+
+    /// Leaves DevOps alone for as long as it asked in an answer (`refused` when it gave none), whoever asks next.
+    fn keep_waiting(&self, endpoint: &dyn DevOpsEndpoint, refused: Option<&Refused>) {
+        let seconds = match refused {
+            Some(Refused::Busy { seconds }) => *seconds,
+            _ => 0,
+        };
+        let seconds = i64::try_from(seconds.max(endpoint.asked_to_wait())).unwrap_or(0);
+        let mut s = self.lock();
+        s.not_before = s.not_before.max(now_ms() + seconds * 1000);
     }
 
     fn view(&self) -> DevOpsView {
@@ -205,15 +220,13 @@ impl App {
                 .cloned()
         };
         let read = match tokens.get() {
-            Ok(Some(token)) => read(endpoint, &at, &token, types).map_err(|refused| {
-                let wait = match &refused {
-                    Refused::Busy { seconds } => i64::try_from(*seconds).unwrap_or(60) * 1000,
-                    _ => 0,
-                };
-                (problem(&refused), reason(&refused), wait)
-            }),
-            Ok(None) => Err((NO_TOKEN, "there is no token".into(), 0)),
-            Err(why) => Err((STORE_REFUSED, why, 0)),
+            Ok(Some(token)) => {
+                let read = read(endpoint, &at, &token, types);
+                desk.keep_waiting(endpoint, read.as_ref().err());
+                read.map_err(|refused| (problem(&refused), reason(&refused)))
+            }
+            Ok(None) => Err((NO_TOKEN, "there is no token".into())),
+            Err(why) => Err((STORE_REFUSED, why)),
         };
         let changed = {
             let mut s = desk.lock();
@@ -225,12 +238,11 @@ impl App {
                     s.types = Some(types);
                     s.reading = Some((after, reading));
                 }
-                Err((problem, why, wait)) => {
+                Err((problem, why)) => {
                     // Once for each problem, not at every try.
                     if before.as_ref() != Some(&problem) {
                         (self.log)(&format!("could not read Azure DevOps: {why}"));
                     }
-                    s.not_before = after + wait;
                     s.problem = Some(problem);
                 }
             }
@@ -282,8 +294,15 @@ impl App {
             }
             _ => return Err(ApiError::bad("Paste a token to connect.")),
         };
+        // Asked to wait, Warden does, whatever connection it is asked for.
+        if now_ms() < desk.lock().not_before {
+            let busy = problem(&Refused::Busy { seconds: 0 });
+            return Err(ApiError(409, busy.message.into()));
+        }
         let (started, counted) = (Instant::now(), Counted(endpoint, AtomicU32::new(0)));
-        let (types, reading) = read(&counted, &at, token, None).map_err(|refused| {
+        let first = read(&counted, &at, token, None);
+        desk.keep_waiting(endpoint, first.as_ref().err());
+        let (types, reading) = first.map_err(|refused| {
             (self.log)(&format!(
                 "could not connect to Azure DevOps: {}",
                 reason(&refused)
@@ -299,20 +318,19 @@ impl App {
             tokens.set(token).map_err(|why| self.store_refused(&why))?;
         }
         if let Err(e) = self.keep_devops(Some(at)) {
-            // Nothing half done: the token from before is back, or none.
-            let _ = match &kept {
-                Some(token) => tokens.set(token),
-                None => tokens.remove(),
-            };
+            self.put_back(tokens, kept.as_ref());
             return Err(e);
         }
         let now = now_ms();
-        *desk.lock() = State {
+        let mut s = desk.lock();
+        *s = State {
             types: Some(types),
             reading: Some((now, reading)),
             tried_at: Some(now),
-            ..State::default()
+            not_before: s.not_before,
+            problem: None,
         };
+        drop(s);
         self.desk_changed();
         Ok(())
     }
@@ -322,12 +340,32 @@ impl App {
         let desk = &self.devops;
         let (_, tokens) = desk.source()?;
         let _turn = desk.turn();
+        let kept = tokens.get().map_err(|why| self.store_refused(&why))?;
         tokens.remove().map_err(|why| self.store_refused(&why))?;
-        self.keep_devops(None)?;
-        *desk.lock() = State::default();
+        if let Err(e) = self.keep_devops(None) {
+            self.put_back(tokens, kept.as_ref());
+            return Err(e);
+        }
+        let mut s = desk.lock();
+        *s = State {
+            not_before: s.not_before,
+            ..State::default()
+        };
+        drop(s);
         (self.log)("disconnected from Azure DevOps");
         self.desk_changed();
         Ok(())
+    }
+
+    /// Nothing half done: the settings could not be saved, so the token is again the one from before, or none.
+    fn put_back(&self, tokens: &dyn TokenStore, kept: Option<&Secret>) {
+        let back = match kept {
+            Some(token) => tokens.set(token),
+            None => tokens.remove(),
+        };
+        if let Err(why) = back {
+            (self.log)(&format!("could not put the DevOps token back: {why}"));
+        }
     }
 
     fn store_refused(&self, why: &str) -> ApiError {

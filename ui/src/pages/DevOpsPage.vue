@@ -61,12 +61,18 @@ watch(tab, () => {
   searching.value = false;
   query.value = '';
 });
+// Ctrl+F and no single letter: a page-wide key without a modifier gets in the way of speech input (WCAG 2.1.4).
 useEventListener(window, 'keydown', (e: KeyboardEvent) => {
-  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[role=dialog]')) return;
-  if (e.key === '/' && connected.value && !(e.target instanceof HTMLInputElement)) void search(true);
-  else if (e.key === 'Escape' && searching.value) void search(false);
-  else return;
-  e.preventDefault();
+  if (e.defaultPrevented || !connected.value || document.querySelector('[role=dialog]')) return;
+  if (e.key.toLowerCase() === 'f' && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault();
+    if (searching.value) page.value?.querySelector<HTMLInputElement>('input[type=search]')?.select();
+    else void search(true);
+  }
+  if (e.key === 'Escape' && searching.value) {
+    e.preventDefault();
+    void search(false);
+  }
 });
 
 // ---- The list ----
@@ -86,9 +92,13 @@ const listed = computed(() => lists.value[tab.value].filter((i) => !q.value || m
 const groups = computed(() => groupsOf(listed.value, groupBy.value));
 
 const folded = ref(new Set<string>());
+/** What is folded while searching: nothing at first, so a match never hides, and nothing of it stays. */
+const foldedInSearch = ref(new Set<string>());
+watch(q, () => foldedInSearch.value.clear());
+const folds = computed(() => (q.value ? foldedInSearch.value : folded.value));
 function fold(key: string, on: boolean): void {
-  if (on) folded.value.add(key);
-  else folded.value.delete(key);
+  if (on) folds.value.add(key);
+  else folds.value.delete(key);
 }
 
 const EMPTY: Record<WorkTab, string> = {
@@ -185,8 +195,8 @@ async function open(item: number): Promise<void> {
             size="sm"
             :icon="Search"
             label="Search"
-            tip="Search (/)"
-            aria-keyshortcuts="/"
+            tip="Search (Ctrl+F)"
+            aria-keyshortcuts="Control+F"
             data-find
             @click="search(true)"
           />
@@ -232,7 +242,7 @@ async function open(item: number): Promise<void> {
           :key="`${groupBy}:${g.key}`"
           :name="g.name"
           :count="g.items.length"
-          :folded="folded.has(`${groupBy}:${g.key}`)"
+          :folded="folds.has(`${groupBy}:${g.key}`)"
           :data-group="g.key"
           @update:folded="fold(`${groupBy}:${g.key}`, $event)"
         >

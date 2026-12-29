@@ -5,6 +5,7 @@ mod common;
 use common::{FakeDesktop, Fixture, Reply, call};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use warden_core::devops::{Refused, Request, TokenStore};
 
 const TOKEN: &str = "made-up-token-made-up-token";
@@ -196,7 +197,80 @@ fn a_failed_reading_keeps_the_items_and_says_why() {
     let sent = requests(&f);
     *f.devops.refuse.lock().expect("lock") = None;
     assert_eq!(read()["problem"]["kind"], "waiting");
+    // Nor a new connection, also after the old one is gone.
+    for _ in 0..2 {
+        let reply = connect(addr, "another", "Example", Some(TOKEN));
+        assert_eq!(reply.status, 409);
+        assert!(error(&reply).contains("asked Warden to wait"));
+        call(addr, "DELETE", "/api/devops", None);
+    }
     assert_eq!(requests(&f), sent);
+    server.stop();
+}
+
+#[test]
+fn a_wait_asked_for_while_connecting_or_in_a_good_answer_is_kept_to() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    f.devops.wait_s.store(600, Ordering::Relaxed);
+    assert_eq!(connect(addr, "example", "Example", Some(TOKEN)).status, 200);
+    let sent = requests(&f);
+    let view = call(addr, "POST", "/api/devops/read", None).json();
+    assert_eq!(requests(&f), sent, "left alone");
+    assert_eq!(view["items"].as_array().expect("items").len(), 2);
+    assert!(view["problem"].is_null());
+    server.stop();
+
+    let f = Fixture::new();
+    let server = f.start();
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Busy { seconds: 600 });
+    let first = connect(server.addr, "example", "Example", Some(TOKEN));
+    assert_eq!(first.status, 409);
+    let sent = requests(&f);
+    *f.devops.refuse.lock().expect("lock") = None;
+    let again = connect(server.addr, "example", "Example", Some(TOKEN));
+    assert_eq!(again.status, 409);
+    assert_eq!(requests(&f), sent);
+    server.stop();
+}
+
+/// Settings that cannot be saved leave the connection and its token as they were, together.
+#[cfg(windows)]
+#[test]
+fn a_change_that_cannot_be_saved_changes_nothing() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    let token = || {
+        f.devops_token
+            .get()
+            .expect("store")
+            .map(|t| t.expose().to_owned())
+    };
+    let project = || {
+        call(addr, "GET", "/api/state", None).json()["devops"]["project"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    assert_eq!(connect(addr, "example", "Example", Some(TOKEN)).status, 200);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(f.data.path().join("settings.json"))
+        .expect("hold the settings");
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 500);
+    assert_eq!(token().as_deref(), Some(TOKEN));
+    let other = "another-made-up-token-another";
+    assert_eq!(connect(addr, "example", "Other", Some(other)).status, 500);
+    assert_eq!(token().as_deref(), Some(TOKEN));
+    assert_eq!(project().as_deref(), Some("Example"));
+    drop(held);
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 200);
+    assert_eq!(token(), None);
     server.stop();
 }
 

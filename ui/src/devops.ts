@@ -43,12 +43,14 @@ export function useDevOps(): DevOpsFeed {
 
   const every = useIntervalFn(() => void read(api.devops), EVERY_MS, { immediate: false });
   watch(
-    // The names alone: a problem that comes or goes is the reading's own doing.
+    // A problem that comes or goes too: another token was given in Settings. Where the page's own reading brought it, the
+    // server answers from that reading.
     [
       () => store.away,
       () => store.connected,
       () => store.state?.devops?.organization,
       () => store.state?.devops?.project,
+      () => store.state?.devops?.problem?.message,
     ],
     ([away, , organization, project], [, , before, projectBefore]) => {
       every.pause();

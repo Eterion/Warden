@@ -105,11 +105,16 @@ describe('DevOpsPage', () => {
     expect((await page()).find('[data-group=you]').exists()).toBe(true);
   });
 
-  it('searches from "/" and closes with Escape', async () => {
+  it('searches with Ctrl+F, in folded groups too, and closes with Escape', async () => {
     server(() => view());
     start();
     const p = await page();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
+    await p.get('[data-group=test] [data-band]').trigger('click');
+    expect(shown(p)).toEqual(['10']);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f' }));
+    await flushPromises();
+    expect(p.find('input[type=search]').exists()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
     await flushPromises();
     const field = p.get<HTMLInputElement>('input[type=search]');
     expect(document.activeElement).toBe(field.element);
@@ -119,7 +124,8 @@ describe('DevOpsPage', () => {
     expect(p.get('[data-devops-none]').text()).toBe('Nothing here matches “invoice”.');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await flushPromises();
-    expect(shown(p)).toEqual(['10', '11']);
+    // Folded again, as before the search.
+    expect(shown(p)).toEqual(['10']);
     expect(document.activeElement).toBe(p.get('[data-find]').element);
   });
 
@@ -172,6 +178,18 @@ describe('DevOpsPage', () => {
     expect(p.get('[data-devops-read]').text()).toMatch(/^Read on /);
     await problem.get('button').trigger('click');
     expect(location.hash).toBe('#/settings/devops');
+  });
+
+  it('shows the items again as soon as another token works', async () => {
+    let answer = view({ problem: REFUSED, items: [items[0]!] });
+    server(() => answer);
+    start({ problem: REFUSED });
+    const p = await page();
+    answer = view();
+    start();
+    await flushPromises();
+    expect(p.find('[data-devops-problem]').exists()).toBe(false);
+    expect(shown(p)).toEqual(['10', '11']);
   });
 
   it('says in grey what needs nothing from the user', async () => {

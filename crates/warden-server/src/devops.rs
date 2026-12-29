@@ -176,8 +176,10 @@ fn reason(refused: &Refused) -> String {
     }
 }
 
-/// Notes what is asked, so the log says what the page costs and what failed.
+/// Every request goes through this. A wait DevOps asks for in any answer is the desk's, so a reading and the search for
+/// older items beside it both keep to it. It also notes what is asked, so the log says what the page costs and what failed.
 struct Watched<'a> {
+    desk: &'a Desk,
     endpoint: &'a dyn DevOpsEndpoint,
     asked: Mutex<Asked>,
 }
@@ -190,8 +192,9 @@ struct Asked {
 }
 
 impl<'a> Watched<'a> {
-    fn new(endpoint: &'a dyn DevOpsEndpoint) -> Self {
+    fn new(desk: &'a Desk, endpoint: &'a dyn DevOpsEndpoint) -> Self {
         Self {
+            desk,
             endpoint,
             asked: Mutex::default(),
         }
@@ -211,6 +214,14 @@ impl DevOpsEndpoint for Watched<'_> {
     fn send(&self, at: &Connection, request: &Request, token: &Secret) -> Result<String, Refused> {
         let started = Instant::now();
         let answer = self.endpoint.send(at, request, token);
+        let refused = match &answer {
+            Err(Refused::Busy { seconds }) => *seconds,
+            _ => 0,
+        };
+        let wait = refused.max(self.endpoint.asked_to_wait());
+        if wait > 0 {
+            self.desk.keep_waiting(wait);
+        }
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
         asked.requests += 1;
         asked.last = request.name();
@@ -218,8 +229,10 @@ impl DevOpsEndpoint for Watched<'_> {
         answer
     }
 
+    /// What is left of the wait, in whole seconds.
     fn asked_to_wait(&self) -> u64 {
-        self.endpoint.asked_to_wait()
+        let left = self.desk.lock().not_before.saturating_sub(now_ms());
+        u64::try_from(left).unwrap_or(0).div_ceil(1000)
     }
 }
 
@@ -254,13 +267,8 @@ impl Desk {
         }
     }
 
-    /// Leaves DevOps alone for as long as it asked in an answer (`refused` when it gave none), whoever asks next.
-    fn keep_waiting(&self, endpoint: &dyn DevOpsEndpoint, refused: Option<&Refused>) {
-        let seconds = match refused {
-            Some(Refused::Busy { seconds }) => *seconds,
-            _ => 0,
-        };
-        let seconds = seconds.max(endpoint.asked_to_wait());
+    /// Leaves DevOps alone for so long, whoever asks next.
+    fn keep_waiting(&self, seconds: u64) {
         let ms = i64::try_from(seconds)
             .unwrap_or(i64::MAX)
             .saturating_mul(1000);
@@ -290,8 +298,8 @@ impl App {
         self.read_devops(now, now)
     }
 
-    /// The items with the older ones among them: DevOps is asked for those first, when it is time to. Meanwhile the
-    /// readings go on, and the connection can be changed.
+    /// Looks for the older items, when it is time to: the page's next reading then has them. Meanwhile the readings go
+    /// on, and the connection can be changed. It reads nothing more itself: the page may be gone by the time it ends.
     pub fn devops_older(&self) -> ApiResult<DevOpsView> {
         let desk = &self.devops;
         let (endpoint, tokens) = desk.source()?;
@@ -322,38 +330,43 @@ impl App {
             };
             (at, types, connection, token)
         };
-        let found = devops::read_older(endpoint, &at, &token, &types);
+        let found = devops::read_older(&Watched::new(desk, endpoint), &at, &token, &types);
         drop(token);
-        desk.keep_waiting(endpoint, found.as_ref().err());
+        let mut changed = false;
         let mut s = desk.lock();
-        let found = if s.connection == connection {
+        if s.connection == connection {
             let now = now_ms();
             match found {
                 Ok(ids) => {
                     s.older = Some((now, ids));
                     s.older_failed_at = None;
-                    true
+                    s.tried_at = None;
                 }
+                // It is asked again once the wait is over.
+                Err(Refused::Busy { .. }) => {}
                 Err(refused) => {
                     s.older_failed_at = Some(now);
                     (self.log)(&format!(
                         "could not look for older items in Azure DevOps: {}",
                         reason(&refused)
                     ));
-                    false
+                    // What the user has to fix is said at once, not at the next reading.
+                    let problem = problem(&refused);
+                    if problem.kind != ProblemKind::Waiting {
+                        changed = s.problem.as_ref() != Some(&problem);
+                        s.problem = Some(problem);
+                    }
                 }
             }
-        } else {
-            false
-        };
-        drop(s);
-        if found {
-            self.read_devops(true, false)
-        } else if self.devops_connection().is_some() {
-            Ok(desk.view())
-        } else {
-            Err(ApiError(409, NOT_CONNECTED.into()))
         }
+        drop(s);
+        if changed {
+            self.desk_changed();
+        }
+        if self.devops_connection().is_none() {
+            return Err(ApiError(409, NOT_CONNECTED.into()));
+        }
+        Ok(desk.view())
     }
 
     /// `now`: also when the last reading is still fresh. `types_too`: the project's states as well.
@@ -379,13 +392,10 @@ impl App {
             let older = s.older.as_ref().map(|(_, ids)| ids.clone());
             (types, older.unwrap_or_default())
         };
-        let watched = Watched::new(endpoint);
+        let watched = Watched::new(desk, endpoint);
         let read = match tokens.get() {
-            Ok(Some(token)) => {
-                let read = read(&watched, &at, &token, types, &older);
-                desk.keep_waiting(endpoint, read.as_ref().err());
-                read.map_err(|refused| (problem(&refused), watched.reason(&refused)))
-            }
+            Ok(Some(token)) => read(&watched, &at, &token, types, &older)
+                .map_err(|refused| (problem(&refused), watched.reason(&refused))),
             Ok(None) => Err((NO_TOKEN, "there is no token".into())),
             Err(why) => Err((STORE_REFUSED, why)),
         };
@@ -460,9 +470,8 @@ impl App {
             let busy = problem(&Refused::Busy { seconds: 0 });
             return Err(ApiError(409, busy.message.into()));
         }
-        let (started, watched) = (Instant::now(), Watched::new(endpoint));
+        let (started, watched) = (Instant::now(), Watched::new(desk, endpoint));
         let first = read(&watched, &at, token, None, &[]);
-        desk.keep_waiting(endpoint, first.as_ref().err());
         let (types, reading) = first.map_err(|refused| {
             (self.log)(&format!(
                 "could not connect to Azure DevOps: {}",

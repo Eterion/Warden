@@ -109,6 +109,9 @@ const EMPTY: Record<WorkTab, string> = {
 };
 const none = computed(() => {
   if (!data.value?.readAt) return reading.value ? 'Reading your work items…' : 'Your work items could not be read.';
+  // An older item may still turn up here.
+  if (data.value.older !== 'ready')
+    return q.value ? `Nothing here matches “${q.value}” so far.` : 'Nothing here so far.';
   return q.value ? `Nothing here matches “${q.value}”.` : EMPTY[tab.value];
 });
 
@@ -127,7 +130,7 @@ const olderText = computed(() => {
   if (!data.value?.readAt) return null;
   if (data.value.older === 'wanted') return 'Still looking for older items you handed on…';
   if (data.value.older === 'failed')
-    return 'DevOps did not find older items you handed on. Warden tries again in an hour.';
+    return 'Warden could not check older items you handed on. It tries again in an hour.';
   return null;
 });
 const openError = ref<string | null>(null);

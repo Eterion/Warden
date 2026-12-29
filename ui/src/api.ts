@@ -381,7 +381,7 @@ export const api = {
   devops: () => request<DevOps>('GET', '/api/devops'),
   /** Reads DevOps now, however fresh the last reading is. */
   readDevOps: () => request<DevOps>('POST', '/api/devops/read'),
-  /** The items with the older ones among them; it can take a minute. */
+  /** Looks for the older items, which can take a minute; the next reading has them. */
   olderDevOps: () => request<DevOps>('POST', '/api/devops/older'),
   /** Tries the connection and keeps it if it works; without a token, with the one Warden has. */
   connectDevOps: (organization: string, project: string, token?: string) =>

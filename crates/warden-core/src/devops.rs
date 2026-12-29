@@ -279,7 +279,7 @@ pub trait DevOpsEndpoint: Send + Sync {
     fn send(&self, at: &Connection, request: &Request, token: &Secret) -> Result<String, Refused>;
 
     /// For how many seconds DevOps asked to be left alone in an answer it did give, as it does when it starts to slow a
-    /// user down; 0 when it did not. Asking takes it: the next call says what came since.
+    /// user down; 0 when it did not. [`AzureDevOps`] says it once: the next call says what came since.
     fn asked_to_wait(&self) -> u64 {
         0
     }
@@ -529,12 +529,13 @@ fn ask(
     request: &Request,
     token: &Secret,
 ) -> Result<String, Refused> {
-    match endpoint.asked_to_wait() {
-        0 => {}
-        seconds @ 1..=SHORT_WAIT_S => std::thread::sleep(Duration::from_secs(seconds)),
-        seconds => return Err(Refused::Busy { seconds }),
+    loop {
+        match endpoint.asked_to_wait() {
+            0 => return endpoint.send(at, request, token),
+            seconds @ 1..=SHORT_WAIT_S => std::thread::sleep(Duration::from_secs(seconds)),
+            seconds => return Err(Refused::Busy { seconds }),
+        }
     }
-    endpoint.send(at, request, token)
 }
 
 fn unexpected() -> Refused {

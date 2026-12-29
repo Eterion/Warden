@@ -61,7 +61,11 @@ export function useDevOps(): DevOpsFeed {
     const mine = shown;
     try {
       const view = await api.olderDevOps();
-      if (mine === shown) data.value = view;
+      finding = false;
+      if (mine !== shown) return;
+      // Found: the next reading has them, and only a page the user can see reads.
+      if (view.older !== 'ready') data.value = view;
+      else if (!store.away) await read(api.devops);
     } catch {
       // The items on the page are still right.
     }

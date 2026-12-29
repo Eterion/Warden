@@ -198,11 +198,12 @@ describe('DevOpsPage', () => {
 
   it('shows the items at once and the older ones when they are found', async () => {
     let found: (r: Response) => void = () => {};
+    let now = view({ older: 'wanted' });
     const paths: string[] = [];
     vi.stubGlobal('fetch', (path: string) => {
       paths.push(path);
       if (path === '/api/devops/older') return new Promise<Response>((r) => (found = r));
-      return Promise.resolve(new Response(JSON.stringify(view({ older: 'wanted' }))));
+      return Promise.resolve(new Response(JSON.stringify(now)));
     });
     start();
     const p = await page();
@@ -213,10 +214,30 @@ describe('DevOpsPage', () => {
     await flushPromises();
     expect(paths.filter((x) => x === '/api/devops/older')).toHaveLength(1);
     const old = workItem({ id: 15, title: 'The clock', stage: 'test', mine: false });
-    found(new Response(JSON.stringify(view({ items: [...items, old] }))));
+    now = view({ items: [...items, old] });
+    found(new Response(JSON.stringify(view())));
     await flushPromises();
     expect(shown(p)).toContain('15');
     expect(p.find('[data-devops-older]').exists()).toBe(false);
+  });
+
+  it('does not call a list empty while older items can still turn up in it, and reads no more once hidden', async () => {
+    let found: (r: Response) => void = () => {};
+    const paths: string[] = [];
+    vi.stubGlobal('fetch', (path: string) => {
+      paths.push(path);
+      if (path === '/api/devops/older') return new Promise<Response>((r) => (found = r));
+      return Promise.resolve(new Response(JSON.stringify(view({ items: [], older: 'wanted' }))));
+    });
+    start();
+    const p = await page();
+    expect(p.get('[data-devops-none]').text()).toBe('Nothing here so far.');
+    store.away = true;
+    await flushPromises();
+    const before = paths.length;
+    found(new Response(JSON.stringify(view({ items: [] }))));
+    await flushPromises();
+    expect(paths).toHaveLength(before);
   });
 
   it('says when the older items were not found, and drops an answer for another connection', async () => {
@@ -232,7 +253,7 @@ describe('DevOpsPage', () => {
     older = 'failed';
     connectionMade();
     await flushPromises();
-    found(new Response(JSON.stringify(view({ items: [] }))));
+    found(new Response(JSON.stringify(view({ items: [], older: 'failed' }))));
     await flushPromises();
     expect(shown(p)).toEqual(['10', '11']);
     expect(p.get('[data-devops-older]').text()).toContain('tries again in an hour');

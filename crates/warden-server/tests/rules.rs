@@ -437,6 +437,7 @@ fn warden_never_changes_anything_in_devops() {
         ("GET", "/api/devops", None),
         ("POST", "/api/devops/read", None),
         ("POST", "/api/devops/older", None),
+        ("GET", "/api/devops", None),
         ("POST", "/api/devops/open", Some(r#"{"item": 1}"#)),
         ("DELETE", "/api/devops", None),
     ] {

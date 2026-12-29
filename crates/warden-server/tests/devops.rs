@@ -345,7 +345,10 @@ fn older_items_are_looked_for_apart_and_once() {
     assert_eq!(ids(&first), [11, 13]);
     assert_eq!(old_searches(&f), 0, "only when the page asks");
 
-    let whole = older().json();
+    let sent = requests(&f);
+    assert_eq!(older().json()["older"], "ready");
+    assert_eq!(requests(&f), sent + 1, "the page may be gone: it reads on");
+    let whole = call(addr, "GET", "/api/devops", None).json();
     assert_eq!(whole["older"], "ready");
     // 14 is closed since.
     assert_eq!(ids(&whole), [11, 13, 15]);
@@ -381,6 +384,44 @@ fn a_search_for_older_items_that_fails_leaves_the_others() {
     assert_eq!(older()["older"], "failed", "not again at once");
     assert_eq!(old_searches(&f), 1);
     assert!(f.log_text().contains("older items"), "{}", f.log_text());
+
+    // What the user has to fix is said at once.
+    connect(addr, "example", "Example", Some(TOKEN));
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Token);
+    assert_eq!(older()["problem"]["kind"], "token");
+    let state = call(addr, "GET", "/api/state", None).json();
+    assert_eq!(state["devops"]["problem"]["kind"], "token");
+
+    // Asked to wait, it was not a failure: it is asked again after that.
+    *f.devops.refuse.lock().expect("lock") = None;
+    connect(addr, "example", "Example", Some(TOKEN));
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Busy { seconds: 60 });
+    let view = older();
+    assert_eq!(view["older"], "wanted");
+    assert!(view["problem"].is_null(), "{view}");
+    server.stop();
+}
+
+/// A wait asked for in the answer to either of two that run side by side holds for both.
+#[test]
+fn a_wait_holds_for_a_reading_and_the_search_beside_it() {
+    let f = Fixture::new();
+    with_an_older_item(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let held = f.devops.hold.lock().expect("lock");
+    let search = std::thread::spawn(move || call(addr, "POST", "/api/devops/older", None));
+    common::eventually("the search to start", || old_searches(&f) == 1);
+    // The reading is asked to wait while the search runs.
+    f.devops.wait_s.store(600, Ordering::Relaxed);
+    call(addr, "POST", "/api/devops/read", None);
+    drop(held);
+    let sent = requests(&f);
+    assert_eq!(search.join().expect("search").json()["older"], "ready");
+    call(addr, "GET", "/api/devops", None);
+    call(addr, "POST", "/api/devops/read", None);
+    assert_eq!(requests(&f), sent, "left alone");
     server.stop();
 }
 

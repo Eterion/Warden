@@ -2,6 +2,21 @@
 
 What changed in each Warden release, newest first.
 
+## 0.7.0
+
+### New
+
+- A new look for the whole app, light and dark: neutral greys with everything on cards, and colour only where it means something. Warden has a new icon too, a gate.
+- Pick your accent colour in Settings › Appearance: blue, teal, orange, rose or graphite.
+- The sidebar collapses to its icons, with the button at the top or Ctrl+B, and stays the way you left it.
+- The Overview lists your accounts in one table. The sessions below are in groups, with the ones that need you first; each group folds.
+- Memory shows its days on a strip, so any of the last 30 is one click away.
+
+### Fixes and improvements
+
+- No more dropdown menus: an account's Edit and Remove are buttons on its row in Settings.
+- Long account names, emails and reset times on the Overview are shown in full.
+
 ## 0.6.0
 
 ### New

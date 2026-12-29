@@ -1920,6 +1920,8 @@ async function checkStates(browser: Browser, shots: string, jobs: Job[]): Promis
             h: window.innerHeight,
             sw: d.scrollWidth,
             w: window.innerWidth,
+            cut: [...document.querySelectorAll('.work-page .card')].filter((c) => c.scrollHeight > c.clientHeight + 1)
+              .length,
           };
         });
         if (overflow.sh > overflow.h || overflow.sw > overflow.w) {
@@ -1927,6 +1929,10 @@ async function checkStates(browser: Browser, shots: string, jobs: Job[]): Promis
           console.error(
             `FAIL ${p.name} (${theme}): the page itself can scroll (document ${overflow.sw} × ${overflow.sh}, window ${overflow.w} × ${overflow.h})`,
           );
+        }
+        if (overflow.cut) {
+          failures++;
+          console.error(`FAIL ${p.name} (${theme}): a card on DevOps cuts its content off instead of scrolling it`);
         }
         await page.screenshot({ path: join(shots, `${p.name}-${theme}.png`), fullPage: true });
         await page.addScriptTag({ url: '/__axe.js' });

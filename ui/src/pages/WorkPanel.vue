@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // The work item opened beside the DevOps page's list: who has it, its steps under their stages, each a task of its own
-// in DevOps, and beside them (below in a narrow panel) its state, its pull requests and what happened to it. Until it is
-// read it shows what the list already knows. A step, a pull request and the item itself open in DevOps (desktop app only).
-import { ExternalLink, X } from '@lucide/vue';
+// in DevOps, and beside them (below in a narrow panel) its state, its chats, its pull requests and what happened to it.
+// Until it is read it shows what the list already knows. A step, a pull request and the item itself open in DevOps (desktop app only).
+import { ExternalLink, Hand, X } from '@lucide/vue';
 import { computed, ref, useTemplateRef } from 'vue';
-import { api, type DevOpsItem, type WorkItem, type WorkStep } from '../api';
+import { api, type DevOpsItem, type Session, type WorkItem, type WorkStep } from '../api';
 import KindMark from '../components/KindMark.vue';
 import PullMark from '../components/PullMark.vue';
+import SessionRow from '../components/SessionRow.vue';
 import StagePill from '../components/StagePill.vue';
 import StepMark from '../components/StepMark.vue';
 import WButton from '../components/WButton.vue';
@@ -15,9 +16,12 @@ import WIconButton from '../components/WIconButton.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { dayText } from '../format';
+import { sessionTree } from '../sessions';
 import { act, store } from '../store';
 import {
   eventText,
+  holderOf,
+  holds,
   howLong,
   PULL_STATE,
   pullName,
@@ -36,6 +40,8 @@ const props = defineProps<{
   id: number;
   /** Its row in the list; none once it has left it. */
   row: WorkItem | null;
+  /** The chats for it. */
+  chats: Session[];
   view: DevOpsItem | null;
   /** Why Warden itself could not answer. */
   error: string | null;
@@ -49,9 +55,17 @@ const about = computed(() => item.value ?? props.row);
 const canOpen = computed(() => !!store.state?.desktop);
 const waiting = computed(() => props.row?.pullsWaiting ?? 0);
 const stages = computed(() => (item.value ? stagesOf(item.value, waiting.value) : []));
-/** What the list knows of it beside who has it. */
+const has = computed(() => about.value && holderOf(about.value, props.chats));
+/** Since when they have it: a chat's wait, else as long as it has been in its state; how long one works is on its line. */
+const since = computed(() => (has.value?.works ? null : (has.value?.waits ?? about.value?.since ?? null)));
+const chatRows = computed(() => sessionTree(props.chats));
+/** Beside who has it: the chat that says so, who DevOps says then, and what the list knows of it. */
 const beside = computed(() =>
   [
+    has.value ? holds(has.value) : '',
+    about.value && has.value?.chat && !(has.value.you && about.value.mine)
+      ? `Assigned to ${about.value.mine ? 'you' : (about.value.assignee ?? 'no one')}.`
+      : '',
     props.row?.tasks ? `You have ${tasksText(props.row.tasks)} in it.` : '',
     waiting.value ? `It is closed, but ${pullsText(waiting.value)}.` : '',
   ]
@@ -119,12 +133,15 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
           <h2 class="text-20 font-semibold text-balance wrap-break-word">{{ about.title }}</h2>
 
           <div class="flex items-start gap-3 rounded-xl border border-outline-border p-4" data-who>
-            <WhoMark :name="about.assignee" :you="about.mine" />
+            <span v-if="has?.waits != null" class="inline-flex size-5 shrink-0 items-center justify-center"
+              ><Hand class="size-4 text-attn-icon" aria-hidden="true"
+            /></span>
+            <WhoMark v-else :name="about.assignee" :you="has?.you" :works="has?.works" />
             <div class="flex min-w-0 flex-auto flex-col">
               <p class="flex flex-wrap items-baseline gap-x-2 text-14 font-semibold">
-                {{ whoName(about) }}
-                <span v-if="about.since !== null" class="text-13 font-normal text-tertiary">{{
-                  `for ${howLong(about.since, store.now)}`
+                {{ has?.name }}
+                <span v-if="since !== null" class="text-13 font-normal text-tertiary">{{
+                  `for ${howLong(since, store.now)}`
                 }}</span>
               </p>
               <p v-if="beside" class="text-13 text-pretty text-secondary">{{ beside }}</p>
@@ -201,6 +218,18 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               <dd class="min-w-0">{{ dayText(about.since, store.now, true) }}</dd>
             </template>
           </dl>
+
+          <section v-if="chatRows.length" aria-labelledby="chats-heading" data-chats>
+            <h3 id="chats-heading" :class="HEADING">
+              Chats
+              <span class="font-normal text-tertiary tabular-nums">{{
+                chatRows.filter((r) => r.depth === 0).length
+              }}</span>
+            </h3>
+            <ul class="now-list">
+              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" bare />
+            </ul>
+          </section>
 
           <section
             v-if="item && (item.pullRequests.length || item.pullRequestsRefused)"

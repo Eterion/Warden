@@ -123,6 +123,12 @@ export async function refreshUsage(): Promise<void> {
   store.refreshing = false;
 }
 
+/** What the user calls an account; nothing for one that is gone. */
+export function accountLabel(state: State | null, id: string): string {
+  const all = state?.main ? [state.main, ...state.accounts] : (state?.accounts ?? []);
+  return all.find((a) => a.id === id)?.label ?? '';
+}
+
 /** Accounts shown on the Overview and in the sidebar: switched-off accounts show only in Settings. */
 export function usedAccounts(state: State | null): Account[] {
   return state ? [...(state.main ? [state.main] : []), ...state.accounts.filter((a) => a.enabled)] : [];

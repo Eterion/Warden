@@ -1,6 +1,27 @@
 // Work items for tests: the user's own bug being built, in the list and opened, with only what a test cares about given.
-import type { OpenedItem, WorkEvent, WorkItem, WorkPull, WorkStep } from '../api';
+import type { OpenedItem, Session, WorkEvent, WorkItem, WorkPull, WorkStep } from '../api';
 import { NOW } from './state';
+
+/** A chat of main's that works on item 1. */
+export const chat = (over: Partial<Session> = {}): Session => ({
+  parentId: null,
+  id: 'c1',
+  provider: 'claude',
+  accountId: 'main',
+  signedInAs: null,
+  state: 'working',
+  doing: 'Editing files',
+  project: 'shop',
+  name: '1 the bill',
+  startedAt: NOW - 30 * 60_000,
+  lastEventAt: NOW,
+  waitingSince: over.state === 'waiting' ? NOW - 12 * 60_000 : null,
+  endedAt: null,
+  subagents: [],
+  source: 'hook',
+  workItems: [1],
+  ...over,
+});
 
 export const workItem = (over: Partial<WorkItem> = {}): WorkItem => ({
   id: 1,

@@ -4,8 +4,8 @@ import type { DevOps, DevOpsItem, DevOpsSummary, OpenedItem, State } from '../ap
 import { connectionMade } from '../devops';
 import { go } from '../route';
 import { apply, store } from '../store';
-import { NOW, state } from '../test/state';
-import { event, openedItem, pull, step, workItem } from '../test/work';
+import { account, NOW, state } from '../test/state';
+import { chat, event, openedItem, pull, step, workItem } from '../test/work';
 import DevOpsPage from './DevOpsPage.vue';
 
 const DAY = 24 * 60 * 60_000;
@@ -103,7 +103,7 @@ describe('DevOpsPage', () => {
         .get('nav[aria-label=Lists]')
         .findAll('a')
         .map((a) => a.text()),
-    ).toEqual(['Active2', 'Not started1', 'Waiting for release1', 'Gone quiet1']);
+    ).toEqual(['Active2', 'Not started1', 'Waiting for release1', 'Gone quiet1', 'Chats0']);
   });
 
   it('shows another list at its own address, without groups', async () => {
@@ -129,6 +129,97 @@ describe('DevOpsPage', () => {
     expect(shown(p)).toEqual(['11']);
     p.unmount();
     expect((await page()).find('[data-group=you]').exists()).toBe(true);
+  });
+
+  it('puts an item with a chat that waits first, whatever list it would be in, and says how long it has waited', async () => {
+    server(() => view());
+    const waits = { state: 'waiting' as const, doing: 'Asks to run a command' };
+    start({}, { sessions: [chat({ ...waits, workItems: [13] }), chat({ id: 'c2', workItems: [10] })] });
+    const p = await page();
+    expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual(['needs-you', 'build', 'test']);
+    expect(shown(p)).toEqual(['13', '10', '11']);
+    expect(p.get('[data-item="13"]').text()).toMatch(/You\s*12 min$/);
+    expect(p.get('[data-item="10"]').text()).toMatch(/Claude\s*1 min$/);
+    expect(p.get('nav[aria-label=Lists]').text()).toMatch(/Active3.*Waiting for release0/);
+    // One group, also when the others are by who, and it stays folded.
+    await p.get('[data-group=needs-you] [data-band]').trigger('click');
+    await p.findAll('[role=radio]')[2]!.trigger('click');
+    expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual([
+      'needs-you',
+      'claude',
+      'who:Tess Lund',
+    ]);
+    expect(shown(p)).toEqual(['10', '11']);
+    // Answered: it goes back to its own list.
+    apply({ ...store.state!, revision: store.state!.revision + 1, sessions: [] });
+    await flushPromises();
+    expect(p.find('[data-group=needs-you]').exists()).toBe(false);
+    expect(p.get('nav[aria-label=Lists]').text()).toMatch(/Active2.*Waiting for release1/);
+  });
+
+  it('shows an open item with its chats, and who has it because of them', async () => {
+    server(() => view());
+    const withTwo = state([account({ id: 'main', label: 'Main' }), account({ id: 'a2', label: 'Second' })]);
+    start(
+      {},
+      {
+        main: withTwo.main,
+        accounts: withTwo.accounts,
+        sessions: [
+          chat({ state: 'waiting', doing: 'Asks to run a command', name: '11 hours', workItems: [11] }),
+          chat({ id: 'c2', parentId: 'c1', accountId: 'a2', name: 'Check the calendar', workItems: [11] }),
+          chat({ id: 'c3', name: '10 the bill', workItems: [10] }),
+        ],
+      },
+    );
+    go('devops/11');
+    const p = await page();
+    const who = p.get('[data-who]').text();
+    for (const text of ['You', 'for 12 min', '“11 hours” asks to run a command. Assigned to Tess Lund.'])
+      expect(who).toContain(text);
+    const chats = p.get('[data-chats]');
+    expect(chats.get('h3').text()).toMatch(/^Chats\s*1$/);
+    expect(chats.findAll('[data-now-row]').map((r) => r.attributes('data-now-row'))).toEqual(['c1', 'c2']);
+    go('devops/10');
+    await flushPromises();
+    expect(p.get('[data-who]').text()).toContain('Works on it in “10 the bill”. Assigned to Tess Lund.');
+    go('devops/14');
+    await flushPromises();
+    expect(p.find('[data-chats]').exists()).toBe(false);
+  });
+
+  it('lists the chats that belong to no item apart, what waits first', async () => {
+    server(() => view());
+    start(
+      {},
+      {
+        sessions: [
+          chat({ id: 'c1' }),
+          chat({ id: 'c2', name: 'Weekly report', project: 'reports', workItems: [] }),
+          chat({ id: 'c3', name: 'Tidy the checks', state: 'waiting', workItems: [] }),
+          chat({ id: 'c4', name: 'A delegated run', parentId: 'c2', workItems: [] }),
+          chat({ id: 'c5', name: 'Long gone', state: 'done', endedAt: NOW - 11 * 60_000, workItems: [] }),
+        ],
+      },
+    );
+    go('devops/chats');
+    const p = await page();
+    const rows = () => p.findAll('[data-now-row]').map((r) => r.attributes('data-now-row'));
+    expect(rows()).toEqual(['c3', 'c2', 'c4']);
+    expect(p.get('nav[aria-label=Lists] [aria-current=page]').text()).toBe('Chats2');
+    expect(p.find('[role=radiogroup]').exists()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
+    await flushPromises();
+    await p.get('input[type=search]').setValue('report');
+    expect(rows()).toEqual(['c2']);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    const none = async (sessions: State['sessions']) => {
+      apply({ ...store.state!, revision: store.state!.revision + 1, sessions });
+      await flushPromises();
+      return p.get('[data-devops-none]').text();
+    };
+    expect(await none([chat()])).toBe('Every chat belongs to one of your work items.');
+    expect(await none([])).toBe('No chats right now.');
   });
 
   it('searches with Ctrl+F, in folded groups too, and closes with Escape', async () => {

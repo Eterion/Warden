@@ -5,6 +5,7 @@ import type { Bin, Session, SessionState } from './api';
 const MINUTE = 60_000;
 export const BIN_MS = 5 * MINUTE;
 export const BINS = 24;
+const ENDED_SHOWN_MS = 10 * MINUTE;
 
 /** The states a session's icon can show: the four states, and "unknown" for one seen only in a CLI's list. */
 export type Shown = SessionState | 'unknown';
@@ -12,6 +13,10 @@ export type Shown = SessionState | 'unknown';
 export function shownState(s: Session): Shown {
   return s.source === 'list' ? 'unknown' : s.state;
 }
+
+/** Sessions still shown: an ended one for its last 10 minutes, as long as the core keeps it (and its children's links). */
+export const stillShown = (list: Session[], now: number): Session[] =>
+  list.filter((s) => s.endedAt === null || now - s.endedAt < ENDED_SHOWN_MS);
 
 /** Ended, or its state not known (seen only in a CLI's list): the sessions the table shows faded, and can hide. */
 export function isQuiet(s: Session): boolean {

@@ -2278,5 +2278,41 @@
     "bg": ["panel", "press-strong"],
     "min": 4.5,
     "use": "the open item's row"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "attn-soft"],
+    "min": 4.5,
+    "use": "how many work items need the user, in the sidebar"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "chip-off", "attn-soft"],
+    "min": 4.5,
+    "use": "how many work items need the user, in the sidebar"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "press", "attn-soft"],
+    "min": 4.5,
+    "use": "how many work items need the user, in the sidebar"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "active", "attn-soft"],
+    "min": 4.5,
+    "use": "how many work items need the user, in the sidebar"
+  },
+  {
+    "fg": "attn",
+    "bg": ["win", "active-hover", "attn-soft"],
+    "min": 4.5,
+    "use": "how many work items need the user, in the sidebar"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the hand of what needs the user, on the DevOps page"
   }
 ]

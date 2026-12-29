@@ -1,20 +1,23 @@
 <script setup lang="ts">
-// A row of the DevOps page: what the item is, where it stands, who has it and for how long it has been so. The whole row
-// is a link that opens the item beside the list, and its tooltip says what the columns cut short.
+// A row of the DevOps page: what the item is, where it stands, who has it and for how long it has been so, or how long a
+// chat of it has waited for the user. The whole row is a link that opens the item beside the list, and its tooltip says what the columns cut short.
+import { computed } from 'vue';
 import type { WorkItem } from '../api';
 import KindMark from '../components/KindMark.vue';
 import StagePill from '../components/StagePill.vue';
 import WhoMark from '../components/WhoMark.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { store } from '../store';
-import { howLong, isLong, pullsText, tasksText, whole, whoName } from '../work';
+import { howLong, isLong, pullsText, tasksText, whole, type Holder } from '../work';
 
-const props = defineProps<{ item: WorkItem; href: string; open: boolean }>();
+const props = defineProps<{ item: WorkItem; has: Holder; href: string; open: boolean }>();
+const since = computed(() => props.has.waits ?? props.item.since);
+const firm = computed(() => props.has.waits !== null || (since.value !== null && isLong(since.value, store.now)));
 </script>
 
 <template>
   <li>
-    <WTooltip :text="whole(props.item, store.now)" as-child>
+    <WTooltip :text="whole(props.item, store.now, props.has)" as-child>
       <a
         :href="props.href"
         :aria-current="props.open ? 'true' : undefined"
@@ -38,19 +41,15 @@ const props = defineProps<{ item: WorkItem; href: string; open: boolean }>();
         </span>
         <StagePill :stage="props.item.stage" :state="props.item.state" />
         <span class="flex min-w-0 items-center gap-2">
-          <WhoMark :name="props.item.assignee" :you="props.item.mine" />
-          <span :class="['truncate', props.item.mine && 'font-medium text-text']">{{ whoName(props.item) }}</span>
+          <WhoMark :name="props.item.assignee" :you="props.has.you" :works="props.has.works" />
+          <span :class="['truncate', props.has.you && 'font-medium text-text']">{{ props.has.name }}</span>
         </span>
         <span
           :class="[
             'text-right whitespace-nowrap tabular-nums',
-            props.item.since !== null && isLong(props.item.since, store.now)
-              ? 'font-medium text-text'
-              : props.open
-                ? 'text-secondary'
-                : 'text-tertiary',
+            firm ? 'font-medium text-text' : props.open ? 'text-secondary' : 'text-tertiary',
           ]"
-          >{{ props.item.since === null ? '' : howLong(props.item.since, store.now) }}</span
+          >{{ since === null ? '' : howLong(since, store.now) }}</span
         >
       </a>
     </WTooltip>

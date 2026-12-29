@@ -828,6 +828,16 @@ pub struct Learned {
     project: Option<String>,
     /// The items each of their open pull requests is linked to, the one asked for longest ago first.
     links: VecDeque<(u32, Vec<u32>)>,
+    /// What the numbers in the chats' names turned out to be that no reading explains: the item a task is in, or
+    /// nothing of interest.
+    chats: HashMap<u32, Option<u32>>,
+}
+
+impl Learned {
+    /// Asks for the chats' numbers again with the next reading.
+    pub fn forget_chats(&mut self) {
+        self.chats.clear();
+    }
 }
 
 /// The user's items, and what could not be read beside them.
@@ -836,6 +846,61 @@ pub struct Reading {
     pub items: Vec<WorkItem>,
     /// The token may not read pull requests, so a closed item one of them waits on is missing.
     pub pulls_refused: bool,
+    /// The tasks met on the way, and the item each shows as.
+    tasks: HashMap<u32, u32>,
+}
+
+impl Reading {
+    /// The items by every number that stands for one: its own, and those of its tasks as far as they are known.
+    pub fn numbers(&self, learned: &Learned) -> HashMap<u32, u32> {
+        let mut all: HashMap<u32, u32> = self.items.iter().map(|i| (i.id, i.id)).collect();
+        let of_tasks = |n: &u32| self.tasks.get(n).copied();
+        for (task, item) in &self.tasks {
+            if all.get(item) == Some(item) {
+                all.entry(*task).or_insert(*item);
+            }
+        }
+        for (number, parent) in &learned.chats {
+            let Some(parent) = parent else { continue };
+            let item = of_tasks(parent).unwrap_or(*parent);
+            if all.get(&item) == Some(&item) {
+                all.entry(*number).or_insert(item);
+            }
+        }
+        all
+    }
+}
+
+/// Asks what the numbers in the chats' names are that the reading does not explain: often a task that is closed or
+/// somebody else's, and the chat is then for the item it is in. Each is asked for once, in one request.
+pub fn find_chats(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    types: &Types,
+    reading: &Reading,
+    numbers: &[u32],
+    learned: &mut Learned,
+) -> Result<(), Refused> {
+    learned.chats.retain(|n, _| numbers.contains(n));
+    let known = reading.numbers(learned);
+    let unknown: Vec<u32> = numbers
+        .iter()
+        .copied()
+        .filter(|n| !known.contains_key(n) && !learned.chats.contains_key(n))
+        .take(BATCH)
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let found = fetch(endpoint, at, token, &unknown)?;
+    learned.chats.extend(unknown.into_iter().map(|n| (n, None)));
+    for raw in found {
+        if types.is_task(&raw.type_name) && Some(&raw.project) == learned.project.as_ref() {
+            learned.chats.insert(raw.id, raw.parent);
+        }
+    }
+    Ok(())
 }
 
 /// One item as DevOps gives it.
@@ -1171,8 +1236,12 @@ pub fn read_items(
     let mut order: Vec<u32> = Vec::new();
     let mut listed: HashSet<u32> = HashSet::new();
     let mut tasks: HashMap<u32, usize> = HashMap::new();
+    let mut shows_as: HashMap<u32, u32> = HashMap::new();
     for id in own {
         let row = row_of(id);
+        if row != id {
+            shows_as.insert(id, row);
+        }
         if listed.insert(row) {
             order.push(row);
         }
@@ -1190,6 +1259,9 @@ pub fn read_items(
         let row = up
             .filter(|p| listed.contains(p) || closed.contains_key(p))
             .unwrap_or(id);
+        if row != id {
+            shows_as.insert(id, row);
+        }
         waits.entry(row).or_default().extend(pulls);
     }
     closed.retain(|id, _| waits.contains_key(id));
@@ -1221,6 +1293,7 @@ pub fn read_items(
     Ok(Reading {
         items,
         pulls_refused,
+        tasks: shows_as,
     })
 }
 

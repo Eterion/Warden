@@ -21,6 +21,7 @@ import { build, preview, type Plugin } from 'vite';
 import {
   candidates,
   desktopState,
+  devopsChats,
   devopsItemState,
   devopsState,
   fiveCandidates,
@@ -577,6 +578,29 @@ export const PAGES: {
     fixture: 'devopsNoCode',
     ready: '[data-activity]',
     viewport: { width: 1600, height: 900 },
+  },
+  {
+    // The chats that belong to no item.
+    name: 'devops-chats',
+    path: '/?desktop#/devops/chats',
+    fixture: 'devops',
+    ready: '[data-now-row]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    // At the window's smallest, with the sidebar collapsed: its count of what needs the user on the icon.
+    name: 'devops-chats-narrow',
+    path: '/?desktop#/devops/chats',
+    fixture: 'devops',
+    ready: '[data-now-row]',
+    steps: [{ click: 'button[aria-controls=sidebar]' }, { waitFor: '[data-devops-badge]' }],
+    viewport: { width: 800, height: 700 },
+  },
+  {
+    name: 'devops-chats-none',
+    path: '/?desktop#/devops/chats',
+    fixture: 'devopsNone',
+    ready: '[data-devops-none] >> text=No chats right now',
   },
   {
     name: 'devops-search-none',
@@ -1470,6 +1494,7 @@ function fakeApi(current: () => Fixture): Plugin {
             project: 'Example',
             problem: devopsState(now, fixture === 'devopsRefused' ? 'refused' : 'read').problem,
           };
+          state.sessions = fixture === 'devopsNone' ? [] : devopsChats(now);
         }
         if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
         if (fixture === 'newsChecking') state.news.checking = true;

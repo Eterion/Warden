@@ -12,7 +12,7 @@ export const SECTIONS = ['app', 'appearance', 'accounts', 'devops'] as const;
 export type Section = (typeof SECTIONS)[number];
 export type Page = 'overview' | 'devops' | 'memory' | 'news';
 /** The DevOps page's lists. */
-export const WORK_TABS = ['active', 'not-started', 'release', 'quiet'] as const;
+export const WORK_TABS = ['active', 'not-started', 'release', 'quiet', 'chats'] as const;
 export type WorkTab = (typeof WORK_TABS)[number];
 
 const hash = ref(typeof location === 'undefined' ? '' : location.hash);

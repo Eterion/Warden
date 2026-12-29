@@ -97,10 +97,10 @@ const ACCOUNTS: DemoAccount[] = [
   },
 ];
 
-/** Made-up projects the sessions work in: a folder name and the branch checked out there. */
+/** Made-up projects the sessions work in: a folder name and the branch checked out there, some for a DevOps item. */
 const PROJECTS = [
-  { folder: 'billing', branch: 'feature/48213-invoice-export' },
-  { folder: 'payroll-api', branch: 'bugfix/51077-overtime-rounding' },
+  { folder: 'billing', branch: 'feature/4110-split-the-bill' },
+  { folder: 'orders-api', branch: 'feature/4115-allergies' },
   { folder: 'web-portal', branch: 'main' },
   { folder: 'docs-site', branch: 'chore/release-notes' },
 ] as const;

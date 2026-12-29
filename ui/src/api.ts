@@ -501,10 +501,14 @@ export interface Session {
   name: string | null;
   startedAt: number;
   lastEventAt: number;
+  /** Since when it waits for the user; null while it does not. */
+  waitingSince: number | null;
   endedAt: number | null;
   subagents: { type: string }[];
   /** list: seen in the CLI's own session list, so its state is not known. */
   source: 'hook' | 'list';
+  /** The items of the DevOps page it is for, by the number in its name or branch; none before the page's first reading. */
+  workItems: number[];
 }
 
 /** A 5-minute bin that saw a change; bins without one carry on the `last` count before them. */

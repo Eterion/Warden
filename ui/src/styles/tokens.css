@@ -122,6 +122,10 @@
   --color-ok: light-dark(#17753e, #5bd68f); /* green words */
   --color-attn: light-dark(#94500a, #f5b95c); /* amber words */
   --color-attn-icon: light-dark(#c06207, #f0a13a);
+  --color-attn-soft: light-dark(
+    #fbecd9,
+    #40311c
+  ); /* the fill of an amber count; solid, so it reads the same on a hovered item */
 
   --color-claude: #d97757; /* Claude's own mark, a logo; Codex's takes the text colour */
 
@@ -376,7 +380,7 @@ body {
   min-width: 930px;
 }
 
-/* The Overview's Now list. What a row shows depends on the card's own width. */
+/* A list of sessions. What a row shows depends on the list's own width. */
 @utility now-list {
   container: now-list / inline-size;
 }
@@ -394,8 +398,21 @@ body {
   @container now-list (max-width: 759.9px) {
     grid-column: 1 / -1;
     grid-row: 2;
-    padding: 0 0 10px 26px;
-    margin-top: -6px;
+    padding: 2px 0 8px 26px;
+  }
+}
+@utility now-tree {
+  /* Two lines high there, so the tree's lines run from row to row. */
+  @container now-list (max-width: 759.9px) {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+}
+@utility now-first {
+  /* What stands on the first of the two lines. */
+  @container now-list (max-width: 759.9px) {
+    align-self: flex-start;
+    padding-top: 8px;
   }
 }
 @utility now-project {
@@ -625,7 +642,7 @@ body {
 }
 @utility work-tabs {
   /* A line of their own under the title where they do not fit beside it. */
-  @container work-page (max-width: 959.9px) {
+  @container work-page (max-width: 979.9px) {
     order: 1;
     flex-basis: 100%;
   }

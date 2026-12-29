@@ -74,16 +74,28 @@ pub struct Place {
     /// The session's name: its own (Claude's title, Codex's thread name), else its branch in words, else its
     /// folder's name.
     pub name: Option<String>,
+    /// The numbers its own name gives ([`numbers_in`]), else its branch or folder: a work item's, maybe.
+    #[serde(skip)]
+    pub numbers: Vec<u32>,
+    /// The numbers are its own name's.
+    #[serde(skip)]
+    pub numbers_named: bool,
 }
 
 impl Place {
     /// The place named by the session's own title, when it has one.
     pub fn titled(&self, title: Option<&str>) -> Place {
         match title {
-            Some(title) => Place {
-                name: Some(title.to_owned()),
-                ..self.clone()
-            },
+            Some(title) => {
+                let own = numbers_in(title);
+                let named = !own.is_empty();
+                Place {
+                    name: Some(title.to_owned()),
+                    numbers: if named { own } else { self.numbers.clone() },
+                    numbers_named: named,
+                    ..self.clone()
+                }
+            }
             None => self.clone(),
         }
     }
@@ -117,9 +129,13 @@ pub struct Session {
     asking: bool,
     pub started_at: i64,
     pub last_event_at: i64,
+    /// Since when it waits for you; `None` while it does not.
+    pub waiting_since: Option<i64>,
     pub ended_at: Option<i64>,
     pub subagents: Vec<Subagent>,
     pub source: Source,
+    /// The Azure DevOps items it is for ([`link_items`]).
+    pub work_items: Vec<u32>,
     /// The tool in use, for the "doing now" text only; never shown on its own.
     #[serde(skip)]
     tool: Option<String>,
@@ -657,6 +673,17 @@ impl Sessions {
             .collect()
     }
 
+    /// The numbers the shown sessions' names and branches give, once each.
+    pub fn numbers(&self, now: i64) -> Vec<u32> {
+        let mut all: Vec<u32> = self
+            .shown(now)
+            .flat_map(|s| s.place.numbers.iter().copied())
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     fn valid_parent(&self, id: &str, now: i64) -> bool {
         crate::pipe::valid_session_id(id)
             && self
@@ -807,9 +834,11 @@ impl Sessions {
                     asking: false,
                     started_at: now,
                     last_event_at: now,
+                    waiting_since: None,
                     ended_at: None,
                     subagents: Vec::new(),
                     source: Source::Hook,
+                    work_items: Vec::new(),
                     tool: None,
                     settled_at: None,
                     process: None,
@@ -941,6 +970,8 @@ impl Sessions {
             SessionState::Done => s.doing = DONE_TEXT.into(),
             SessionState::Waiting => {}
         }
+        s.waiting_since =
+            (s.state == SessionState::Waiting).then(|| s.waiting_since.unwrap_or(now));
         // A session signed in as someone else is shown but not counted, so it marks no wait either.
         let started_waiting =
             s.state == SessionState::Waiting && !was_waiting && s.signed_in_as.is_none();
@@ -1013,9 +1044,11 @@ impl Sessions {
                 asking: false,
                 started_at: last_at,
                 last_event_at: last_at,
+                waiting_since: None,
                 ended_at: None,
                 subagents: Vec::new(),
                 source: Source::List,
+                work_items: Vec::new(),
                 tool: None,
                 settled_at: None,
                 process: None,
@@ -1091,6 +1124,24 @@ impl Sessions {
         changed
     }
 
+    /// The numbers its folder's branch gives now: a chat often makes its branch after it started. Its name stays the
+    /// one it started with. Returns whether anything changed.
+    pub fn branch_read(&mut self, provider: Provider, id: &str, numbers: Vec<u32>) -> bool {
+        let Some(s) = self
+            .list
+            .iter_mut()
+            .find(|s| s.provider == provider && s.id == id)
+        else {
+            return false;
+        };
+        if s.folder_place.numbers == numbers {
+            return false;
+        }
+        s.folder_place.numbers = numbers;
+        let place = s.folder_place.titled(s.title.as_deref());
+        std::mem::replace(&mut s.place, place) != s.place
+    }
+
     /// Whether Warden should look for this session's CLI process now: it reports through the hook and was not
     /// looked for since it (re)started.
     pub fn needs_process(&self, provider: Provider, id: &str) -> bool {
@@ -1137,6 +1188,7 @@ impl Sessions {
                     s.doing = DONE_TEXT.into();
                     s.settled_at = Some(now);
                     s.ended_at = Some(now);
+                    s.waiting_since = None;
                     s.tool = None;
                     s.subagents.clear();
                     true
@@ -1427,7 +1479,7 @@ mod parent_tests {
         assert_eq!(s.parents_to_find(now), vec!["parent".to_owned()]);
         let place = Place {
             project: Some("shop".into()),
-            name: None,
+            ..Place::default()
         };
         assert!(s.add_found(
             Provider::Claude,
@@ -1722,7 +1774,9 @@ pub fn place_of(cwd: &Path) -> Place {
         let name = folder_name(cwd);
         return Place {
             project: name.clone(),
+            numbers: name.as_deref().map(numbers_in).unwrap_or_default(),
             name,
+            numbers_named: false,
         };
     };
     // For a worktree, the project is the main repository: `<main>/.git/worktrees/<name>` → `<main>`.
@@ -1737,10 +1791,88 @@ pub fn place_of(cwd: &Path) -> Place {
             .strip_prefix("ref: refs/heads/")
             .map(|b| b.trim().to_owned())
     });
-    let raw = branch.or_else(|| folder_name(&root));
+    let folder = folder_name(&root);
+    let numbers = [&branch, &folder]
+        .into_iter()
+        .flatten()
+        .map(|name| numbers_in(name))
+        .find(|numbers| !numbers.is_empty());
     Place {
         project: folder_name(&main_root),
-        name: raw.as_deref().map(words),
+        name: branch.or(folder).as_deref().map(words),
+        numbers: numbers.unwrap_or_default(),
+        numbers_named: false,
+    }
+}
+
+/// The numbers in a chat's name or branch that may be a work item's: digits that stand alone, after a `#` or at least
+/// four of them. Not a year (and so not a date's), a version or port, nor a pull request's ("!35428", "PR 35428").
+pub fn numbers_in(text: &str) -> Vec<u32> {
+    /// More than anybody names a chat after.
+    const MOST: usize = 8;
+    let chars: Vec<char> = text.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let before = |i: usize| i.checked_sub(1).and_then(at);
+    let mut out: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() && out.len() < MOST {
+        let from = i;
+        while at(i).is_some_and(|c| c.is_ascii_digit()) {
+            i += 1;
+        }
+        if i == from {
+            i += 1;
+            continue;
+        }
+        let digits: String = chars[from..i].iter().collect();
+        let marked = before(from) == Some('#');
+        let part_of_more = before(from).is_some_and(char::is_alphanumeric)
+            || at(i).is_some_and(char::is_alphanumeric)
+            || matches!(before(from), Some('.' | ':'))
+                && before(from - 1).is_some_and(char::is_alphanumeric);
+        let year = digits.len() == 4 && (digits.starts_with("19") || digits.starts_with("20"));
+        let head = chars[..from].iter().collect::<String>().to_lowercase();
+        let head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let pull_request = before(from) == Some('!')
+            || head.ends_with("pull request")
+            || head.rsplit(|c: char| !c.is_alphanumeric()).next() == Some("pr");
+        let counts = !part_of_more
+            && !pull_request
+            && !digits.starts_with('0')
+            && digits.len() <= 9
+            && (marked || digits.len() >= 4 && !year);
+        if let (true, Ok(number)) = (counts, digits.parse())
+            && !out.contains(&number)
+        {
+            out.push(number);
+        }
+    }
+    out
+}
+
+/// Says of each session which work items it is for, as `item_of` knows a number's: those its own name gives. Without a
+/// number there it is for what the one that started it is for, and else for what its branch gives.
+pub fn link_items(list: &mut [Session], item_of: impl Fn(u32) -> Option<u32>) {
+    let items = |place: &Place| {
+        let mut items: Vec<u32> = Vec::new();
+        for item in place.numbers.iter().filter_map(|n| item_of(*n)) {
+            if !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        items
+    };
+    let parents: HashMap<String, Vec<u32>> = list
+        .iter()
+        .filter(|s| s.parent_id.is_none() && !s.place.numbers.is_empty())
+        .map(|s| (s.id.clone(), items(&s.place)))
+        .collect();
+    for s in list {
+        let parent = s.parent_id.as_ref().and_then(|id| parents.get(id));
+        s.work_items = match parent {
+            Some(of_parent) if !s.place.numbers_named => of_parent.clone(),
+            _ => items(&s.place),
+        };
     }
 }
 
@@ -2248,6 +2380,8 @@ mod tests {
             Place {
                 project: Some("shop".into()),
                 name: Some("55389 admin operations".into()),
+                numbers: vec![55389],
+                numbers_named: false,
             }
         );
         assert_eq!(
@@ -2255,6 +2389,7 @@ mod tests {
             Place {
                 project: Some("shop".into()),
                 name: Some("Main".into()),
+                ..Place::default()
             }
         );
         let plain = dir.path().join("notes");
@@ -2298,6 +2433,7 @@ mod tests {
             Place {
                 project: Some("lane-c".into()),
                 name: Some("lane-c".into()),
+                ..Place::default()
             }
         );
     }
@@ -2383,6 +2519,8 @@ mod named_and_asking_tests {
         let folder = Place {
             project: Some("shop".into()),
             name: Some("55389 admin operations".into()),
+            numbers: vec![55389],
+            numbers_named: false,
         };
         assert_eq!(folder.titled(None), folder);
         for title in [
@@ -2395,6 +2533,121 @@ mod named_and_asking_tests {
             assert_eq!(p.name.as_deref(), Some(title));
             assert_eq!(p.project.as_deref(), Some("shop"));
         }
+        // Its own number goes before the branch's.
+        let numbers = |title| folder.titled(Some(title)).numbers;
+        assert_eq!(numbers("Payroll export"), [55389]);
+        assert_eq!(numbers("#55402: Fix login"), [55402]);
+    }
+
+    #[test]
+    fn a_work_items_number_stands_alone() {
+        for (text, numbers) in [
+            ("57595 Name the people", &[57595][..]),
+            ("#57595: name them, with 58280", &[57595, 58280]),
+            ("feature/57595-no-supervisor", &[57595]),
+            ("57671_master_ALL", &[57671]),
+            ("AB#12 and #12 again", &[12]),
+            ("Fix (55402)", &[55402]),
+            // Too short without its sign, a year, a date, a version, a port, a part of a word or of a longer number.
+            ("12 screens", &[]),
+            ("W-2 2026 box 14b", &[]),
+            ("timelog 2026-12-28", &[]),
+            ("scratch-2026-12-29-31811e", &[]),
+            ("Release 1.12345", &[]),
+            ("localhost:5173 is taken", &[]),
+            ("lane-c57595", &[]),
+            ("01234 and 1234567890", &[]),
+            // A pull request has numbers of its own.
+            ("!35428 and PR 35429, PR #35430", &[]),
+            ("review pull request 35428 of 57595", &[57595]),
+            ("", &[]),
+        ] {
+            assert_eq!(numbers_in(text), numbers, "{text}");
+        }
+        assert_eq!(numbers_in(&"1234 5678 ".repeat(9)), [1234, 5678]);
+        let many: String = (10_000..10_100).map(|n| format!("{n} ")).collect();
+        assert_eq!(numbers_in(&many).len(), 8);
+    }
+
+    #[test]
+    fn a_chat_is_for_the_item_its_name_says_then_its_parents_then_its_branchs() {
+        let mut s = Sessions::default();
+        let place = |numbers: &[u32]| Place {
+            numbers: numbers.to_vec(),
+            ..Place::default()
+        };
+        let mut start = |id: &str, account: &str, numbers: &[u32], title: Option<&str>| {
+            let event = Event {
+                session_id: id.into(),
+                kind: EventKind::Prompt,
+                cwd: None,
+                transcript: None,
+            };
+            s.apply(Provider::Claude, account, || place(numbers), &event, 1);
+            if let Some(title) = title {
+                s.name(Provider::Claude, vec![(id.into(), title.into())]);
+            }
+        };
+        start("named", "main", &[57595], Some("58280 Fix, then 57000"));
+        start("branch", "main", &[57595], Some("Carry on"));
+        start("none", "main", &[], Some("Weekly report"));
+        // Its name says it is about something else, so its branch is not tried.
+        start("other", "main", &[57595], Some("60000 Something new"));
+        start("run", "claude-2", &[57000], None);
+        start("own-run", "claude-2", &[], Some("57000 check"));
+        start("lone-run", "claude-2", &[57595], None);
+        for (run, parent) in [("run", "named"), ("own-run", "named"), ("lone-run", "none")] {
+            assert!(s.set_parent(Provider::Claude, run, Some(parent), 1));
+        }
+        assert!(s.branch_read(Provider::Claude, "branch", vec![57000]));
+        assert!(!s.branch_read(Provider::Claude, "branch", vec![57000]));
+        // A named one stays with its name.
+        assert!(!s.branch_read(Provider::Claude, "named", vec![57000]));
+        assert_eq!(s.numbers(1), [57000, 57595, 58280, 60000]);
+
+        let mut shown = s.shown_with_parents(1);
+        // 58280 is a task in 57595; 60000 is nobody's.
+        link_items(&mut shown, |n| match n {
+            57595 | 58280 => Some(57595),
+            57000 => Some(57000),
+            _ => None,
+        });
+        let of = |id: &str| {
+            let s = shown.iter().find(|s| s.id == id).expect("shown");
+            s.work_items.clone()
+        };
+        assert_eq!(of("named"), [57595, 57000]);
+        assert_eq!(of("branch"), [57000]);
+        assert!(of("none").is_empty() && of("other").is_empty());
+        assert_eq!(of("run"), [57595, 57000]);
+        assert_eq!(of("own-run"), [57000]);
+        assert_eq!(of("lone-run"), [57595]);
+    }
+
+    #[test]
+    fn a_wait_counts_from_when_it_began() {
+        let mut s = Sessions::default();
+        let mut send = |kind: EventKind, now: i64| {
+            let event = Event {
+                session_id: "a".into(),
+                kind,
+                cwd: None,
+                transcript: None,
+            };
+            s.apply(Provider::Claude, "main", Place::default, &event, now);
+            s.get(Provider::Claude, "a").and_then(|s| s.waiting_since)
+        };
+        assert_eq!(send(EventKind::Prompt, 1_000), None);
+        assert_eq!(send(EventKind::Question, 5_000), Some(5_000));
+        let agent = EventKind::SubagentStop {
+            id: None,
+            kind: "Explore".into(),
+        };
+        assert_eq!(send(agent, 9_000), Some(5_000));
+        assert_eq!(send(EventKind::Permission(None), 9_500), Some(5_000));
+        assert_eq!(send(EventKind::Prompt, 20_000), None);
+        assert_eq!(send(EventKind::Question, 30_000), Some(30_000));
+        assert_eq!(send(EventKind::End, 31_000), None);
     }
 
     #[test]

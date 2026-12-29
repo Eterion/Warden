@@ -18,6 +18,8 @@ const session = (id: string, over: Partial<Session> = {}): Session => ({
   endedAt: null,
   subagents: [],
   source: 'hook',
+  waitingSince: null,
+  workItems: [],
   ...over,
 });
 const shape = (sessions: Session[]) =>

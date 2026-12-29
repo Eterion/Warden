@@ -9,6 +9,7 @@ import SettingsModal from '../settings/SettingsModal.vue';
 import { apply, store } from '../store';
 import { fakeServer } from '../test/api';
 import { NOW, account, state } from '../test/state';
+import { chat } from '../test/work';
 import AppSidebar from './AppSidebar.vue';
 import { collapsed, toggleSidebar, useSidebarKey } from './sidebar';
 import TopStrip from './TopStrip.vue';
@@ -153,6 +154,8 @@ describe('AppSidebar', () => {
           subagents: [],
           signedInAs: null,
           source: 'hook',
+          waitingSince: null,
+          workItems: [],
         },
       ];
       st.news.unseen = 3;
@@ -177,6 +180,31 @@ describe('AppSidebar', () => {
       );
       bar.unmount();
     });
+  });
+
+  it('counts the work items with a chat that waits, on the icon too once collapsed', async () => {
+    const st = state([account({ id: 'main', label: 'Main' })]);
+    st.devops = { organization: 'example', project: 'Example', problem: null };
+    st.sessions = [
+      chat({ state: 'waiting', workItems: [1, 2] }),
+      chat({ id: 'c2', state: 'waiting', workItems: [2] }),
+      chat({ id: 'c3', state: 'working', workItems: [3] }),
+      chat({ id: 'c4', state: 'waiting', workItems: [] }),
+    ];
+    store.now = NOW;
+    store.state = st;
+    const bar = mount(AppSidebar);
+    expect(bar.get('[data-devops-count]').text()).toBe('2 items need you');
+    expect(bar.find('[data-devops-badge]').exists()).toBe(false);
+    toggleSidebar();
+    await flushPromises();
+    expect(bar.get('[data-devops-badge]').text()).toBe('2');
+    toggleSidebar();
+    st.sessions = [chat()];
+    store.state = { ...st };
+    await flushPromises();
+    expect(bar.find('[data-devops-count]').exists()).toBe(false);
+    bar.unmount();
   });
 
   it('opens Add account on its own from the button beside Accounts; closing it any way goes back to the page', async () => {

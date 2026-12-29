@@ -417,6 +417,8 @@ describe('OverviewPage', () => {
       subagents: [],
       signedInAs: null,
       source: 'hook',
+      waitingSince: null,
+      workItems: [],
       ...s,
     };
   }

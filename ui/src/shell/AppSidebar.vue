@@ -22,6 +22,7 @@ import { limitView, loginIdle } from '../format';
 import { openAddAccount, openSettings, route } from '../route';
 import { store, usedAccounts } from '../store';
 import { useThemeSwitch } from '../theme';
+import { needYou } from '../work';
 import { collapsed } from './sidebar';
 import UpdateItem from './UpdateItem.vue';
 // Warden's own mark, the gate: the app icon's own source, so the two never differ.
@@ -43,6 +44,8 @@ const LEVEL = { low: 'bg-bar-low', mid: 'bg-bar-mid', high: 'bg-bar-high', idle:
 
 /** The items picked since News was last opened. */
 const unseen = computed(() => store.state?.news.unseen ?? 0);
+/** The work items with a chat that waits for the user, as far as the DevOps page has read them. */
+const needs = computed(() => needYou(store.state?.sessions ?? []));
 
 const { activeTheme, switchTheme } = useThemeSwitch();
 const themeButtons = {
@@ -91,15 +94,27 @@ async function toggleTheme(): Promise<void> {
         tip="Overview"
         >Overview</NavItem
       >
-      <NavItem
-        v-if="store.state?.devops"
-        href="#/devops"
-        :icon="DevOpsIcon"
-        :current="route.page.value === 'devops'"
-        :collapsed="collapsed"
-        tip="DevOps"
-        >DevOps</NavItem
-      >
+      <div v-if="store.state?.devops" class="relative">
+        <NavItem
+          href="#/devops"
+          :icon="DevOpsIcon"
+          :current="route.page.value === 'devops'"
+          :collapsed="collapsed"
+          :tip="needs ? `DevOps, ${needs === 1 ? '1 item needs' : `${needs} items need`} you` : 'DevOps'"
+        >
+          DevOps
+          <WTag v-if="needs" look="attn" class="ml-auto tabular-nums" data-devops-count
+            >{{ needs }}<span class="sr-only">{{ needs === 1 ? ' item needs you' : ' items need you' }}</span></WTag
+          >
+        </NavItem>
+        <span
+          v-if="needs && collapsed"
+          aria-hidden="true"
+          class="pointer-events-none absolute top-1 left-5 inline-flex h-4 min-w-4 animate-appear items-center justify-center rounded-full bg-attn px-1 text-10 font-semibold text-on-swatch tabular-nums"
+          data-devops-badge
+          >{{ needs }}</span
+        >
+      </div>
       <NavItem
         href="#/memory"
         :icon="MemoryStick"

@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{FakeDesktop, Fixture, Reply, call};
+use common::{FakeDesktop, Fixture, Reply, call, hook_event, write};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -121,6 +121,66 @@ fn a_connection_is_tried_kept_and_forgotten() {
     assert!(state()["devops"].is_null());
     assert!(f.devops_token.get().expect("store").is_none());
     assert_eq!(call(addr, "GET", "/api/devops", None).status, 409);
+    server.stop();
+}
+
+#[test]
+fn a_chat_belongs_to_the_item_its_branch_names() {
+    let f = Fixture::new();
+    items(&f);
+    f.devops.items.lock().expect("lock").extend([
+        (5011, "Bug", "Active", "The list is slow", "Ann", 0),
+        // Closed and somebody else's: no reading brings it.
+        (5012, "Task", "Closed", "Analysis", "Tess", 5011),
+    ]);
+    let folder = f.claude_folder(".claude-work", "ann@acme.example", "t1");
+    let head = f.home.path().join("shop/.git/HEAD");
+    write(&head, "ref: refs/heads/main\n");
+    let server = f.start();
+    let addr = server.addr;
+    let body = serde_json::json!({ "provider": "claude", "folder": folder, "label": "Work" });
+    let added = call(addr, "POST", "/api/accounts", Some(&body.to_string())).json();
+    let account = added["accounts"][0]["id"].as_str().expect("id").to_owned();
+    assert_eq!(connect(addr, "example", "Example", Some(TOKEN)).status, 200);
+    let send = |name: &str| {
+        let event = serde_json::json!({
+            "session_id": "s1", "hook_event_name": name, "cwd": f.home.path().join("shop/src"),
+        });
+        assert!(hook_event(f.data.path(), &account, &event));
+        call(addr, "GET", "/api/state", None).json()["sessions"][0].clone()
+    };
+    assert_eq!(send("SessionStart")["workItems"], serde_json::json!([]));
+    // It makes its branch, and says so with its next turn. Until DevOps is asked nobody knows whose number it is.
+    write(&head, "ref: refs/heads/fix/5012-slow-list\n");
+    assert_eq!(send("UserPromptSubmit")["workItems"], serde_json::json!([]));
+
+    f.devops.sent.lock().expect("lock").clear();
+    let before = call(addr, "GET", "/api/state", None).json()["revision"].clone();
+    call(addr, "POST", "/api/devops/read", None);
+    let asked = Request::Items { ids: vec![5012] };
+    let sent = f.devops.sent.lock().expect("lock").clone();
+    assert_eq!(sent.iter().filter(|(_, r, _)| *r == asked).count(), 1);
+    // The window hears of it.
+    let waited = format!("/api/state/wait?since={before}");
+    let state = call(addr, "GET", &waited, None).json();
+    assert_ne!(state["revision"], before);
+    assert_eq!(state["sessions"][0]["workItems"], serde_json::json!([5011]));
+
+    let waits = send("PermissionRequest");
+    assert_eq!(waits["state"], "waiting");
+    assert!(waits["waitingSince"].is_i64());
+    assert_eq!(waits["workItems"], serde_json::json!([5011]));
+    write(&head, "ref: refs/heads/main\n");
+    assert_eq!(send("Stop")["workItems"], serde_json::json!([]));
+    write(&head, "ref: refs/heads/fix/5011\n");
+    assert_eq!(
+        send("UserPromptSubmit")["workItems"],
+        serde_json::json!([5011])
+    );
+    // Without a connection there are no items to belong to.
+    call(addr, "DELETE", "/api/devops", None);
+    let state = call(addr, "GET", "/api/state", None).json();
+    assert_eq!(state["sessions"][0]["workItems"], serde_json::json!([]));
     server.stop();
 }
 

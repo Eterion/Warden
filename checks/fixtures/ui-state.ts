@@ -313,6 +313,8 @@ function session(s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state
     subagents: [],
     signedInAs: null,
     source: 'hook',
+    waitingSince: null,
+    workItems: [],
     ...s,
   };
 }
@@ -832,6 +834,111 @@ export function memoryDay(
       series: [],
     },
   };
+}
+
+/**
+ * The chats beside those items: two wait for you, on an item in test and on one not started; two work, a Claude and a
+ * Codex one; one is idle; and three belong to no item.
+ */
+export function devopsChats(now: number): Session[] {
+  const MIN = 60_000;
+  const chat = (
+    s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state' | 'doing' | 'name'>,
+    minutes: number,
+  ) => session({ project: 'shop-front', startedAt: now - minutes * MIN, lastEventAt: now, ...s });
+  return [
+    chat(
+      {
+        id: 'd1',
+        accountId: 'main',
+        state: 'waiting',
+        doing: 'Asks to run a command',
+        name: '4120 holidays',
+        waitingSince: now - 12 * MIN,
+        workItems: [4120],
+      },
+      95,
+    ),
+    chat(
+      {
+        id: 'd2',
+        parentId: 'd1',
+        accountId: 'a2',
+        state: 'working',
+        doing: 'Reading files',
+        name: 'Check the opening hours of both restaurants',
+        workItems: [4120],
+      },
+      9,
+    ),
+    chat(
+      {
+        id: 'd3',
+        accountId: 'main',
+        state: 'waiting',
+        doing: 'Asks you a question',
+        name: '#4130 accents in search',
+        waitingSince: now - 3 * MIN,
+        workItems: [4130],
+      },
+      20,
+    ),
+    chat(
+      {
+        id: 'd4',
+        accountId: 'main',
+        state: 'working',
+        doing: 'Editing files',
+        name: '4110 split the bill',
+        workItems: [4110],
+        subagents: [{ type: 'Explore' }],
+      },
+      41,
+    ),
+    chat(
+      {
+        id: 'd5',
+        provider: 'codex',
+        accountId: 'a3',
+        state: 'working',
+        doing: 'Running a command',
+        name: '4115 allergies',
+        workItems: [4115],
+      },
+      130,
+    ),
+    chat(
+      {
+        id: 'd6',
+        accountId: 'main',
+        state: 'idle',
+        doing: 'Waiting for your next message',
+        name: '4101 deposit',
+        workItems: [4101],
+      },
+      200,
+    ),
+    chat(
+      {
+        id: 'd7',
+        accountId: 'main',
+        state: 'waiting',
+        doing: 'Asks you a question',
+        name: 'Weekly report for both restaurants',
+        project: 'reports',
+        waitingSince: now - 55 * MIN,
+      },
+      70,
+    ),
+    chat(
+      { id: 'd8', accountId: 'main', state: 'idle', doing: 'Waiting for your next message', name: 'Tidy the checks' },
+      320,
+    ),
+    chat(
+      { id: 'd9', accountId: 'a2', state: 'done', doing: 'Ended', name: 'Release notes', endedAt: now - 4 * MIN },
+      33,
+    ),
+  ];
 }
 
 /**

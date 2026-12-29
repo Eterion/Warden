@@ -32,6 +32,8 @@ function s(id: string, state: Session['state'], extra: Partial<Session> = {}): S
     subagents: [],
     signedInAs: null,
     source: 'hook',
+    waitingSince: null,
+    workItems: [],
     ...extra,
   };
 }

@@ -449,10 +449,14 @@ interface Session {
   name: string | null;
   startedAt: number;
   lastEventAt: number;
+  /** Since when it waits for the user; null while it does not. */
+  waitingSince: number | null;
   endedAt: number | null;
   subagents: { type: string }[];
   /** list: seen in the CLI's own session list, so its state is not known. */
   source: 'hook' | 'list';
+  /** The items of the DevOps page it is for, by the number in its name or branch; none before the page's first reading. */
+  workItems: number[];
 }
 
 /** A 5-minute bin that saw a change; bins without one carry on the `last` count before them. */
@@ -605,6 +609,8 @@ The user's open work items, read with a personal access token the user makes and
 A reading is asked for by the open DevOps page (every two minutes while the window is visible), never in the background; one runs at a time. It asks for the project's types with their states and which types are tasks (kept for 12 hours, read again when the user asks), then for the open items that are or once were assigned to the user (so one handed to a tester still shows, with who has it) and changed in the last 180 days, for those assigned to the user now, whenever they changed, their fields 200 at a time, and the parents of their tasks. The items once the user's that nobody has changed for longer take DevOps up to a minute or more to find in a large project, so the page asks for them apart once the others are here: at most every 12 hours, an hour after a search that failed. Only their ids are kept, in memory; every reading asks for their fields with the others'. An item is open while its state's category is neither Completed nor Removed. A task shows as the open item it belongs to, counted there; one without such an item is a row of its own, and so is one whose item is in another project or in a state Warden does not know, so nothing hides under a closed item.
 
 Then it asks for the user's open pull requests and which items they are linked to, so a closed item stays, at the release, while one waits; a closed task counts for the item it belongs to. DevOps gives those links one pull request at a time: Warden keeps them in memory, and a reading asks for those of the new ones (25 at most) and again of the three asked for longest ago. A token without the right to read pull requests costs only those closed items, and the problem says what it lacks.
+
+A session belongs to the items its name, its parent session's items or its branch give, and last its folder's name (`Session.workItems`): a number written on its own, with four digits or more or after a `#`, that is an item of the last reading or a task in one. A reading asks once, with one batch, for the numbers it does not explain itself (a closed task, or one somebody else has); one that is no task of the project's is not asked for again until the user asks for a reading. The branch is read from the session's working folder when a prompt is sent and when the turn ends. Nothing about a session is ever sent but such a number.
 
 An opened item is read with the list, and again when its last reading is 100 s old: the item with its links, its child items, its history (the last pages of it), then each linked pull request, its steps' too. A step's stage is the one the first word of its title names (analysis, design: `plan`; fix, development, implementation: `build`; test, QA: `test`; release, deploy: `release`), else the one of DevOps' own Activity field, else `build`. A step is `done` in a Resolved or Completed state, `todo` in a Proposed one, else `now`. Only the item opened last is kept, in memory.
 

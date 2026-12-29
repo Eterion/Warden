@@ -1,9 +1,21 @@
 // What the DevOps page says about the work items, worked out from `GET /api/devops`, and about the open one. Pure
 // functions, so they are unit tested; the page only draws them.
 
-import type { OpenedItem, WorkEvent, WorkItem, WorkKind, WorkPull, WorkStage, WorkStep, WorkWho } from './api';
+import type {
+  OpenedItem,
+  Provider,
+  Session,
+  WorkEvent,
+  WorkItem,
+  WorkKind,
+  WorkPull,
+  WorkStage,
+  WorkStep,
+  WorkWho,
+} from './api';
 import { dayText, resetTime } from './format';
 import type { WorkTab } from './route';
+import { sessionName, shownState } from './sessions';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -27,14 +39,67 @@ export function sorted(items: WorkItem[], tab: WorkTab): WorkItem[] {
   return [...items].sort((a, b) => Number(b.mine) - Number(a.mine) || (a.since ?? 0) - (b.since ?? 0));
 }
 
-/** Whether every word of the search is somewhere in the item: its number, title, type, state or who has it. */
-export function matches(query: string, item: WorkItem): boolean {
-  const all = [item.id, item.title, item.typeName, item.state, whoName(item)].join(' ').toLowerCase();
+/** What a search looks in: an item's number, title, type, state and who has it. */
+export const saidOf = (item: WorkItem, has: Holder): (string | number)[] => [
+  item.id,
+  item.title,
+  item.typeName,
+  item.state,
+  whoName(item),
+  has.name,
+];
+
+/** Whether every word of the search is somewhere in what is said. */
+export function matches(query: string, said: (string | number | null)[]): boolean {
+  const all = said.join(' ').toLowerCase();
   return query
     .toLowerCase()
     .split(/\s+/)
     .every((word) => all.includes(word));
 }
+
+// ---- Who has it ----
+
+/** Who an item waits on now: the user while a chat of it waits, Claude or Codex while one works, else who DevOps says. */
+export interface Holder {
+  name: string;
+  you: boolean;
+  /** Whose chat works on it. */
+  works: Provider | null;
+  /** The chat that waits or works. */
+  chat: Session | null;
+  /** Since when the user is waited for. */
+  waits: number | null;
+}
+
+const waitsSince = (s: Session): number => s.waitingSince ?? s.lastEventAt;
+
+/** `chats`: those for this item. The chat that has waited longest counts, else the one working longest. */
+export function holderOf(item: Pick<WorkItem, 'mine' | 'assignee'>, chats: Session[]): Holder {
+  const first = (state: Session['state'], since: (s: Session) => number) =>
+    chats.filter((s) => shownState(s) === state).sort((a, b) => since(a) - since(b))[0] ?? null;
+  const waiting = first('waiting', waitsSince);
+  if (waiting) return { name: 'You', you: true, works: null, chat: waiting, waits: waitsSince(waiting) };
+  const working = first('working', (s) => s.startedAt);
+  if (working) {
+    const name = working.provider === 'claude' ? 'Claude' : 'Codex';
+    return { name, you: false, works: working.provider, chat: working, waits: null };
+  }
+  return { name: whoName(item), you: item.mine, works: null, chat: null, waits: null };
+}
+
+/** What the chat has to do with it: "“Split the bill” asks to run a command." */
+export function holds(has: Holder): string {
+  if (!has.chat) return '';
+  const name = `“${sessionName(has.chat)}”`;
+  return has.waits === null
+    ? `Works on it in ${name}.`
+    : `${name} ${has.chat.doing.replace(/^./, (c) => c.toLowerCase())}.`;
+}
+
+/** How many of the DevOps page's items need the user: those with a chat that waits. */
+export const needYou = (sessions: Session[]): number =>
+  new Set(sessions.filter((s) => shownState(s) === 'waiting').flatMap((s) => s.workItems)).size;
 
 // ---- Groups ----
 
@@ -56,30 +121,44 @@ const KINDS: [WorkKind, string][] = [
   ['other', 'Other'],
 ];
 
+/** The key of the group of what needs the user. */
+export const NEEDS = 'needs-you';
+
 export interface WorkGroup {
   key: string;
   name: string;
   items: WorkItem[];
 }
 
-/** The items under way in groups, none empty. By who, the user comes first and no one last. */
-export function groupsOf(items: WorkItem[], by: GroupBy): WorkGroup[] {
-  const list = sorted(items, 'active');
+/**
+ * The items under way in groups, none empty. What needs the user comes first, whatever the groups: the longest wait at
+ * the top. By who, the user is next, then Claude and Codex, and no one is last.
+ */
+export function groupsOf(items: WorkItem[], by: GroupBy, has: (i: WorkItem) => Holder): WorkGroup[] {
+  const waits = (i: WorkItem) => has(i).waits;
+  const needs = items.filter((i) => waits(i) !== null).sort((a, b) => waits(a)! - waits(b)!);
+  const list = sorted(
+    items.filter((i) => waits(i) === null),
+    'active',
+  );
   const group = (key: string, name: string, of: (i: WorkItem) => boolean) => ({ key, name, items: list.filter(of) });
   const groups = {
     stage: () => STAGES.map(([key, name]) => group(key, name, (i) => i.stage === key)),
     kind: () => KINDS.map(([key, name]) => group(key, name, (i) => i.kind === key)),
     who: () => {
-      const others = list.filter((i) => !i.mine).flatMap((i) => i.assignee ?? []);
+      const idle = (i: WorkItem) => !has(i).works;
+      const others = list.filter((i) => idle(i) && !i.mine).flatMap((i) => i.assignee ?? []);
       const names = [...new Set(others)].sort((a, b) => a.localeCompare(b, 'en'));
       return [
-        group('you', 'You', (i) => i.mine),
-        ...names.map((name) => group(`who:${name}`, name, (i) => !i.mine && i.assignee === name)),
-        group('no-one', 'No one', (i) => !i.mine && i.assignee === null),
+        group('you', 'You', (i) => idle(i) && i.mine),
+        group('claude', 'Claude', (i) => has(i).works === 'claude'),
+        group('codex', 'Codex', (i) => has(i).works === 'codex'),
+        ...names.map((name) => group(`who:${name}`, name, (i) => idle(i) && !i.mine && i.assignee === name)),
+        group('no-one', 'No one', (i) => idle(i) && !i.mine && i.assignee === null),
       ];
     },
   };
-  return groups[by]().filter((g) => g.items.length);
+  return [{ key: NEEDS, name: 'Needs you', items: needs }, ...groups[by]()].filter((g) => g.items.length);
 }
 
 // ---- Times ----
@@ -103,7 +182,7 @@ export function howLong(at: number, now: number): string {
 export const isLong = (at: number, now: number): boolean => daysSince(at, now) >= 10;
 
 /** An item in full, for its tooltip: what its row cuts short. */
-export function whole(item: WorkItem, now: number): string {
+export function whole(item: WorkItem, now: number, has: Holder): string {
   const since = item.since === null ? '' : ` for ${howLong(item.since, now)}`;
   return [
     item.title,
@@ -111,6 +190,8 @@ export function whole(item: WorkItem, now: number): string {
     item.mine ? 'Assigned to you' : item.assignee ? `Assigned to ${item.assignee}` : 'Assigned to no one',
     item.tasks ? `${tasksText(item.tasks)} of yours` : '',
     item.pullsWaiting ? `${pullsText(item.pullsWaiting)} on it` : '',
+    has.waits === null ? '' : `Waits for you for ${howLong(has.waits, now)}: ${holds(has)}`,
+    has.works ? `${has.name}: ${holds(has)}` : '',
   ]
     .filter(Boolean)
     .join('\n');

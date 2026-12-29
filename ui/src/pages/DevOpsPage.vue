@@ -1,15 +1,18 @@
 <script setup lang="ts">
 // DevOps: the user's open work items from Azure DevOps, one quiet list. The tabs are links (#/devops, #/devops/release…),
 // so back and forward work, and so are the rows: an item opens beside the list, or in its place in a narrow window
-// (#/devops/57595). What is under way is grouped by stage, kind or who has it. Amber only says what the user must do:
-// give Warden another token, or other names.
-import { RefreshCw, Search, X } from '@lucide/vue';
+// (#/devops/57595). What is under way is grouped by stage, kind or who has it, after what needs the user: the items with a
+// chat that waits, wherever they stand. The last list is the chats that belong to no item. Amber only says what the user
+// must do: answer a chat, give Warden another token, or other names.
+import { Hand, RefreshCw, Search, X } from '@lucide/vue';
 import { useEventListener, useLocalStorage } from '@vueuse/core';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import type { WorkItem } from '../api';
 import KindMark from '../components/KindMark.vue';
 import ListBand from '../components/ListBand.vue';
 import PageHeader from '../components/PageHeader.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
+import SessionRow from '../components/SessionRow.vue';
 import StageDot from '../components/StageDot.vue';
 import WButton from '../components/WButton.vue';
 import WhoMark from '../components/WhoMark.vue';
@@ -18,8 +21,20 @@ import WTextField from '../components/WTextField.vue';
 import { useDevOps, useOpenItem } from '../devops';
 import { resetTime } from '../format';
 import { go, openSettings, route, WORK_TABS, workPath, type WorkTab } from '../route';
-import { store } from '../store';
-import { groupsOf, matches, sorted, tabOf, type GroupBy } from '../work';
+import { sessionTree, stillShown } from '../sessions';
+import { accountLabel, store } from '../store';
+import {
+  groupsOf,
+  holderOf,
+  matches,
+  NEEDS,
+  saidOf,
+  sorted,
+  tabOf,
+  type GroupBy,
+  type Holder,
+  type WorkGroup,
+} from '../work';
 import WorkPanel from './WorkPanel.vue';
 import WorkRow from './WorkRow.vue';
 
@@ -34,17 +49,32 @@ const NAME: Record<WorkTab, string> = {
   'not-started': 'Not started',
   release: 'Waiting for release',
   quiet: 'Gone quiet',
+  chats: 'Chats',
 };
+const chats = computed(() => stillShown(store.state?.sessions ?? [], store.now));
+const chatsOf = (id: number) => chats.value.filter((s) => s.workItems.includes(id));
+const holders = computed(() => new Map(data.value?.items.map((i) => [i.id, holderOf(i, chatsOf(i.id))])));
+const has = (i: WorkItem): Holder => holders.value.get(i.id) ?? holderOf(i, []);
+/** The items by list; what needs the user is always among those under way. */
 const lists = computed(() => {
-  const all: Record<WorkTab, NonNullable<typeof data.value>['items']> = {
-    active: [],
-    'not-started': [],
-    release: [],
-    quiet: [],
-  };
-  for (const item of data.value?.items ?? []) all[tabOf(item, store.now)].push(item);
+  const all: Record<WorkTab, WorkItem[]> = { active: [], 'not-started': [], release: [], quiet: [], chats: [] };
+  for (const item of data.value?.items ?? [])
+    all[has(item).waits === null ? tabOf(item, store.now) : 'active'].push(item);
   return all;
 });
+/** The chats that belong to no item, each under the one that started it. */
+const apart = computed(() => chats.value.filter((s) => !s.workItems.length));
+const chatRows = computed(() =>
+  sessionTree(
+    apart.value.filter(
+      (s) =>
+        !q.value ||
+        matches(q.value, [s.name, s.project, s.doing, s.signedInAs ?? accountLabel(store.state, s.accountId)]),
+    ),
+  ),
+);
+const count = (t: WorkTab): number =>
+  t === 'chats' ? sessionTree(apart.value).filter((r) => r.depth === 0).length : lists.value[t].length;
 
 // ---- Search ----
 
@@ -104,7 +134,7 @@ async function close(): Promise<void> {
   const id = opened.value;
   go(workPath(tab.value));
   // Its group may have been folded since.
-  for (const g of groups.value) if (g.items.some((i) => i.id === id)) fold(`${groupBy.value}:${g.key}`, false);
+  for (const g of groups.value) if (g.items.some((i) => i.id === id)) fold(foldKey(g), false);
   await nextTick();
   const back = page.value?.querySelector<HTMLElement>(`[data-item="${id}"]`);
   (back ?? page.value?.querySelector<HTMLElement>('nav [aria-current=page]'))?.focus();
@@ -126,8 +156,10 @@ const groupBy = computed<GroupBy>({
     uncover();
   },
 });
-const listed = computed(() => lists.value[tab.value].filter((i) => !q.value || matches(q.value, i)));
-const groups = computed(() => groupsOf(listed.value, groupBy.value));
+const listed = computed(() => lists.value[tab.value].filter((i) => !q.value || matches(q.value, saidOf(i, has(i)))));
+const groups = computed(() => groupsOf(listed.value, groupBy.value, has));
+/** What needs the user is one group, whatever the others are by. */
+const foldKey = (g: WorkGroup): string => (g.key === NEEDS ? NEEDS : `${groupBy.value}:${g.key}`);
 
 const folded = ref(new Set<string>());
 /** What is folded while searching: nothing at first, so a match never hides, and nothing of it stays. */
@@ -144,11 +176,13 @@ const EMPTY: Record<WorkTab, string> = {
   'not-started': 'Nothing waits to be started.',
   release: 'Nothing waits for a release.',
   quiet: 'Nothing has gone quiet: everything under way changed in the last 30 days.',
+  chats: 'Every chat belongs to one of your work items.',
 };
 const none = computed(() => {
   if (!data.value?.readAt) return reading.value ? 'Reading your work items…' : 'Your work items could not be read.';
+  if (tab.value === 'chats' && !q.value && !chats.value.length) return 'No chats right now.';
   // An older item may still turn up here.
-  if (data.value.older !== 'ready')
+  if (data.value.older !== 'ready' && tab.value !== 'chats')
     return q.value ? `Nothing here matches “${q.value}” so far.` : 'Nothing here so far.';
   return q.value ? `Nothing here matches “${q.value}”.` : EMPTY[tab.value];
 });
@@ -204,7 +238,7 @@ const olderText = computed(() => {
             }}<span
               v-if="data?.readAt"
               :class="['font-normal tabular-nums', tab === t ? 'text-secondary' : 'text-tertiary']"
-              >{{ lists[t].length }}</span
+              >{{ count(t) }}</span
             ></a
           >
         </nav>
@@ -284,26 +318,43 @@ const olderText = computed(() => {
           {{ error ?? problem?.message }}
         </p>
         <div class="min-h-0 flex-auto overflow-y-auto" data-list>
-          <p v-if="!listed.length" role="status" class="px-4 py-6 text-13 text-tertiary" data-devops-none>{{ none }}</p>
+          <p
+            v-if="tab === 'chats' ? !data?.readAt || !chatRows.length : !listed.length"
+            role="status"
+            class="px-4 py-6 text-13 text-tertiary"
+            data-devops-none
+          >
+            {{ none }}
+          </p>
+          <template v-else-if="tab === 'chats'">
+            <ul class="now-list divide-y divide-divider">
+              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" />
+            </ul>
+            <p class="border-t border-divider px-4 py-3 text-12 text-tertiary">
+              A chat shows with its work item when its name or branch has the item’s number.
+            </p>
+          </template>
           <template v-else-if="tab === 'active'">
             <ListBand
               v-for="g in groups"
-              :key="`${groupBy}:${g.key}`"
+              :key="foldKey(g)"
               :name="g.name"
               :count="g.items.length"
-              :folded="folds.has(`${groupBy}:${g.key}`)"
+              :folded="folds.has(foldKey(g))"
               :data-group="g.key"
-              @update:folded="fold(`${groupBy}:${g.key}`, $event)"
+              @update:folded="fold(foldKey(g), $event)"
             >
               <template v-if="g.items[0]" #mark>
-                <StageDot v-if="groupBy === 'stage'" :stage="g.items[0].stage" />
+                <Hand v-if="g.key === NEEDS" class="size-4 text-attn-icon" aria-hidden="true" />
+                <StageDot v-else-if="groupBy === 'stage'" :stage="g.items[0].stage" />
                 <KindMark v-else-if="groupBy === 'kind'" :kind="g.items[0].kind" />
-                <WhoMark v-else :name="g.items[0].assignee" :you="g.items[0].mine" />
+                <WhoMark v-else :name="g.items[0].assignee" :you="has(g.items[0]).you" :works="has(g.items[0]).works" />
               </template>
               <WorkRow
                 v-for="i in g.items"
                 :key="i.id"
                 :item="i"
+                :has="has(i)"
                 :href="`#/${workPath(tab, i.id)}`"
                 :open="i.id === opened"
               />
@@ -314,12 +365,13 @@ const olderText = computed(() => {
               v-for="i in sorted(listed, tab)"
               :key="i.id"
               :item="i"
+              :has="has(i)"
               :href="`#/${workPath(tab, i.id)}`"
               :open="i.id === opened"
             />
           </ul>
           <p
-            v-if="olderText"
+            v-if="olderText && tab !== 'chats'"
             role="status"
             class="border-t border-divider px-4 py-3 text-12 text-tertiary"
             data-devops-older
@@ -334,6 +386,7 @@ const olderText = computed(() => {
         ref="panel"
         :key="opened"
         :row="row"
+        :chats="chatsOf(opened)"
         :view="view"
         :error="itemError"
         @close="close"

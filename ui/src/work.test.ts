@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkEvent, WorkStage } from './api';
+import type { Session, WorkEvent, WorkItem, WorkStage } from './api';
 import { NOW } from './test/state';
-import { event, openedItem, pull, step, workItem as item } from './test/work';
+import { chat, event, openedItem, pull, step, workItem as item } from './test/work';
 import {
   eventText,
   groupsOf,
+  holderOf,
+  holds,
   howLong,
   isLong,
   matches,
+  needYou,
   pullName,
   pullTip,
+  saidOf,
   sorted,
   stagesOf,
   stamp,
@@ -20,6 +24,14 @@ import {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+/** Who has an item, with these chats about. */
+const among =
+  (chats: Session[] = []) =>
+  (i: WorkItem) =>
+    holderOf(
+      i,
+      chats.filter((s) => s.workItems.includes(i.id)),
+    );
 
 describe('work', () => {
   it('puts an item in one list: by its stage, and quiet once nothing changed for 30 days', () => {
@@ -50,7 +62,8 @@ describe('work', () => {
       item({ id: 3, stage: 'test', kind: 'bug', mine: false, assignee: null }),
       item({ id: 4, stage: 'build', kind: 'other', mine: false, assignee: 'Milan Ode' }),
     ];
-    const by = (g: 'stage' | 'kind' | 'who') => groupsOf(items, g).map((x) => [x.name, x.items.map((i) => i.id)]);
+    const by = (g: 'stage' | 'kind' | 'who') =>
+      groupsOf(items, g, among()).map((x) => [x.name, x.items.map((i) => i.id)]);
     expect(by('stage')).toEqual([
       ['Plan', [2]],
       ['Build', [4]],
@@ -69,10 +82,64 @@ describe('work', () => {
     ]);
   });
 
+  it('puts what needs the user first however it is grouped, the longest wait on top', () => {
+    const items = [
+      item({ id: 1, stage: 'build' }),
+      item({ id: 2, stage: 'test', mine: false }),
+      item({ id: 3, stage: 'notStarted', mine: false, assignee: null }),
+      item({ id: 4, stage: 'build', mine: false }),
+      item({ id: 5, stage: 'test' }),
+    ];
+    const chats = [
+      chat({ workItems: [2], state: 'waiting', waitingSince: NOW - 5 * MIN }),
+      // One works on it too, and another waits longer.
+      chat({ workItems: [3], state: 'working' }),
+      chat({ workItems: [3], state: 'waiting', waitingSince: NOW - 9 * MIN }),
+      chat({ workItems: [4], state: 'working' }),
+      chat({ workItems: [5], state: 'working', provider: 'codex' }),
+      // It has done its turn: the item is the user's own again.
+      chat({ workItems: [1], state: 'idle' }),
+      chat({ workItems: [1], state: 'working', source: 'list' }),
+    ];
+    const by = (g: 'stage' | 'who') => groupsOf(items, g, among(chats)).map((x) => [x.name, x.items.map((i) => i.id)]);
+    expect(by('stage')).toEqual([
+      ['Needs you', [3, 2]],
+      ['Build', [1, 4]],
+      ['Test', [5]],
+    ]);
+    expect(by('who')).toEqual([
+      ['Needs you', [3, 2]],
+      ['You', [1]],
+      ['Claude', [4]],
+      ['Codex', [5]],
+    ]);
+    expect(needYou(chats)).toBe(2);
+    expect(needYou([])).toBe(0);
+  });
+
+  it('says who has an item now, and why', () => {
+    const tess = item({ mine: false });
+    expect(holderOf(tess, [])).toMatchObject({ name: 'Tess Lund', you: false, works: null, waits: null });
+    expect(holds(holderOf(tess, []))).toBe('');
+    const works = holderOf(tess, [chat({ provider: 'codex', name: '1 fix' })]);
+    expect(works).toMatchObject({ name: 'Codex', you: false, works: 'codex', waits: null });
+    expect(holds(works)).toBe('Works on it in “1 fix”.');
+    const waits = holderOf(tess, [chat(), chat({ state: 'waiting', name: '1 fix', doing: 'Asks to run a command' })]);
+    expect(waits).toMatchObject({ name: 'You', you: true, works: null, waits: NOW - 12 * MIN });
+    expect(holds(waits)).toBe('“1 fix” asks to run a command.');
+    const said = (h: typeof waits) => whole(tess, NOW, h).split('\n').slice(2);
+    expect(said(waits)).toEqual(['Assigned to Tess Lund', 'Waits for you for 12 min: “1 fix” asks to run a command.']);
+    expect(said(works)).toEqual(['Assigned to Tess Lund', 'Codex: Works on it in “1 fix”.']);
+  });
+
   it('finds an item by every word, in its number, title, type, state or who has it', () => {
     const it = item({ id: 4110, title: 'The bill is wrong', typeName: 'Bug', state: 'Active' });
-    for (const q of ['4110', 'BILL', 'bug wrong', 'active you']) expect(matches(q, it), q).toBe(true);
-    for (const q of ['4111', 'bill tess']) expect(matches(q, it), q).toBe(false);
+    for (const q of ['4110', 'BILL', 'bug wrong', 'active you'])
+      expect(matches(q, saidOf(it, among()(it))), q).toBe(true);
+    for (const q of ['4111', 'bill tess']) expect(matches(q, saidOf(it, among()(it))), q).toBe(false);
+    // Claude works on it, and it is still the user's.
+    const works = saidOf(it, holderOf(it, [chat()]));
+    expect(matches('claude', works) && matches('you', works)).toBe(true);
   });
 
   it('says how long in minutes and hours today, then in calendar days, firm from ten', () => {
@@ -88,8 +155,14 @@ describe('work', () => {
 
   it('says an item in full', () => {
     const it = item({ id: 7, title: 'Tip', typeName: 'Bug', state: 'Active', tasks: 2, since: null });
-    expect(whole(it, NOW).split('\n')).toEqual(['Tip', 'Bug 7, Active', 'Assigned to you', '2 open tasks of yours']);
-    expect(whole(item({ mine: false, assignee: null }), NOW)).toMatch(/Assigned to no one$/);
+    expect(whole(it, NOW, among()(it)).split('\n')).toEqual([
+      'Tip',
+      'Bug 7, Active',
+      'Assigned to you',
+      '2 open tasks of yours',
+    ]);
+    const nobody = item({ mine: false, assignee: null });
+    expect(whole(nobody, NOW, among()(nobody))).toMatch(/Assigned to no one$/);
   });
 
   it('lists the stages from the first with a step to the release, each as far as its steps are', () => {

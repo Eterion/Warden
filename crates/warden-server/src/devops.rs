@@ -3,6 +3,7 @@
 
 use crate::app::{ApiError, ApiResult, App};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use warden_core::devops::{
     Types, WorkItem,
 };
 use warden_core::secret::Secret;
+use warden_core::sessions::{self, Session};
 use warden_core::time::now_ms;
 
 /// The page asks every two minutes; a reading younger than this answers it, so a second window or a quick return to
@@ -34,8 +36,10 @@ fn fresh(at: Option<i64>, now: i64, for_ms: i64) -> bool {
 struct State {
     types: Option<(i64, Types)>,
     /// The last reading that worked, and when.
-    reading: Option<(i64, Vec<WorkItem>)>,
+    reading: Option<(i64, Reading)>,
     learned: Learned,
+    /// The item each number a chat can be named by stands for, as of that reading.
+    numbers: HashMap<u32, u32>,
     /// The item the page has open, or had last.
     opened: Option<Opened>,
     /// The older items' ids, and when they were found.
@@ -76,7 +80,7 @@ impl State {
 
     /// Whether the page shows this item: in its list, or open since before it left the list.
     fn shows(&self, id: u32) -> bool {
-        let listed = |(_, items): &(i64, Vec<WorkItem>)| items.iter().any(|i| i.id == id);
+        let listed = |(_, reading): &(i64, Reading)| reading.items.iter().any(|i| i.id == id);
         self.reading.as_ref().is_some_and(listed)
             || self
                 .opened
@@ -86,6 +90,14 @@ impl State {
 
     fn opened_item(&self) -> Option<&OpenedItem> {
         Some(&self.opened.as_ref()?.item.as_ref()?.1)
+    }
+
+    /// Takes a reading that worked. Returns whether a chat may be for another item now.
+    fn take(&mut self, at: i64, reading: Reading, learned: Learned) -> bool {
+        let numbers = reading.numbers(&learned);
+        self.reading = Some((at, reading));
+        self.learned = learned;
+        std::mem::replace(&mut self.numbers, numbers) != self.numbers
     }
 
     /// A new connection, or none: nothing of the one before stays but the wait DevOps asked for.
@@ -322,6 +334,12 @@ impl Desk {
         }
     }
 
+    /// Says of each session which of the items it is for, as far as the last reading knows.
+    pub fn link(&self, list: &mut [Session]) {
+        let s = self.lock();
+        sessions::link_items(list, |number| s.numbers.get(&number).copied());
+    }
+
     /// Leaves DevOps alone for so long, whoever asks next.
     fn keep_waiting(&self, seconds: u64) {
         let ms = i64::try_from(seconds)
@@ -333,11 +351,11 @@ impl Desk {
 
     fn view(&self) -> DevOpsView {
         let s = self.lock();
-        let (read_at, items) = s.reading.clone().unzip();
+        let last = s.reading.as_ref();
         DevOpsView {
-            read_at,
+            read_at: last.map(|(at, _)| *at),
             problem: s.problem.clone(),
-            items: items.unwrap_or_default(),
+            items: last.map(|(_, r)| r.items.clone()).unwrap_or_default(),
             older: s.older(now_ms()),
         }
     }
@@ -555,6 +573,7 @@ impl App {
             return Err(ApiError(409, NOT_CONNECTED.into()));
         };
         let started = now_ms();
+        let chats = self.chat_numbers();
         let (types, older, mut learned) = {
             let s = desk.lock();
             if (fresh(s.tried_at, started, FRESH_MS) && !now) || started < s.not_before {
@@ -569,10 +588,30 @@ impl App {
             let older = s.older.as_ref().map(|(_, ids)| ids.clone());
             (types, older.unwrap_or_default(), s.learned.clone())
         };
+        if types_too {
+            learned.forget_chats();
+        }
         let watched = Watched::new(desk, endpoint);
         let read = match tokens.get() {
             Ok(Some(token)) => read(&watched, &at, &token, types, &older, &mut learned)
-                .map_err(|refused| (problem(&refused), watched.reason(&refused))),
+                .map_err(|refused| (problem(&refused), watched.reason(&refused)))
+                .inspect(|(types, reading)| {
+                    // Without an answer those chats stay apart, and the next reading asks again.
+                    if let Err(refused) = devops::find_chats(
+                        &watched,
+                        &at,
+                        &token,
+                        &types.1,
+                        reading,
+                        &chats,
+                        &mut learned,
+                    ) {
+                        (self.log)(&format!(
+                            "could not ask Azure DevOps which items the chats are for: {}",
+                            watched.reason(&refused)
+                        ));
+                    }
+                }),
             Ok(None) => Err((NO_TOKEN, "there is no token".into())),
             Err(why) => Err((STORE_REFUSED, why)),
         };
@@ -581,7 +620,7 @@ impl App {
             let before = s.problem.take();
             let after = now_ms();
             s.tried_at = Some(after);
-            s.learned = learned;
+            let mut moved = false;
             match read {
                 Ok((types, reading)) => {
                     if reading.pulls_refused && before.as_ref() != Some(&NO_PULL_REQUESTS) {
@@ -589,9 +628,10 @@ impl App {
                     }
                     s.problem = reading.pulls_refused.then_some(NO_PULL_REQUESTS);
                     s.types = Some(types);
-                    s.reading = Some((after, reading.items));
+                    moved = s.take(after, reading, learned);
                 }
                 Err((problem, why)) => {
+                    s.learned = learned;
                     // Once for each problem, not at every try.
                     if before.as_ref() != Some(&problem) {
                         (self.log)(&format!("could not read Azure DevOps: {why}"));
@@ -599,7 +639,7 @@ impl App {
                     s.problem = Some(problem);
                 }
             }
-            s.problem != before
+            s.problem != before || moved
         };
         if changed {
             self.desk_changed();
@@ -683,8 +723,7 @@ impl App {
         s.start_over();
         s.types = Some(types);
         s.problem = reading.pulls_refused.then_some(NO_PULL_REQUESTS);
-        s.reading = Some((now, reading.items));
-        s.learned = learned;
+        s.take(now, reading, learned);
         s.tried_at = Some(now);
         drop(s);
         drop(change);

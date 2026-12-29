@@ -783,7 +783,11 @@ impl App {
             home_dir: self.env.home.as_deref().map(show),
             delegation: routing::decide(s, &inner.readings, now_ms()).into(),
             route_tool: self.route_exe.as_deref().map(show),
-            sessions: inner.sessions.shown_with_parents(now_ms()),
+            sessions: {
+                let mut shown = inner.sessions.shown_with_parents(now_ms());
+                self.devops.link(&mut shown);
+                shown
+            },
             activity: inner
                 .sessions
                 .activity()
@@ -1862,16 +1866,18 @@ impl App {
                 signed_in_as = Some(self.signed_in_as(&account.id));
             }
         }
-        // The project is worked out (a few small file reads) before taking the lock.
-        let place = if is_new {
-            event
-                .cwd
-                .as_deref()
-                .map(sessions::place_of)
-                .unwrap_or_default()
-        } else {
-            sessions::Place::default()
-        };
+        // The project is worked out (a few small file reads) before taking the lock. The branch is read again when a turn
+        // starts and ends: a chat often makes its own.
+        let turn = matches!(event.kind, EventKind::Prompt | EventKind::Stop);
+        let place = event
+            .cwd
+            .as_deref()
+            .filter(|_| is_new || turn)
+            .map(sessions::place_of);
+        let branch = place
+            .as_ref()
+            .filter(|_| !is_new)
+            .map(|p| p.numbers.clone());
         // A Claude session's title, from what was added to its transcript since the last event (a path inside the
         // account's folder only). Read before taking the lock, like the project.
         let title = event
@@ -1896,10 +1902,15 @@ impl App {
             account.provider,
             &account.id,
             signed_in_as.as_deref(),
-            || place,
+            || place.unwrap_or_default(),
             event,
             now_ms(),
         );
+        if let Some(numbers) = branch {
+            changed |= inner
+                .sessions
+                .branch_read(account.provider, &event.session_id, numbers);
+        }
         if let Some(title) = title {
             changed |= inner
                 .sessions
@@ -2189,7 +2200,12 @@ impl App {
         self.lock().settings.setup_done
     }
 
-    /// News or the DevOps connection changed: the window reads the state, and an open page of theirs itself, again.
+    /// The numbers in the names and branches of the chats there are now.
+    pub(crate) fn chat_numbers(&self) -> Vec<u32> {
+        self.lock().sessions.numbers(now_ms())
+    }
+
+    /// News, the DevOps connection or its items changed: the window reads the state, and an open page of theirs itself, again.
     pub(crate) fn desk_changed(&self) {
         self.touch_sessions(&mut self.lock());
     }

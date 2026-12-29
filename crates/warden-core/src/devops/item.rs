@@ -1218,6 +1218,73 @@ mod tests {
     }
 
     #[test]
+    fn a_chats_number_can_be_a_closed_tasks() {
+        let task = |id, state, parent: u32| {
+            let mut task = work(id, "Task", state, "A task", None);
+            task["fields"]["System.Parent"] = parent.into();
+            task
+        };
+        let mut elsewhere = task(9, "Closed", 1);
+        elsewhere["fields"]["System.TeamProject"] = "Another".into();
+        let others = [
+            // In the user's item, closed; in one that is not in the list; a bug of somebody else's inside the item.
+            task(5, "Closed", 1),
+            task(6, "New", 4),
+            task(7, "Closed", 8),
+            {
+                let mut bug = work(8, "Bug", "New", "Eight", None);
+                bug["fields"]["System.Parent"] = 1.into();
+                bug
+            },
+            elsewhere,
+        ];
+        let mut learned = Learned::default();
+        let (reading, _) = list(Ok(&[]), Vec::new(), &mut learned);
+        let reading = reading.expect("reading");
+        let fake = Canned(
+            |r: &Request| {
+                let Request::Items { ids } = r else {
+                    panic!("not needed: {r:?}")
+                };
+                let found: Vec<_> = ids
+                    .iter()
+                    .map(|id| others.iter().find(|i| i["id"] == *id))
+                    .collect();
+                Ok(json!({ "value": found }))
+            },
+            Mutex::default(),
+        );
+        let token = Secret::from("t".to_owned());
+        let types = read_types(&fake, &at(), &token).expect("types");
+        let mut ask = |numbers: &[u32]| {
+            fake.1.lock().expect("sent").clear();
+            let done = find_chats(
+                &fake,
+                &at(),
+                &token,
+                &types,
+                &reading,
+                numbers,
+                &mut learned,
+            );
+            assert_eq!(done, Ok(()));
+            let mut known: Vec<_> = reading.numbers(&learned).into_iter().collect();
+            known.sort_unstable();
+            let asked = fake.1.lock().expect("sent").clone();
+            (known, asked)
+        };
+        let items = |ids: &[u32]| vec![Request::Items { ids: ids.to_vec() }];
+        // 1 is in the list, 99 does not exist.
+        let (known, asked) = ask(&[1, 5, 6, 7, 8, 9, 99]);
+        assert_eq!(known, [(1, 1), (5, 1)]);
+        assert_eq!(asked, items(&[5, 6, 7, 8, 9, 99]));
+        // Each is asked for once, and forgotten with its chat.
+        assert_eq!(ask(&[1, 5, 99]), (vec![(1, 1), (5, 1)], vec![]));
+        assert_eq!(ask(&[5, 6]).1, items(&[6]));
+        assert_eq!(ask(&[]), (vec![(1, 1)], vec![]));
+    }
+
+    #[test]
     fn the_list_needs_no_right_to_read_code() {
         for refused in [Refused::Token, Refused::Forbidden] {
             let (reading, _) = list(Err(refused), Vec::new(), &mut Learned::default());

@@ -663,7 +663,8 @@ const DEMO_ITEMS: &[DemoItem] = &[
         5,
         1,
     ),
-    (4111, "Task", "Active", "Fix", "Ada Berg", 4110, 5, 1),
+    (4111, "Task", "Active", "Fix", "Ada Berg", 4110, 5, 5),
+    (4113, "Task", "New", "Test", "Tess Lund", 4110, 26, 26),
     (4112, "Task", "Closed", "Analysis", "Ada Berg", 4110, 26, 26),
     (
         4115,
@@ -694,6 +695,40 @@ const DEMO_ITEMS: &[DemoItem] = &[
         0,
         270,
         100,
+    ),
+    (
+        4123, "Task", "Closed", "Analysis", "Ada Berg", 4120, 400, 400,
+    ),
+    (
+        4124,
+        "Task",
+        "Implemented",
+        "Fix: Opening hours on holidays show the day before",
+        "Ada Berg",
+        4120,
+        290,
+        290,
+    ),
+    (4125, "Task", "Closed", "Test", "Tess Lund", 4120, 40, 40),
+    (
+        4126,
+        "Task",
+        "Active",
+        "TEST - Check a holiday that falls on a Monday, in both restaurants",
+        "Tess Lund",
+        4120,
+        4,
+        4,
+    ),
+    (
+        4127,
+        "Task",
+        "New",
+        "TEST - Check the printed menu",
+        "",
+        4120,
+        40,
+        40,
     ),
     (
         4121,
@@ -817,6 +852,86 @@ const DEMO_ITEMS: &[DemoItem] = &[
     ),
 ];
 
+/// Made-up pull requests: id, the item it is linked to, title, how it stands, where it goes, and how many hours ago it was
+/// opened and merged. All are Ada's.
+type DemoPull = (u32, u32, &'static str, &'static str, &'static str, i64, i64);
+const DEMO_PULLS: &[DemoPull] = &[
+    (
+        709,
+        4120,
+        "Opening hours: say why a day is closed",
+        "draft",
+        "main",
+        2,
+        0,
+    ),
+    (
+        708,
+        4120,
+        "Opening hours: take the holiday of the restaurant, not of the country",
+        "review",
+        "main",
+        30,
+        0,
+    ),
+    (
+        707,
+        4120,
+        "Opening hours for the release",
+        "approved",
+        "release/12.4",
+        31,
+        0,
+    ),
+    (
+        706,
+        4120,
+        "Opening hours in the booking emails",
+        "changes",
+        "main",
+        52,
+        0,
+    ),
+    (
+        705,
+        4124,
+        "Opening hours: read them for the day shown",
+        "merged",
+        "main",
+        300,
+        280,
+    ),
+    (
+        711,
+        4160,
+        "Login page: load the font first",
+        "review",
+        "main",
+        12,
+        0,
+    ),
+    (
+        712,
+        4160,
+        "Login page: load the font first, for the release",
+        "review",
+        "release/12.4",
+        11,
+        0,
+    ),
+    (713, 4140, "Print the tip", "merged", "main", 40, 29),
+];
+/// The made-up project's and its only repository's id.
+const DEMO_PROJECT: &str = "11111111-1111-1111-1111-111111111111";
+const DEMO_REPOSITORY: &str = "22222222-2222-2222-2222-222222222222";
+
+/// Somebody as DevOps names them.
+fn demo_person(name: &str) -> serde_json::Value {
+    let id = if name == "Ada Berg" { 'a' } else { 'b' };
+    let id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx".replace('x', &id.to_string());
+    serde_json::json!({ "displayName": name, "id": id })
+}
+
 /// A time as DevOps writes it.
 fn demo_time(ms: i64) -> String {
     let (day, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
@@ -887,12 +1002,15 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
                 let ids: Vec<_> = DEMO_ITEMS
                     .iter()
                     .filter(open)
-                    .filter(|i| mine(i) || (ever && ![DEMO_OLDER, 4102, 4141].contains(&i.0)))
+                    .filter(|i| {
+                        let handed_on = i.5 == 0 && ![DEMO_OLDER, 4102, 4141].contains(&i.0);
+                        mine(i) || (ever && handed_on)
+                    })
                     .map(|i| serde_json::json!({ "id": i.0 }))
                     .collect();
                 serde_json::json!({ "workItems": ids })
             }
-            Request::Items { ids } => {
+            Request::Items { ids } | Request::Linked { ids } => {
                 let found: Vec<_> = DEMO_ITEMS
                     .iter()
                     .filter(|i| ids.contains(&i.0))
@@ -906,15 +1024,109 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
                             "Microsoft.VSTS.Common.StateChangeDate": at(since),
                         });
                         if !who.is_empty() {
-                            fields["System.AssignedTo"] = serde_json::json!({ "displayName": who });
+                            fields["System.AssignedTo"] = demo_person(who);
                         }
                         if parent != 0 {
                             fields["System.Parent"] = parent.into();
                         }
-                        serde_json::json!({ "id": id, "fields": fields })
+                        let children = DEMO_ITEMS.iter().filter(|c| c.5 == id).map(|c| {
+                            serde_json::json!({
+                                "rel": "System.LinkTypes.Hierarchy-Forward",
+                                "url": format!("https://dev.azure.com/example/_apis/wit/workItems/{}", c.0),
+                            })
+                        });
+                        let pulls = DEMO_PULLS.iter().filter(|p| p.1 == id).map(|p| {
+                            serde_json::json!({
+                                "rel": "ArtifactLink",
+                                "url": format!(
+                                    "vstfs:///Git/PullRequestId/{DEMO_PROJECT}%2F{DEMO_REPOSITORY}%2F{}",
+                                    p.0
+                                ),
+                            })
+                        });
+                        let links: Vec<_> = children.chain(pulls).collect();
+                        serde_json::json!({ "id": id, "rev": 3, "fields": fields, "relations": links })
                     })
                     .collect();
                 serde_json::json!({ "value": found })
+            }
+            // Made, begun, then as it is now, handed to whoever has it.
+            Request::Updates { id, .. } => {
+                let Some(item) = DEMO_ITEMS.iter().find(|i| i.0 == *id) else {
+                    return Err(Refused::NotFound);
+                };
+                let change = |hours: i64, from: &str, to: &str, who: &str| {
+                    let mut fields = serde_json::json!({
+                        "System.ChangedDate": { "newValue": at(hours) },
+                        "System.State": { "newValue": to },
+                    });
+                    if from.is_empty() {
+                        fields["System.CreatedDate"] = serde_json::json!({ "newValue": at(hours) });
+                    } else {
+                        fields["System.State"]["oldValue"] = from.into();
+                    }
+                    if who != "Ada Berg" && !from.is_empty() && !who.is_empty() {
+                        fields["System.AssignedTo"] = serde_json::json!({
+                            "oldValue": demo_person("Ada Berg"),
+                            "newValue": demo_person(who),
+                        });
+                    }
+                    serde_json::json!({ "revisedBy": demo_person("Ada Berg"), "fields": fields })
+                };
+                let mut all = vec![change(item.6 + 120, "", "New", "")];
+                if item.2 != "New" {
+                    all.push(change(item.6 + 70, "New", "Active", ""));
+                }
+                if !["New", "Active"].contains(&item.2) {
+                    all.push(change(item.6, "Active", item.2, item.4));
+                }
+                serde_json::json!({ "value": all })
+            }
+            Request::PullRequests { .. } => {
+                let open: Vec<_> = DEMO_PULLS
+                    .iter()
+                    .filter(|p| p.3 != "merged")
+                    .map(|p| {
+                        serde_json::json!({
+                            "pullRequestId": p.0,
+                            "repository": { "id": DEMO_REPOSITORY, "project": { "id": DEMO_PROJECT } },
+                        })
+                    })
+                    .collect();
+                serde_json::json!({ "value": open })
+            }
+            Request::ItemsOf { id, .. } => {
+                let linked: Vec<_> = DEMO_PULLS
+                    .iter()
+                    .filter(|p| p.0 == *id)
+                    .map(|p| serde_json::json!({ "id": p.1.to_string() }))
+                    .collect();
+                serde_json::json!({ "value": linked })
+            }
+            Request::PullRequest { id, .. } => {
+                let Some(&(id, _, title, state, target, opened, merged)) =
+                    DEMO_PULLS.iter().find(|p| p.0 == *id)
+                else {
+                    return Err(Refused::NotFound);
+                };
+                let vote = match state {
+                    "approved" => 10,
+                    "changes" => -5,
+                    _ => 0,
+                };
+                serde_json::json!({
+                    "pullRequestId": id,
+                    "title": title,
+                    "status": if state == "merged" { "completed" } else { "active" },
+                    "isDraft": state == "draft",
+                    "creationDate": at(opened),
+                    "closedDate": (state == "merged").then(|| at(merged)),
+                    "createdBy": demo_person("Ada Berg"),
+                    "closedBy": (state == "merged").then(|| demo_person("Milan Ode")),
+                    "reviewers": [{ "vote": vote, "isRequired": vote > 0 }],
+                    "targetRefName": format!("refs/heads/{target}"),
+                    "repository": { "name": "Shop front", "project": { "name": "Example" } },
+                })
             }
         };
         Ok(answer.to_string())

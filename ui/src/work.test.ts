@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { WorkEvent, WorkStage } from './api';
 import { NOW } from './test/state';
-import { workItem as item } from './test/work';
-import { groupsOf, howLong, isLong, matches, sorted, tabOf, whole } from './work';
+import { event, openedItem, step, workItem as item } from './test/work';
+import { eventText, groupsOf, howLong, isLong, matches, sorted, stagesOf, stamp, tabOf, whole } from './work';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -72,15 +73,63 @@ describe('work', () => {
     expect(isLong(new Date(2026, 11, 19, 23).getTime(), noon)).toBe(true);
   });
 
-  it('says an item in full, and that it opens only where it does', () => {
+  it('says an item in full', () => {
     const it = item({ id: 7, title: 'Tip', typeName: 'Bug', state: 'Active', tasks: 2, since: null });
-    expect(whole(it, NOW, true).split('\n')).toEqual([
-      'Tip',
-      'Bug 7, Active',
-      'Assigned to you',
-      '2 open tasks of yours',
-      'Opens in Azure DevOps',
+    expect(whole(it, NOW).split('\n')).toEqual(['Tip', 'Bug 7, Active', 'Assigned to you', '2 open tasks of yours']);
+    expect(whole(item({ mine: false, assignee: null }), NOW)).toMatch(/Assigned to no one$/);
+  });
+
+  it('lists the stages from the first with a step to the release, each as far as its steps are', () => {
+    const steps = [
+      step({ id: 2, name: 'Analysis', stage: 'plan', progress: 'done' }),
+      step({ id: 3, name: 'Test', stage: 'test', progress: 'done' }),
+      step({ id: 4, name: 'Look at the print', stage: 'test', progress: 'todo' }),
+    ];
+    const said = (at: WorkStage, waits = 0) =>
+      stagesOf(openedItem({ stage: at, steps }), waits).map((s) => [s.key, s.state, s.beside]);
+    // Nothing to build in a task of its own: the item itself is there, later it has nothing to say.
+    expect(said('build')).toEqual([
+      ['plan', 'done', ''],
+      ['build', 'now', 'No task of its own'],
+      ['test', 'now', '1 of 2'],
+      ['release', 'todo', 'Nothing planned yet'],
     ]);
-    expect(whole(item({ mine: false, assignee: null }), NOW, false)).toMatch(/Assigned to no one$/);
+    expect(said('test').map((s) => s[0])).toEqual(['plan', 'test', 'release']);
+    expect(said('release').at(-1)).toEqual(['release', 'now', 'Waiting for the release']);
+    expect(said('release', 1).at(-1)).toEqual(['release', 'now', '1 pull request waits']);
+    expect(stagesOf(openedItem(), 0)).toEqual([]);
+  });
+
+  it('makes a stage of one step of its own name that step', () => {
+    const [test] = stagesOf(openedItem({ stage: 'test', steps: [step({ name: 'Test', stage: 'test' })] }), 0);
+    expect(test).toMatchObject({ key: 'test', state: 'now', one: { name: 'Test' } });
+    const [plan] = stagesOf(openedItem({ stage: 'plan', steps: [step({ name: 'Analysis', stage: 'plan' })] }), 0);
+    expect(plan!.one).toBeNull();
+  });
+
+  it('says what happened in a few words', () => {
+    const you = { name: 'Ada Berg', mine: true };
+    const tess = { name: 'Tess Lund', mine: false };
+    const no = { name: null, mine: false };
+    const said: [Partial<WorkEvent>, string][] = [
+      [{ kind: 'created', by: tess }, 'Created by Tess Lund'],
+      [{ kind: 'created' }, 'Created'],
+      [{ state: 'Ready for test', handedTo: tess, by: you }, 'Ready for test, handed to Tess Lund'],
+      [{ state: 'Active', by: you }, 'Active, you'],
+      [{ state: 'Active' }, 'Active'],
+      [{ handedTo: you, by: tess }, 'Handed to you'],
+      [{ handedTo: no }, 'No one has it'],
+      [{ kind: 'step', step: 'Fix', state: 'Implemented' }, 'Fix: Implemented'],
+      [{ kind: 'pullOpened', pullRequest: 709 }, 'Pull request 709 opened'],
+      [{ kind: 'pullMerged', pullRequest: 705 }, 'Pull request 705 merged'],
+    ];
+    for (const [e, text] of said) expect(eventText(event(e))).toBe(text);
+  });
+
+  it('says when: the time today, the day before that', () => {
+    const noon = new Date(2026, 11, 29, 12).getTime();
+    expect(stamp(new Date(2026, 11, 29, 8, 5).getTime(), noon)).toBe('08:05');
+    expect(stamp(new Date(2026, 11, 28, 23, 50).getTime(), noon)).toBe('28 Dec');
+    expect(stamp(new Date(2025, 10, 24, 9).getTime(), noon)).toBe('24 Nov 2025');
   });
 });

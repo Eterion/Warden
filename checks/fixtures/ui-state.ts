@@ -1,7 +1,22 @@
 // Made-up states for the rendered accessibility check and its screenshots: the UI is served by `vite preview`
 // with this standing in for the local server's API (docs/api.md). No real account is read.
 
-import type { DevOps, WorkItem, Account, Bin, Candidate, News, NewsItem, Session, State } from '../../ui/src/api.ts';
+import type {
+  Account,
+  Bin,
+  Candidate,
+  DevOps,
+  DevOpsItem,
+  News,
+  NewsItem,
+  OpenedItem,
+  Session,
+  State,
+  WorkEvent,
+  WorkItem,
+  WorkPull,
+  WorkStep,
+} from '../../ui/src/api.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -836,6 +851,7 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     since: number,
     changed = since,
     tasks = 0,
+    pullsWaiting = 0,
   ): WorkItem => ({
     id,
     kind,
@@ -848,6 +864,7 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     since: now - since * HOUR,
     changedAt: now - changed * HOUR,
     tasks,
+    pullsWaiting,
   });
   const items = [
     item(4101, 'feature', 'plan', 'In Discovery', 'Let guests pay a deposit when they book a table', 'Ada Berg', 50, 3),
@@ -901,6 +918,8 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     item(4132, 'other', 'notStarted', 'New', "Export last year's bookings for the accountant", 'Ada Berg', 18),
     item(4140, 'bug', 'release', 'Ready for Release', 'The tip is missing from the printed bill', 'Ada Berg', 28, 10),
     item(4143, 'bug', 'release', 'Tested', 'Cancelling a booking sends the email twice', 'Ada Berg', 70),
+    // Closed, and here only for the pull requests that still wait.
+    item(4160, 'bug', 'release', 'Closed', 'The login page flickers', 'Ada Berg', 9, 9, 0, 2),
   ];
   return {
     readAt: now - (kind === 'refused' ? 3 * DAY : 0),
@@ -914,4 +933,101 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     older: 'ready',
     items: kind === 'none' ? [] : items,
   };
+}
+
+/**
+ * An item opened on the DevOps page: 'read' with steps, pull requests in every state and activity (4116 has no tasks);
+ * 'refused' when the token may not read pull requests; 'failed' when DevOps did not answer.
+ */
+export function devopsItemState(now: number, id: number, kind: 'read' | 'refused' | 'failed'): DevOpsItem {
+  const row = devopsState(now, 'read').items.find((i) => i.id === id);
+  if (!row || kind === 'failed') {
+    return {
+      readAt: null,
+      problem: { kind: 'waiting', message: 'DevOps took too long to answer.' },
+      item: null,
+    };
+  }
+  const you = { name: 'Ada Berg', mine: true };
+  const tess = { name: 'Tess Lund', mine: false };
+  const step = (
+    n: number,
+    stage: WorkStep['stage'],
+    name: string,
+    progress: WorkStep['progress'],
+    state: string,
+    who: typeof you | null = you,
+    title = `${name}: ${row.title}`,
+  ): WorkStep => ({
+    id: id * 10 + n,
+    kind: 'task',
+    typeName: 'Task',
+    name,
+    title,
+    stage,
+    progress,
+    state,
+    assignee: who?.name ?? null,
+    mine: !!who?.mine,
+  });
+  const long = 'Check a holiday that falls on a Monday, in both restaurants, with the kitchen closing early';
+  const steps = [
+    step(1, 'plan', 'Analysis', 'done', 'Closed'),
+    step(2, 'build', 'Fix', 'done', 'Implemented'),
+    step(3, 'test', 'Test', 'done', 'Closed', tess),
+    step(4, 'test', long, 'now', 'Active', tess, `TEST - ${long}`),
+    step(5, 'test', 'Check the printed menu', 'todo', 'New', null, 'TEST - Check the printed menu'),
+  ];
+  const pull = (n: number, state: WorkPull['state'], title: string, target: string, hours: number): WorkPull => ({
+    id: 700 + n,
+    title,
+    state,
+    repository: 'Shop front',
+    target,
+    at: now - hours * HOUR,
+  });
+  const pullRequests = [
+    pull(9, 'draft', 'Opening hours: say why a day is closed', 'main', 2),
+    pull(8, 'review', 'Opening hours: take the holiday of the restaurant, not of the country', 'main', 30),
+    pull(7, 'approved', 'Opening hours for the release', 'release/12.4', 31),
+    pull(6, 'changes', 'Opening hours in the booking emails', 'main', 52),
+    pull(5, 'merged', 'Opening hours: read them for the day shown', 'main', 75),
+  ];
+  const event = (hours: number, kind: WorkEvent['kind'], over: Partial<WorkEvent> = {}): WorkEvent => ({
+    at: now - hours * HOUR,
+    kind,
+    by: null,
+    state: null,
+    handedTo: null,
+    step: null,
+    pullRequest: null,
+    ...over,
+  });
+  const activity = [
+    event(1.5, 'step', { step: 'Test', state: 'Closed' }),
+    event(2, 'pullOpened', { by: you, pullRequest: 709 }),
+    event(30, 'changed', { by: you, state: 'Ready for test', handedTo: tess }),
+    event(75, 'pullMerged', { by: tess, pullRequest: 705 }),
+    event(76, 'step', { step: 'Fix', state: 'Implemented' }),
+    event(110, 'changed', { by: you, state: 'Development in Progress' }),
+    event(400 * 24, 'created', { by: tess }),
+  ];
+  const plain = id === 4116;
+  const item: OpenedItem = {
+    id,
+    kind: row.kind,
+    typeName: row.typeName,
+    title: row.title,
+    state: row.state,
+    stage: row.stage,
+    assignee: row.assignee,
+    mine: row.mine,
+    since: row.since,
+    steps: plain ? [] : steps,
+    pullRequests: plain || kind === 'refused' ? [] : pullRequests,
+    morePullRequests: 0,
+    pullRequestsRefused: kind === 'refused',
+    activity: plain ? activity.slice(-2) : activity,
+  };
+  return { readAt: now, problem: null, item };
 }

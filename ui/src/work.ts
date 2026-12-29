@@ -1,7 +1,8 @@
-// What the DevOps page says about the work items, worked out from `GET /api/devops`. Pure functions, so they are unit
-// tested; the page only draws them.
+// What the DevOps page says about the work items, worked out from `GET /api/devops`, and about the open one. Pure
+// functions, so they are unit tested; the page only draws them.
 
-import type { WorkItem, WorkKind, WorkStage } from './api';
+import type { OpenedItem, WorkEvent, WorkItem, WorkKind, WorkPull, WorkStage, WorkStep, WorkWho } from './api';
+import { dayText, resetTime } from './format';
 import type { WorkTab } from './route';
 
 const MINUTE = 60_000;
@@ -39,7 +40,8 @@ export function matches(query: string, item: WorkItem): boolean {
 
 export type GroupBy = 'stage' | 'kind' | 'who';
 
-export const whoName = (item: WorkItem): string => (item.mine ? 'You' : (item.assignee ?? 'No one'));
+export const whoName = (item: Pick<WorkItem, 'mine' | 'assignee'>): string =>
+  item.mine ? 'You' : (item.assignee ?? 'No one');
 
 const STAGES: [WorkStage, string][] = [
   ['plan', 'Plan'],
@@ -100,15 +102,15 @@ export function howLong(at: number, now: number): string {
 /** A wait worth noticing: ten days or more. */
 export const isLong = (at: number, now: number): boolean => daysSince(at, now) >= 10;
 
-/** An item in full, for its tooltip: what its row cuts short, and what a click does where one `opens` it. */
-export function whole(item: WorkItem, now: number, opens: boolean): string {
+/** An item in full, for its tooltip: what its row cuts short. */
+export function whole(item: WorkItem, now: number): string {
   const since = item.since === null ? '' : ` for ${howLong(item.since, now)}`;
   return [
     item.title,
     `${item.typeName} ${item.id}, ${item.state}${since}`,
     item.mine ? 'Assigned to you' : item.assignee ? `Assigned to ${item.assignee}` : 'Assigned to no one',
     item.tasks ? `${tasksText(item.tasks)} of yours` : '',
-    opens ? 'Opens in Azure DevOps' : '',
+    item.pullsWaiting ? `${pullsText(item.pullsWaiting)} on it` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -116,3 +118,90 @@ export function whole(item: WorkItem, now: number, opens: boolean): string {
 
 /** "1 open task", "2 open tasks". */
 export const tasksText = (n: number): string => (n === 1 ? '1 open task' : `${n} open tasks`);
+
+/** "1 pull request waits", "2 pull requests wait". */
+export const pullsText = (n: number): string => (n === 1 ? '1 pull request waits' : `${n} pull requests wait`);
+
+// ---- The open item ----
+
+/** What a mark says to screen readers, before the step's name. */
+export const SAID: Record<WorkStep['progress'], string> = { done: 'Done: ', now: 'Now: ', todo: 'To do: ' };
+
+export interface StageView {
+  key: WorkStage;
+  name: string;
+  state: WorkStep['progress'];
+  steps: WorkStep[];
+  /** The step the whole stage is: its only one, and of the same name. */
+  one: WorkStep | null;
+  /** Said beside its name. */
+  beside: string;
+}
+
+const ALL_STAGES: [WorkStage, string][] = [...STAGES, ['release', 'Release']];
+
+/** The stages to list, none for an item without steps. One behind the item without a step has nothing to say. */
+export function stagesOf(item: OpenedItem, pullsWaiting: number): StageView[] {
+  if (!item.steps.length) return [];
+  const at = ALL_STAGES.findIndex(([key]) => key === item.stage);
+  return ALL_STAGES.flatMap(([key, name], i) => {
+    const steps = item.steps.filter((s) => s.stage === key);
+    if (!steps.length) {
+      if (i < at) return [];
+      const waits = pullsWaiting ? pullsText(pullsWaiting) : 'Waiting for the release';
+      const beside = i > at ? 'Nothing planned yet' : key === 'release' ? waits : 'No task of its own';
+      return [{ key, name, steps, one: null, beside, state: i === at ? 'now' : 'todo' }];
+    }
+    const done = steps.filter((s) => s.progress === 'done').length;
+    const begun = steps.some((s) => s.progress !== 'todo');
+    return [
+      {
+        key,
+        name,
+        steps,
+        one: steps.length === 1 && steps[0]!.name === name ? steps[0]! : null,
+        beside: steps.length > 1 ? `${done} of ${steps.length}` : '',
+        state: done === steps.length ? 'done' : begun ? 'now' : 'todo',
+      },
+    ];
+  });
+}
+
+/** A step in full, for its tooltip. */
+export const stepText = (s: WorkStep, opens: boolean): string =>
+  [s.title, `${s.typeName} ${s.id}, ${s.state}`, whoName(s), opens ? 'Opens in Azure DevOps' : '']
+    .filter(Boolean)
+    .join('\n');
+
+export const PULL_STATE: Record<WorkPull['state'], { name: string; look: 'quiet' | 'open' | 'done' }> = {
+  draft: { name: 'Draft', look: 'quiet' },
+  review: { name: 'In review', look: 'open' },
+  approved: { name: 'Approved', look: 'open' },
+  changes: { name: 'Changes asked', look: 'open' },
+  merged: { name: 'Merged', look: 'done' },
+};
+
+/** When something happened: "10:42" today, else "28 Dec", with the year when it is not this one. */
+export const stamp = (at: number, now: number): string =>
+  daysSince(at, now) === 0 ? resetTime(at, now) : dayText(at, now);
+
+/** What happened, in a few words: "Ready for test, handed to Tess Lund". */
+export function eventText(e: WorkEvent): string {
+  const name = (who: WorkWho) => (who.mine ? 'you' : (who.name ?? 'no one'));
+  switch (e.kind) {
+    case 'created':
+      return e.by ? `Created by ${name(e.by)}` : 'Created';
+    case 'step':
+      return `${e.step}: ${e.state}`;
+    case 'pullOpened':
+      return `Pull request ${e.pullRequest} opened`;
+    case 'pullMerged':
+      return `Pull request ${e.pullRequest} merged`;
+    case 'changed': {
+      const handed =
+        e.handedTo && (e.handedTo.name || e.handedTo.mine ? `handed to ${name(e.handedTo)}` : 'no one has it');
+      if (!e.state) return handed ? handed.replace(/^./, (c) => c.toUpperCase()) : '';
+      return `${e.state}${handed ? `, ${handed}` : e.by ? `, ${name(e.by)}` : ''}`;
+    }
+  }
+}

@@ -83,6 +83,11 @@ pub type FakeItem = (
     u32,
 );
 
+/// Ids as DevOps gives them: Ann, the user; Tess, a tester; and a project and its repository.
+const ANN_ID: &str = "00000000-0000-0000-0000-0000000000a1";
+const TESS_ID: &str = "00000000-0000-0000-0000-0000000000b2";
+const CODE_ID: &str = "00000000-0000-0000-0000-0000000000c3";
+
 /// Stands in for Azure DevOps: made-up items in its own form, every request sent and the token it came with. `refuse`
 /// answers every request that way until it is taken back.
 #[derive(Default)]
@@ -96,10 +101,16 @@ pub struct FakeDevOps {
         )>,
     >,
     pub refuse: Mutex<Option<warden_core::devops::Refused>>,
+    /// The user's pull requests: number, the item it is linked to, and whether it is merged.
+    pub pulls: Mutex<Vec<(u32, u32, bool)>>,
+    /// The token may not read pull requests.
+    pub no_code: std::sync::atomic::AtomicBool,
+    /// What holds the reading of an item's history up while a test has it locked.
+    pub hold_item: Mutex<()>,
     /// The ids only the search for older items finds, and what holds that search up while a test has it locked.
     pub older: Mutex<Vec<u32>>,
     pub hold: Mutex<()>,
-    /// How long it asks to be left alone in the answer with the items, once.
+    /// How long it asks to be left alone in the last answer of a reading (the user's pull requests), once.
     pub wait_s: std::sync::atomic::AtomicU64,
 }
 
@@ -118,6 +129,14 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
         ));
         if let Some(refused) = self.refuse.lock().expect("lock").clone() {
             return Err(refused);
+        }
+        let pulls = self.pulls.lock().expect("lock").clone();
+        let code = matches!(
+            request,
+            Request::PullRequest { .. } | Request::PullRequests { .. } | Request::ItemsOf { .. }
+        );
+        if code && self.no_code.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(warden_core::devops::Refused::Forbidden);
         }
         let items = self.items.lock().expect("lock").clone();
         let older = self.older.lock().expect("lock").clone();
@@ -152,7 +171,7 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
                     .collect();
                 serde_json::json!({ "workItems": ids })
             }
-            Request::Items { ids } => {
+            Request::Items { ids } | Request::Linked { ids } => {
                 let found: Vec<_> = items
                     .iter()
                     .filter(|i| ids.contains(&i.0))
@@ -162,17 +181,74 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
                             "System.WorkItemType": kind,
                             "System.State": state,
                             "System.Title": title,
-                            "System.AssignedTo": { "displayName": who },
+                            "System.AssignedTo": { "displayName": who, "id": if who == "Ann" { ANN_ID } else { TESS_ID } },
                             "System.ChangedDate": "2026-12-28T10:00:00Z",
                             "Microsoft.VSTS.Common.StateChangeDate": "2026-12-20T10:00:00Z",
                         });
                         if parent != 0 {
                             fields["System.Parent"] = parent.into();
                         }
-                        serde_json::json!({ "id": id, "fields": fields })
+                        let mut links: Vec<_> = items
+                            .iter()
+                            .filter(|child| child.5 == id)
+                            .map(|child| serde_json::json!({
+                                "rel": "System.LinkTypes.Hierarchy-Forward",
+                                "url": format!("https://dev.azure.com/example/_apis/wit/workItems/{}", child.0),
+                            }))
+                            .collect();
+                        links.extend(pulls.iter().filter(|p| p.1 == id).map(|p| serde_json::json!({
+                            "rel": "ArtifactLink",
+                            "url": format!("vstfs:///Git/PullRequestId/{CODE_ID}%2F{CODE_ID}%2F{}", p.0),
+                        })));
+                        serde_json::json!({ "id": id, "rev": 2, "fields": fields, "relations": links })
                     })
                     .collect();
                 serde_json::json!({ "value": found })
+            }
+            Request::Updates { .. } => {
+                drop(self.hold_item.lock().expect("lock"));
+                serde_json::json!({ "value": [{
+                    "revisedBy": { "displayName": "Ann", "id": ANN_ID },
+                    "fields": {
+                        "System.ChangedDate": { "newValue": "2026-12-20T10:00:00Z" },
+                        "System.State": { "oldValue": "Active", "newValue": "Ready for test" },
+                    },
+                }] })
+            }
+            Request::PullRequests { creator } => {
+                assert_eq!(creator, ANN_ID);
+                let open: Vec<_> = pulls
+                    .iter()
+                    .filter(|p| !p.2)
+                    .map(|p| {
+                        serde_json::json!({
+                            "pullRequestId": p.0,
+                            "repository": { "id": CODE_ID, "project": { "id": CODE_ID } },
+                        })
+                    })
+                    .collect();
+                serde_json::json!({ "value": open })
+            }
+            Request::ItemsOf { id, .. } => {
+                let linked: Vec<_> = pulls
+                    .iter()
+                    .filter(|p| p.0 == *id)
+                    .map(|p| serde_json::json!({ "id": p.1.to_string() }))
+                    .collect();
+                serde_json::json!({ "value": linked })
+            }
+            Request::PullRequest { id, .. } => {
+                let merged = pulls.iter().any(|p| p.0 == *id && p.2);
+                serde_json::json!({
+                    "pullRequestId": id,
+                    "title": "Split the bill",
+                    "status": if merged { "completed" } else { "active" },
+                    "creationDate": "2026-12-20T10:00:00Z",
+                    "closedDate": merged.then_some("2026-12-21T10:00:00Z"),
+                    "createdBy": { "displayName": "Ann", "id": ANN_ID },
+                    "targetRefName": "refs/heads/main",
+                    "repository": { "name": "Shop front", "project": { "name": "Example" } },
+                })
             }
         };
         Ok(answer.to_string())
@@ -181,7 +257,7 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
     fn asked_to_wait(&self) -> u64 {
         let sent = self.sent.lock().expect("lock");
         match sent.last() {
-            Some((_, warden_core::devops::Request::Items { .. }, _)) => {
+            Some((_, warden_core::devops::Request::PullRequests { .. }, _)) => {
                 self.wait_s.swap(0, std::sync::atomic::Ordering::Relaxed)
             }
             _ => 0,

@@ -153,8 +153,9 @@ fn the_connection_outlives_a_restart_and_reads_only_when_asked() {
     assert_eq!(view["items"].as_array().expect("items").len(), 2);
     assert!(view["readAt"].is_i64());
     let first = requests(&f);
-    // Types, categories, two queries and the items; asked again at once, the reading is still fresh.
-    assert_eq!(first, 5);
+    // Types, categories, two queries, the items and the user's pull requests; asked again at once, the reading is still
+    // fresh.
+    assert_eq!(first, 6);
     call(addr, "GET", "/api/devops", None);
     assert_eq!(requests(&f), first);
     call(addr, "POST", "/api/devops/read", None);
@@ -465,5 +466,211 @@ fn the_items_of_the_users_tasks_are_asked_for_too() {
         })
         .collect();
     assert_eq!(batches, [vec![11, 12, 13, 14]]);
+    server.stop();
+}
+
+fn item(addr: SocketAddr, id: u32) -> Reply {
+    call(addr, "GET", &format!("/api/devops/items/{id}"), None)
+}
+
+#[test]
+fn an_opened_item_is_read_once_while_it_is_fresh() {
+    let f = Fixture::new();
+    items(&f);
+    *f.devops.pulls.lock().expect("lock") = vec![(70, 11, true), (71, 12, false)];
+    let desktop = Arc::new(FakeDesktop::default());
+    let server = f.start_with(Some(desktop.clone()));
+    let addr = server.addr;
+    assert_eq!(item(addr, 11).status, 409, "not connected");
+    connect(addr, "example", "Example", Some(TOKEN));
+    // Closed or unknown, so not on the page; not a number.
+    assert_eq!(item(addr, 14).status, 404);
+    assert_eq!(call(addr, "GET", "/api/devops/items/x", None).status, 400);
+
+    let sent = requests(&f);
+    let view = item(addr, 11).json();
+    assert!(
+        view["problem"].is_null() && view["readAt"].is_i64(),
+        "{view}"
+    );
+    let opened = &view["item"];
+    assert_eq!(opened["title"], "Handed over");
+    let step = &opened["steps"][0];
+    assert_eq!((&step["id"], &step["mine"]), (&12.into(), &true.into()));
+    assert_eq!(step["progress"], "now");
+    let pulls: Vec<_> = opened["pullRequests"]
+        .as_array()
+        .expect("pull requests")
+        .iter()
+        .map(|p| (p["id"].as_u64(), p["state"].as_str()))
+        .collect();
+    assert_eq!(
+        pulls,
+        [(Some(71), Some("review")), (Some(70), Some("merged"))]
+    );
+    assert!(
+        opened["pullRequests"][0]["url"].is_null(),
+        "Warden opens it"
+    );
+    let activity = opened["activity"].as_array().expect("activity");
+    assert_eq!(activity[0]["kind"], "pullMerged");
+    // The item, its steps, its history and two pull requests; asked again, it is still fresh.
+    assert_eq!(requests(&f), sent + 5);
+    item(addr, 11);
+    assert_eq!(requests(&f), sent + 5);
+
+    // The user's own ask for everything makes the open item old too.
+    call(addr, "POST", "/api/devops/read", None);
+    let sent = requests(&f);
+    item(addr, 11);
+    assert_eq!(requests(&f), sent + 5);
+
+    // Its steps and pull requests open in the browser; those of another item do not.
+    let open = |body: &str| call(addr, "POST", "/api/devops/open", Some(body)).status;
+    assert_eq!(open(r#"{"item": 12}"#), 200);
+    assert_eq!(open(r#"{"pullRequest": 70}"#), 200);
+    assert_eq!(open(r#"{"pullRequest": 72}"#), 404);
+    assert_eq!(open(r#"{"item": 12, "pullRequest": 70}"#), 400);
+    item(addr, 13);
+    assert_eq!(open(r#"{"item": 12}"#), 404);
+    assert_eq!(open(r#"{"pullRequest": 70}"#), 404);
+    assert_eq!(
+        *desktop.opened.lock().expect("lock"),
+        [
+            "https://dev.azure.com/example/Example/_workitems/edit/12",
+            "https://dev.azure.com/example/Example/_git/Shop%20front/pullrequest/70"
+        ]
+    );
+    server.stop();
+}
+
+#[test]
+fn an_item_that_cannot_be_read_keeps_its_last_reading() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let refuse = |refusal| *f.devops.refuse.lock().expect("lock") = refusal;
+    // Never read: only why.
+    refuse(Some(Refused::Slow));
+    let view = item(addr, 13).json();
+    assert!(view["item"].is_null() && view["readAt"].is_null());
+    assert_eq!(view["problem"]["kind"], "waiting");
+    assert!(f.log_text().contains("could not read an item"));
+
+    let again = || {
+        // The list may be refused as well: it is the item that counts here.
+        call(addr, "POST", "/api/devops/read", None);
+        item(addr, 13).json()
+    };
+    refuse(None);
+    assert!(again()["problem"].is_null());
+    refuse(Some(Refused::NotFound));
+    let gone = again();
+    assert_eq!(gone["item"]["title"], "Mine");
+    assert_eq!(gone["problem"]["kind"], "waiting", "nothing to change");
+
+    // A refused token is said above the list too.
+    refuse(None);
+    again();
+    connect(addr, "example", "Example", Some(TOKEN));
+    refuse(Some(Refused::Token));
+    assert_eq!(item(addr, 13).json()["problem"]["kind"], "token");
+    let state = call(addr, "GET", "/api/state", None).json();
+    assert_eq!(state["devops"]["problem"]["kind"], "token");
+
+    // Asked to wait, it waits, and says so.
+    refuse(None);
+    connect(addr, "example", "Example", Some(TOKEN));
+    f.devops.wait_s.store(600, Ordering::Relaxed);
+    call(addr, "POST", "/api/devops/read", None);
+    let sent = requests(&f);
+    let view = item(addr, 13).json();
+    assert_eq!(requests(&f), sent);
+    assert!(view["item"].is_null());
+    assert_eq!(view["problem"]["kind"], "waiting");
+    server.stop();
+}
+
+/// Clicking through the list reads what was clicked last, not everything on the way; and what is read for a connection
+/// that is gone is nobody's.
+#[test]
+fn only_the_item_opened_last_is_read() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let histories = |id: u32| {
+        let sent = f.devops.sent.lock().expect("lock");
+        sent.iter()
+            .filter(|(_, r, _)| matches!(r, Request::Updates { id: of, .. } if *of == id))
+            .count()
+    };
+    let held = f.devops.hold_item.lock().expect("lock");
+    let first = std::thread::spawn(move || item(addr, 11));
+    common::eventually("the first to be read", || histories(11) == 1);
+    let second = std::thread::spawn(move || item(addr, 13));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let third = std::thread::spawn(move || item(addr, 11));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // The list is read meanwhile.
+    assert_eq!(call(addr, "POST", "/api/devops/read", None).status, 200);
+    drop(held);
+    assert_eq!(first.join().expect("first").status, 200);
+    assert_eq!(second.join().expect("second").status, 409);
+    assert_eq!(third.join().expect("third").status, 200);
+    assert_eq!(histories(13), 0);
+
+    let held = f.devops.hold_item.lock().expect("lock");
+    let late = std::thread::spawn(move || item(addr, 13));
+    common::eventually("the last to be read", || histories(13) == 1);
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 200);
+    drop(held);
+    assert_eq!(late.join().expect("late").status, 409);
+    server.stop();
+}
+
+#[test]
+fn a_closed_item_stays_while_a_pull_request_waits() {
+    let f = Fixture::new();
+    items(&f);
+    *f.devops.pulls.lock().expect("lock") = vec![(70, 14, false), (71, 14, true)];
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let view = call(addr, "GET", "/api/devops", None).json();
+    assert_eq!(ids(&view), [11, 13, 14]);
+    let closed = &view["items"][2];
+    assert_eq!(closed["stage"], "release");
+    assert_eq!(closed["pullsWaiting"], 1);
+    assert_eq!(item(addr, 14).status, 200);
+    // Merged, it is done. The open page keeps what it shows.
+    f.devops.pulls.lock().expect("lock")[0].2 = true;
+    let view = call(addr, "POST", "/api/devops/read", None).json();
+    assert_eq!(ids(&view), [11, 13]);
+    assert_eq!(item(addr, 14).status, 200);
+    server.stop();
+}
+
+#[test]
+fn a_token_without_the_right_to_read_code_says_so_and_keeps_the_items() {
+    let f = Fixture::new();
+    items(&f);
+    *f.devops.pulls.lock().expect("lock") = vec![(70, 11, false)];
+    f.devops.no_code.store(true, Ordering::Relaxed);
+    let server = f.start();
+    let addr = server.addr;
+    let reply = connect(addr, "example", "Example", Some(TOKEN));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json()["devops"]["problem"]["kind"], "token");
+    let view = call(addr, "POST", "/api/devops/read", None).json();
+    assert_eq!(ids(&view), [11, 13]);
+    let says = view["problem"]["message"].as_str().expect("a problem");
+    assert!(says.contains("Code: Read"), "{says}");
+    let opened = item(addr, 11).json();
+    assert_eq!(opened["item"]["pullRequestsRefused"], true);
+    assert!(opened["problem"].is_null());
     server.stop();
 }

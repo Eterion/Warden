@@ -11,7 +11,7 @@ const props = defineProps<{ name: string | null; you?: boolean }>();
     aria-hidden="true"
     :class="[
       'inline-flex size-5 shrink-0 items-center justify-center rounded-full text-11 font-medium',
-      props.you || props.name ? 'bg-chip-off text-chip-off-text' : 'border border-dashed border-control',
+      props.you || props.name ? 'bg-chip-off text-chip-off-text' : 'border border-dashed border-control-press',
     ]"
   >
     <UserRound v-if="props.you" class="size-3" />

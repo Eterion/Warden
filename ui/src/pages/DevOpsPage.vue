@@ -1,11 +1,10 @@
 <script setup lang="ts">
 // DevOps: the user's open work items from Azure DevOps, one quiet list. The tabs are links (#/devops, #/devops/release…),
-// so back and forward work. What is under way is grouped by stage, kind or who has it. A row is a button that opens
-// the item in DevOps (desktop app only). Amber only says what the user must do: give Warden another token, or other names.
+// so back and forward work, and so are the rows: an item opens beside the list, or in its place in a narrow window
+// (#/devops/57595). What is under way is grouped by stage, kind or who has it. Amber only says what the user must do: give Warden another token, or other names.
 import { RefreshCw, Search, X } from '@lucide/vue';
 import { useEventListener, useLocalStorage } from '@vueuse/core';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
-import { api } from '../api';
 import KindMark from '../components/KindMark.vue';
 import ListBand from '../components/ListBand.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -15,14 +14,16 @@ import WButton from '../components/WButton.vue';
 import WhoMark from '../components/WhoMark.vue';
 import WIconButton from '../components/WIconButton.vue';
 import WTextField from '../components/WTextField.vue';
-import { useDevOps } from '../devops';
+import { useDevOps, useOpenItem } from '../devops';
 import { resetTime } from '../format';
-import { openSettings, route, WORK_TABS, type WorkTab } from '../route';
-import { act, store } from '../store';
+import { go, openSettings, route, WORK_TABS, workPath, type WorkTab } from '../route';
+import { store } from '../store';
 import { groupsOf, matches, sorted, tabOf, type GroupBy } from '../work';
+import WorkPanel from './WorkPanel.vue';
 import WorkRow from './WorkRow.vue';
 
-const { data, error, reading, readNow } = useDevOps();
+const feed = useDevOps();
+const { data, error, reading, readNow } = feed;
 
 const connected = computed(() => !!store.state?.devops);
 const tab = computed(() => route.tab.value);
@@ -69,11 +70,34 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
     if (searching.value) page.value?.querySelector<HTMLInputElement>('input[type=search]')?.select();
     else void search(true);
   }
-  if (e.key === 'Escape' && searching.value) {
+  if (e.key === 'Escape' && (searching.value || opened.value !== null)) {
     e.preventDefault();
-    void search(false);
+    void (searching.value ? search(false) : close());
   }
 });
+
+// ---- The open item ----
+
+const { view, error: itemError } = useOpenItem(route.item, feed);
+/** The open item's number, once the list is here. */
+const opened = computed(() => (connected.value && data.value?.readAt ? route.item.value : null));
+const row = computed(() => data.value?.items.find((i) => i.id === opened.value) ?? null);
+const list = useTemplateRef<HTMLElement>('list');
+const panel = useTemplateRef<InstanceType<typeof WorkPanel>>('panel');
+
+/** In the list's place it takes focus: its row is not there to keep it. */
+watch(opened, async (id) => {
+  if (id === null) return;
+  await nextTick();
+  if (list.value && getComputedStyle(list.value).display === 'none') panel.value?.focus();
+});
+async function close(): Promise<void> {
+  const id = opened.value;
+  go(workPath(tab.value));
+  await nextTick();
+  const back = page.value?.querySelector<HTMLElement>(`[data-item="${id}"]`);
+  (back ?? page.value?.querySelector<HTMLElement>('nav [aria-current=page]'))?.focus();
+}
 
 // ---- The list ----
 
@@ -133,16 +157,11 @@ const olderText = computed(() => {
     return 'Warden could not check older items you handed on. It tries again in an hour.';
   return null;
 });
-const openError = ref<string | null>(null);
-async function open(item: number): Promise<void> {
-  if (!store.state?.desktop) return;
-  openError.value = await act(() => api.openDevOps({ item }));
-}
 </script>
 
 <template>
-  <div ref="page" class="work-page flex flex-col">
-    <PageHeader class="flex-wrap gap-y-2">
+  <div ref="page" class="work-page absolute inset-0 flex flex-col">
+    <PageHeader class="shrink-0 flex-wrap gap-y-2">
       <h1 class="text-20 font-semibold">DevOps</h1>
       <template v-if="connected">
         <WTextField
@@ -159,7 +178,7 @@ async function open(item: number): Promise<void> {
           <a
             v-for="t in WORK_TABS"
             :key="t"
-            :href="t === 'active' ? '#/devops' : `#/devops/${t}`"
+            :href="`#/${workPath(t)}`"
             :aria-current="tab === t ? 'page' : undefined"
             :class="[
               'flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-13 font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-indicator',
@@ -220,62 +239,91 @@ async function open(item: number): Promise<void> {
       <WButton variant="primary" @click="openSettings('devops')">Connect</WButton>
     </section>
 
-    <section v-else aria-labelledby="devops-list" class="work-list card overflow-hidden">
-      <h2 id="devops-list" class="sr-only">{{ NAME[tab] }}</h2>
-      <div
-        v-if="problem && problem.kind !== 'waiting'"
-        role="alert"
-        class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-2.5"
-        data-devops-problem
+    <div v-else class="flex min-h-0 flex-auto gap-4">
+      <section
+        ref="list"
+        aria-labelledby="devops-list"
+        :class="[
+          'work-list card min-w-0 flex-col overflow-hidden',
+          opened === null ? 'flex max-h-full flex-auto self-start' : 'work-split',
+        ]"
       >
-        <span class="min-w-0 flex-1 basis-80 text-13 font-medium text-attn">{{ problem.message }}</span>
-        <WButton size="sm" @click="openSettings('devops')">{{
-          problem.kind === 'token' ? 'Use another token' : 'Change it in Settings'
-        }}</WButton>
-      </div>
-      <!-- Nothing here needs the user: Warden reads again on its own. -->
-      <p
-        v-else-if="problem || error"
-        role="status"
-        class="border-b border-divider px-4 py-2.5 text-13 text-secondary"
-        data-devops-problem
-      >
-        {{ error ?? problem?.message }}
-      </p>
-      <p v-if="openError" role="alert" class="border-b border-divider px-4 py-2.5 text-13 font-medium text-attn">
-        {{ openError }}
-      </p>
-
-      <p v-if="!listed.length" role="status" class="px-4 py-6 text-13 text-tertiary" data-devops-none>{{ none }}</p>
-      <template v-else-if="tab === 'active'">
-        <ListBand
-          v-for="g in groups"
-          :key="`${groupBy}:${g.key}`"
-          :name="g.name"
-          :count="g.items.length"
-          :folded="folds.has(`${groupBy}:${g.key}`)"
-          :data-group="g.key"
-          @update:folded="fold(`${groupBy}:${g.key}`, $event)"
+        <h2 id="devops-list" class="sr-only">{{ NAME[tab] }}</h2>
+        <div
+          v-if="problem && problem.kind !== 'waiting'"
+          role="alert"
+          class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-2.5"
+          data-devops-problem
         >
-          <template v-if="g.items[0]" #mark>
-            <StageDot v-if="groupBy === 'stage'" :stage="g.items[0].stage" />
-            <KindMark v-else-if="groupBy === 'kind'" :kind="g.items[0].kind" />
-            <WhoMark v-else :name="g.items[0].assignee" :you="g.items[0].mine" />
+          <span class="min-w-0 flex-1 basis-80 text-13 font-medium text-attn">{{ problem.message }}</span>
+          <WButton size="sm" @click="openSettings('devops')">{{
+            problem.kind === 'token' ? 'Use another token' : 'Change it in Settings'
+          }}</WButton>
+        </div>
+        <!-- Nothing here needs the user: Warden reads again on its own. -->
+        <p
+          v-else-if="problem || error"
+          role="status"
+          class="border-b border-divider px-4 py-2.5 text-13 text-secondary"
+          data-devops-problem
+        >
+          {{ error ?? problem?.message }}
+        </p>
+        <div class="min-h-0 flex-auto overflow-y-auto" data-list>
+          <p v-if="!listed.length" role="status" class="px-4 py-6 text-13 text-tertiary" data-devops-none>{{ none }}</p>
+          <template v-else-if="tab === 'active'">
+            <ListBand
+              v-for="g in groups"
+              :key="`${groupBy}:${g.key}`"
+              :name="g.name"
+              :count="g.items.length"
+              :folded="folds.has(`${groupBy}:${g.key}`)"
+              :data-group="g.key"
+              @update:folded="fold(`${groupBy}:${g.key}`, $event)"
+            >
+              <template v-if="g.items[0]" #mark>
+                <StageDot v-if="groupBy === 'stage'" :stage="g.items[0].stage" />
+                <KindMark v-else-if="groupBy === 'kind'" :kind="g.items[0].kind" />
+                <WhoMark v-else :name="g.items[0].assignee" :you="g.items[0].mine" />
+              </template>
+              <WorkRow
+                v-for="i in g.items"
+                :key="i.id"
+                :item="i"
+                :href="`#/${workPath(tab, i.id)}`"
+                :open="i.id === opened"
+              />
+            </ListBand>
           </template>
-          <WorkRow v-for="i in g.items" :key="i.id" :item="i" @open="open(i.id)" />
-        </ListBand>
-      </template>
-      <ul v-else class="divide-y divide-divider">
-        <WorkRow v-for="i in sorted(listed, tab)" :key="i.id" :item="i" @open="open(i.id)" />
-      </ul>
-      <p
-        v-if="olderText"
-        role="status"
-        class="border-t border-divider px-4 py-3 text-12 text-tertiary"
-        data-devops-older
-      >
-        {{ olderText }}
-      </p>
-    </section>
+          <ul v-else class="divide-y divide-divider">
+            <WorkRow
+              v-for="i in sorted(listed, tab)"
+              :key="i.id"
+              :item="i"
+              :href="`#/${workPath(tab, i.id)}`"
+              :open="i.id === opened"
+            />
+          </ul>
+          <p
+            v-if="olderText"
+            role="status"
+            class="border-t border-divider px-4 py-3 text-12 text-tertiary"
+            data-devops-older
+          >
+            {{ olderText }}
+          </p>
+        </div>
+      </section>
+      <WorkPanel
+        v-if="opened !== null"
+        :id="opened"
+        ref="panel"
+        :key="opened"
+        :row="row"
+        :view="view"
+        :error="itemError"
+        @close="close"
+      />
+    </div>
   </div>
 </template>

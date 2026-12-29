@@ -3,10 +3,12 @@
 
 use crate::app::{ApiError, ApiResult, App};
 use serde::Serialize;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use warden_core::devops::{
-    self, Connection, DevOpsEndpoint, Refused, Request, TokenStore, Types, WorkItem,
+    self, Connection, DevOpsEndpoint, Learned, OpenedItem, Reading, Refused, Request, TokenStore,
+    Types, WorkItem,
 };
 use warden_core::secret::Secret;
 use warden_core::time::now_ms;
@@ -14,6 +16,8 @@ use warden_core::time::now_ms;
 /// The page asks every two minutes; a reading younger than this answers it, so a second window or a quick return to
 /// the page reads nothing again.
 const FRESH_MS: i64 = 100 * 1000;
+/// An item that took longer than this to read is worth a line in the log.
+const SLOW_ITEM: Duration = Duration::from_secs(10);
 /// The project's types and states change rarely.
 const TYPES_FRESH_MS: i64 = 12 * 60 * 60 * 1000;
 /// The search for older items takes DevOps long and its answer changes by the day: once in so long is enough, and one
@@ -31,6 +35,9 @@ struct State {
     types: Option<(i64, Types)>,
     /// The last reading that worked, and when.
     reading: Option<(i64, Vec<WorkItem>)>,
+    learned: Learned,
+    /// The item the page has open, or had last.
+    opened: Option<Opened>,
     /// The older items' ids, and when they were found.
     older: Option<(i64, Vec<u32>)>,
     /// When the search for them last failed.
@@ -41,6 +48,16 @@ struct State {
     tried_at: Option<i64>,
     /// DevOps asked to be left alone until then.
     not_before: i64,
+    problem: Option<ProblemView>,
+}
+
+/// The one item kept with its steps, pull requests and history.
+struct Opened {
+    id: u32,
+    /// The last reading of it that worked, and when.
+    item: Option<(i64, OpenedItem)>,
+    /// When it was last asked for, whatever came of it; `None` once the user asked for everything again.
+    tried_at: Option<i64>,
     problem: Option<ProblemView>,
 }
 
@@ -55,6 +72,20 @@ impl State {
         } else {
             Older::Failed
         }
+    }
+
+    /// Whether the page shows this item: in its list, or open since before it left the list.
+    fn shows(&self, id: u32) -> bool {
+        let listed = |(_, items): &(i64, Vec<WorkItem>)| items.iter().any(|i| i.id == id);
+        self.reading.as_ref().is_some_and(listed)
+            || self
+                .opened
+                .as_ref()
+                .is_some_and(|o| o.id == id && o.item.is_some())
+    }
+
+    fn opened_item(&self) -> Option<&OpenedItem> {
+        Some(&self.opened.as_ref()?.item.as_ref()?.1)
     }
 
     /// A new connection, or none: nothing of the one before stays but the wait DevOps asked for.
@@ -76,6 +107,12 @@ pub struct Desk {
     turn: Mutex<()>,
     /// One search for older items at a time, beside the readings: it can take a minute.
     older_turn: Mutex<()>,
+    /// One item at a time, beside the readings: a click does not wait for one.
+    item_turn: Mutex<()>,
+    /// The item the page asked for last; an earlier one still waiting its turn is not read any more.
+    wanted: AtomicU32,
+    /// Held while a connection takes the place of another, so that nobody takes the one's token for the other.
+    change: Mutex<()>,
 }
 
 /// Why the page has nothing new, as the user can act on it.
@@ -116,6 +153,15 @@ pub struct DevOpsView {
     older: Older,
 }
 
+/// `GET /api/devops/items/{id}`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    read_at: Option<i64>,
+    problem: Option<ProblemView>,
+    item: Option<OpenedItem>,
+}
+
 /// Whether the items include those the user handed on that nobody has changed for half a year. DevOps takes long to
 /// find them, so the page asks for them apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -135,6 +181,15 @@ const NO_TOKEN: ProblemView = ProblemView {
 const STORE_REFUSED: ProblemView = ProblemView {
     kind: ProblemKind::Waiting,
     message: "Windows Credential Manager did not give Warden the token.",
+};
+
+const NO_PULL_REQUESTS: ProblemView = ProblemView {
+    kind: ProblemKind::Token,
+    message: "The token may not read pull requests. Make one with Code: Read as well.",
+};
+const ITEM_GONE: ProblemView = ProblemView {
+    kind: ProblemKind::Waiting,
+    message: "DevOps has no such item any more, or you do not have access to it.",
 };
 
 fn problem(refused: &Refused) -> ProblemView {
@@ -289,13 +344,135 @@ impl Desk {
 }
 
 const NOT_CONNECTED: &str = "Connect Warden to Azure DevOps in Settings first.";
+const NO_SUCH_ITEM: &str = "The DevOps page has no such item.";
+
+/// The item asked for last, as far as it is known.
+fn item_view(s: &State) -> ItemView {
+    let opened = s.opened.as_ref();
+    let (read_at, item) = opened.and_then(|o| o.item.clone()).unzip();
+    let waiting = item
+        .is_none()
+        .then(|| problem(&Refused::Busy { seconds: 0 }));
+    ItemView {
+        read_at,
+        problem: opened.and_then(|o| o.problem.clone()).or(waiting),
+        item,
+    }
+}
 
 impl App {
     /// The items as the page shows them, read first when the last reading is no longer fresh, or when the user asks
     /// for one (`now`). A reading that fails leaves the last items, and says why.
     pub fn devops(&self, now: bool) -> ApiResult<DevOpsView> {
+        if now && let Some(opened) = &mut self.devops.lock().opened {
+            opened.tried_at = None;
+        }
         // The user's own ask also reads the project's states again.
         self.read_devops(now, now)
+    }
+
+    /// One item of the list with its steps, pull requests and history, read when the last reading of it is no longer
+    /// fresh. A reading that fails leaves the last one, and says why.
+    pub fn devops_item(&self, id: u32) -> ApiResult<ItemView> {
+        let desk = &self.devops;
+        let (endpoint, tokens) = desk.source()?;
+        desk.wanted.store(id, Ordering::Relaxed);
+        let _item = desk
+            .item_turn
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if desk.wanted.load(Ordering::Relaxed) != id {
+            return Err(ApiError(409, "Another item was opened since.".into()));
+        }
+        let (at, types, me, connection, token) = {
+            let _change = desk.change.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(at) = self.devops_connection() else {
+                return Err(ApiError(409, NOT_CONNECTED.into()));
+            };
+            let mut s = desk.lock();
+            let types = s.types.as_ref().map(|(_, types)| types.clone());
+            let Some(types) = types.filter(|_| s.shows(id)) else {
+                return Err(ApiError(404, NO_SUCH_ITEM.into()));
+            };
+            if s.opened.as_ref().is_none_or(|o| o.id != id) {
+                s.opened = Some(Opened {
+                    id,
+                    item: None,
+                    tried_at: None,
+                    problem: None,
+                });
+            }
+            let now = now_ms();
+            let tried_at = s.opened.as_ref().and_then(|o| o.tried_at);
+            if fresh(tried_at, now, FRESH_MS) || now < s.not_before {
+                return Ok(item_view(&s));
+            }
+            let (me, connection) = (s.learned.me.clone(), s.connection);
+            drop(s);
+            (at, types, me, connection, tokens.get())
+        };
+        let (started, watched) = (Instant::now(), Watched::new(desk, endpoint));
+        let read = match token {
+            Ok(Some(token)) => devops::read_item(&watched, &at, &token, &types, me.as_deref(), id)
+                .map_err(|r| {
+                    let problem = match r {
+                        Refused::NotFound => ITEM_GONE,
+                        _ => problem(&r),
+                    };
+                    (problem, watched.reason(&r))
+                }),
+            Ok(None) => Err((NO_TOKEN, "there is no token".into())),
+            Err(why) => Err((STORE_REFUSED, why)),
+        };
+        if started.elapsed() > SLOW_ITEM {
+            let asked = watched.asked();
+            (self.log)(&format!(
+                "reading an item took {} requests and {} ms, the longest {} ms for {}",
+                asked.requests,
+                started.elapsed().as_millis(),
+                asked.slowest.0.as_millis(),
+                asked.slowest.1
+            ));
+        }
+        let mut s = desk.lock();
+        let now = now_ms();
+        let opened = match &mut s.opened {
+            // It is dropped when the connection changes.
+            Some(opened) if opened.id == id => opened,
+            _ => return Err(ApiError(409, NOT_CONNECTED.into())),
+        };
+        let mut told = None;
+        opened.tried_at = Some(now);
+        match read {
+            Ok(item) => {
+                opened.item = Some((now, item));
+                opened.problem = None;
+            }
+            Err((problem, why)) => {
+                // Once for each problem, not at every try.
+                if opened.problem.as_ref() != Some(&problem) {
+                    (self.log)(&format!("could not read an item from Azure DevOps: {why}"));
+                }
+                // What the user has to fix is said above the list too.
+                if problem.kind != ProblemKind::Waiting {
+                    told = Some(problem.clone());
+                }
+                opened.problem = Some(problem);
+            }
+        }
+        if s.connection != connection {
+            return Err(ApiError(409, NOT_CONNECTED.into()));
+        }
+        let changed = told.is_some() && s.problem != told;
+        if changed {
+            s.problem = told;
+        }
+        let view = item_view(&s);
+        drop(s);
+        if changed {
+            self.desk_changed();
+        }
+        Ok(view)
     }
 
     /// Looks for the older items, when it is time to: the page's next reading then has them. Meanwhile the readings go
@@ -378,7 +555,7 @@ impl App {
             return Err(ApiError(409, NOT_CONNECTED.into()));
         };
         let started = now_ms();
-        let (types, older) = {
+        let (types, older, mut learned) = {
             let s = desk.lock();
             if (fresh(s.tried_at, started, FRESH_MS) && !now) || started < s.not_before {
                 drop(s);
@@ -390,11 +567,11 @@ impl App {
                 .filter(|(at, _)| !types_too && fresh(Some(*at), started, TYPES_FRESH_MS))
                 .cloned();
             let older = s.older.as_ref().map(|(_, ids)| ids.clone());
-            (types, older.unwrap_or_default())
+            (types, older.unwrap_or_default(), s.learned.clone())
         };
         let watched = Watched::new(desk, endpoint);
         let read = match tokens.get() {
-            Ok(Some(token)) => read(&watched, &at, &token, types, &older)
+            Ok(Some(token)) => read(&watched, &at, &token, types, &older, &mut learned)
                 .map_err(|refused| (problem(&refused), watched.reason(&refused))),
             Ok(None) => Err((NO_TOKEN, "there is no token".into())),
             Err(why) => Err((STORE_REFUSED, why)),
@@ -404,10 +581,15 @@ impl App {
             let before = s.problem.take();
             let after = now_ms();
             s.tried_at = Some(after);
+            s.learned = learned;
             match read {
                 Ok((types, reading)) => {
+                    if reading.pulls_refused && before.as_ref() != Some(&NO_PULL_REQUESTS) {
+                        (self.log)("the Azure DevOps token may not read pull requests");
+                    }
+                    s.problem = reading.pulls_refused.then_some(NO_PULL_REQUESTS);
                     s.types = Some(types);
-                    s.reading = Some((after, reading));
+                    s.reading = Some((after, reading.items));
                 }
                 Err((problem, why)) => {
                     // Once for each problem, not at every try.
@@ -471,7 +653,8 @@ impl App {
             return Err(ApiError(409, busy.message.into()));
         }
         let (started, watched) = (Instant::now(), Watched::new(desk, endpoint));
-        let first = read(&watched, &at, token, None, &[]);
+        let mut learned = Learned::default();
+        let first = read(&watched, &at, token, None, &[], &mut learned);
         let (types, reading) = first.map_err(|refused| {
             (self.log)(&format!(
                 "could not connect to Azure DevOps: {}",
@@ -487,6 +670,7 @@ impl App {
             asked.slowest.0.as_millis(),
             asked.slowest.1
         ));
+        let change = desk.change.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(token) = &given {
             tokens.set(token).map_err(|why| self.store_refused(&why))?;
         }
@@ -498,9 +682,12 @@ impl App {
         let mut s = desk.lock();
         s.start_over();
         s.types = Some(types);
-        s.reading = Some((now, reading));
+        s.problem = reading.pulls_refused.then_some(NO_PULL_REQUESTS);
+        s.reading = Some((now, reading.items));
+        s.learned = learned;
         s.tried_at = Some(now);
         drop(s);
+        drop(change);
         self.desk_changed();
         Ok(())
     }
@@ -511,12 +698,14 @@ impl App {
         let (_, tokens) = desk.source()?;
         let _turn = desk.turn();
         let kept = tokens.get().map_err(|why| self.store_refused(&why))?;
+        let change = desk.change.lock().unwrap_or_else(PoisonError::into_inner);
         tokens.remove().map_err(|why| self.store_refused(&why))?;
         if let Err(e) = self.keep_devops(None) {
             self.put_back(tokens, kept.as_ref());
             return Err(e);
         }
         desk.lock().start_over();
+        drop(change);
         (self.log)("disconnected from Azure DevOps");
         self.desk_changed();
         Ok(())
@@ -541,19 +730,34 @@ impl App {
         )
     }
 
-    /// Opens one of the shown items in the user's browser, at an address Warden builds.
+    /// Opens one of the shown items, or a step of the opened one, in the user's browser, at an address Warden builds.
     pub fn open_work_item(&self, id: u32) -> ApiResult<()> {
         let shown = {
             let s = self.devops.lock();
-            s.reading
-                .as_ref()
-                .is_some_and(|(_, items)| items.iter().any(|i| i.id == id))
+            let step = |i: &OpenedItem| i.steps.iter().any(|step| step.id == id);
+            s.shows(id) || s.opened_item().is_some_and(step)
         };
         let url = self
             .devops_connection()
             .filter(|_| shown)
             .map(|at| at.item_url(id))
-            .ok_or_else(|| ApiError(404, "The DevOps page has no such item.".into()))?;
+            .ok_or_else(|| ApiError(404, NO_SUCH_ITEM.into()))?;
+        self.open_devops(&url)
+    }
+
+    /// Opens one of the opened item's pull requests.
+    pub fn open_pull_request(&self, id: u32) -> ApiResult<()> {
+        let url = {
+            let s = self.devops.lock();
+            let pulls = s.opened_item().map(|i| i.pull_requests.as_slice());
+            pulls
+                .unwrap_or_default()
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.url.clone())
+        };
+        let url =
+            url.ok_or_else(|| ApiError(404, "The open item has no such pull request.".into()))?;
         self.open_devops(&url)
     }
 
@@ -583,11 +787,12 @@ fn read(
     token: &Secret,
     types: Option<(i64, Types)>,
     older: &[u32],
-) -> Result<((i64, Types), Vec<WorkItem>), Refused> {
+    learned: &mut Learned,
+) -> Result<((i64, Types), Reading), Refused> {
     let types = match types {
         Some(types) => types,
         None => (now_ms(), devops::read_types(endpoint, at, token)?),
     };
-    let reading = devops::read_items(endpoint, at, token, &types.1, older)?;
+    let reading = devops::read_items(endpoint, at, token, &types.1, older, learned)?;
     Ok((types, reading))
 }

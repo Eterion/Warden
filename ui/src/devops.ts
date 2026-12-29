@@ -5,7 +5,7 @@
 
 import { useIntervalFn } from '@vueuse/core';
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
-import { ApiError, api, type DevOps } from './api';
+import { ApiError, api, type DevOps, type DevOpsItem } from './api';
 import { store } from './store';
 
 const EVERY_MS = 2 * 60_000;
@@ -94,4 +94,40 @@ export function useDevOps(): DevOpsFeed {
     { immediate: true },
   );
   return { data, error, reading, readNow: () => read(api.readDevOps) };
+}
+
+export interface ItemFeed {
+  /** The open item as last read; null until it is. */
+  view: Ref<DevOpsItem | null>;
+  /** Why Warden itself could not answer. */
+  error: Ref<string | null>;
+}
+
+/** The item open beside the list: read when it is opened, and again with every reading of the list. */
+export function useOpenItem(id: Ref<number | null>, list: DevOpsFeed): ItemFeed {
+  const view = shallowRef<DevOpsItem | null>(null);
+  const error = ref<string | null>(null);
+  let latest = 0;
+  onScopeDispose(() => latest++);
+  watch(
+    [id, list.data],
+    async ([open, data], [before]) => {
+      const mine = ++latest;
+      if (open !== before || !data) {
+        view.value = null;
+        error.value = null;
+      }
+      if (open === null || !data?.readAt) return;
+      try {
+        const read = await api.devOpsItem(open);
+        if (mine !== latest) return;
+        view.value = read;
+        error.value = null;
+      } catch (e) {
+        if (mine === latest) error.value = e instanceof ApiError ? e.message : 'Warden could not be reached.';
+      }
+    },
+    { immediate: true },
+  );
+  return { view, error };
 }

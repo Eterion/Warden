@@ -1,11 +1,11 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DevOps, DevOpsSummary, State } from '../api';
+import type { DevOps, DevOpsItem, DevOpsSummary, OpenedItem, State } from '../api';
 import { connectionMade } from '../devops';
 import { go } from '../route';
 import { apply, store } from '../store';
 import { NOW, state } from '../test/state';
-import { workItem } from '../test/work';
+import { event, openedItem, pull, step, workItem } from '../test/work';
 import DevOpsPage from './DevOpsPage.vue';
 
 const DAY = 24 * 60 * 60_000;
@@ -20,8 +20,32 @@ const items = [
 ];
 const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, older: 'ready', ...over });
 
-/** A server with these items; any other request answers the state. */
-function server(answer: () => DevOps | { status: number; error: string }) {
+const WAITS = { kind: 'waiting' as const, message: 'DevOps took too long to answer.' };
+
+/** An item opened: a plan and a fix that are done, a test under way. */
+const opened = (id: number, over: Partial<OpenedItem> = {}): DevOpsItem => ({
+  readAt: NOW,
+  problem: null,
+  item: openedItem({
+    id,
+    title: items.find((i) => i.id === id && id === 11)?.title ?? `Item ${id}`,
+    stage: 'test',
+    state: 'Ready for test',
+    assignee: 'Tess Lund',
+    mine: false,
+    steps: [
+      step({ id: 20, name: 'Analysis', stage: 'plan', progress: 'done' }),
+      step({ id: 21, name: 'Fix', progress: 'done' }),
+      step({ id: 22, name: 'Test', stage: 'test', mine: false }),
+    ],
+    pullRequests: [pull({ id: 702, state: 'draft' }), pull({ id: 701 }), pull({ id: 700, state: 'merged' })],
+    activity: [event({ state: 'Ready for test', handedTo: { name: 'Tess Lund', mine: false } })],
+    ...over,
+  }),
+});
+
+/** A server with these items, each opened as `open` says; any other request answers the state. */
+function server(answer: () => DevOps | { status: number; error: string }, open: Partial<OpenedItem> = {}) {
   const calls: { method: string; path: string; body: unknown }[] = [];
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     calls.push({
@@ -29,7 +53,8 @@ function server(answer: () => DevOps | { status: number; error: string }) {
       path,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
     });
-    const a = path.endsWith('/open') ? store.state! : answer();
+    const id = /items\/(\d+)$/.exec(path)?.[1];
+    const a = id ? opened(Number(id), open) : path.endsWith('/open') ? store.state! : answer();
     return new Response(JSON.stringify(a), { status: 'error' in a ? (a as { status: number }).status : 200 });
   });
   return calls;
@@ -130,19 +155,120 @@ describe('DevOpsPage', () => {
     expect(document.activeElement).toBe(p.get('[data-find]').element);
   });
 
-  it('opens an item in the browser from the desktop app only', async () => {
+  it('opens an item beside the list at its own address, with its steps, pull requests and activity', async () => {
     const calls = server(() => view());
     start();
     const p = await page();
-    await p.get('[data-item="11"]').trigger('click');
+    const row = p.get('[data-item="11"]');
+    expect(row.attributes('href')).toBe('#/devops/11');
+    go('devops/11');
     await flushPromises();
-    expect(calls.at(-1)).toEqual({ method: 'POST', path: '/api/devops/open', body: { item: 11 } });
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', path: '/api/devops/items/11' });
+    expect(row.attributes('aria-current')).toBe('true');
+    const panel = p.get('[data-panel]');
+    expect(panel.get('h2').text()).toBe('Opening hours');
+    expect(panel.get('[data-who]').text()).toContain('Tess Lund');
+    expect(panel.findAll('[data-stage] [data-step]').map((s) => s.attributes('data-step'))).toEqual(['20', '21', '22']);
+    expect(panel.get('[data-step="21"]').text()).toContain('Done: Fix');
+    expect(panel.findAll('[data-pull]').map((x) => x.text())).toEqual([
+      expect.stringContaining('Draft'),
+      expect.stringContaining('In review'),
+      expect.stringContaining('Merged'),
+    ]);
+    expect(panel.get('[data-activity]').text()).toContain('Ready for test, handed to Tess Lund');
+    // The same item under another list.
+    go('devops/quiet/11');
+    await flushPromises();
+    expect(p.get('nav[aria-label=Lists] [aria-current=page]').text()).toContain('Gone quiet');
+    expect(p.get('[data-panel] h2').text()).toBe('Opening hours');
+  });
+
+  it('opens the item, a step and a pull request in the browser from the desktop app only', async () => {
+    const calls = server(() => view());
+    start();
+    go('devops/11');
+    const p = await page();
+    const opened = async (what: string) => {
+      await p.get(what).trigger('click');
+      await flushPromises();
+      return calls.at(-1);
+    };
+    const sent = (body: object) => ({ method: 'POST', path: '/api/devops/open', body });
+    expect(await opened('[data-open-item]')).toEqual(sent({ item: 11 }));
+    expect(await opened('[data-step="21"]')).toEqual(sent({ item: 21 }));
+    expect(await opened('[data-pull="701"]')).toEqual(sent({ pullRequest: 701 }));
     start({}, { desktop: null });
     await flushPromises();
-    const before = calls.length;
-    await p.get('[data-item="11"]').trigger('click');
+    expect(p.find('[data-open-item]').exists()).toBe(false);
+    expect(p.findAll('[data-panel] button')).toHaveLength(1);
+  });
+
+  it('closes the item with Escape or its button, focus back on its row', async () => {
+    server(() => view());
+    start();
+    go('devops/release/13');
+    const p = await page();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await flushPromises();
-    expect(calls).toHaveLength(before);
+    expect(location.hash).toBe('#/devops/release');
+    expect(p.find('[data-panel]').exists()).toBe(false);
+    expect(document.activeElement).toBe(p.get('[data-item="13"]').element);
+    go('devops/release/13');
+    await flushPromises();
+    await p.get('[data-close]').trigger('click');
+    await flushPromises();
+    expect(p.find('[data-panel]').exists()).toBe(false);
+  });
+
+  it('shows what the list knows until the item is read, and drops an answer for another item', async () => {
+    const waiting: Record<string, (r: Response) => void> = {};
+    vi.stubGlobal('fetch', (path: string) =>
+      path.startsWith('/api/devops/items/')
+        ? new Promise<Response>((r) => (waiting[path] = r))
+        : Promise.resolve(new Response(JSON.stringify(view()))),
+    );
+    start();
+    go('devops/10');
+    const p = await page();
+    expect(p.get('[data-panel] h2').text()).toBe('The bill is wrong');
+    expect(p.get('[data-reading]').text()).toContain('Reading its steps');
+    go('devops/11');
+    await flushPromises();
+    waiting['/api/devops/items/10']!(new Response(JSON.stringify(opened(10))));
+    await flushPromises();
+    expect(p.get('[data-panel] h2').text()).toBe('Opening hours');
+    expect(p.find('[data-reading]').exists()).toBe(true);
+    waiting['/api/devops/items/11']!(new Response(JSON.stringify({ ...opened(11), item: null, problem: WAITS })));
+    await flushPromises();
+    expect(p.get('[data-item-problem]').text()).toBe(WAITS.message);
+    expect(p.get('[data-reading]').text()).toBe('Not read yet.');
+  });
+
+  it('keeps the item open when it leaves the list, and says when it has no tasks', async () => {
+    let answer = view();
+    const calls = server(() => answer, { steps: [], pullRequestsRefused: true, pullRequests: [] });
+    start();
+    go('devops/10');
+    const p = await page();
+    expect(p.get('[data-no-steps]').text()).toBe('It has no tasks in DevOps.');
+    expect(p.get('[data-side]').text()).toContain('The token may not read pull requests.');
+    answer = view({ items: [], readAt: NOW + 1 });
+    await p.get('[data-devops-read]').trigger('click');
+    await flushPromises();
+    expect(shown(p)).toEqual([]);
+    expect(p.get('[data-panel] h2').text()).toBe('Item 10');
+    // Read again with the list.
+    expect(calls.filter((c) => c.path === '/api/devops/items/10')).toHaveLength(2);
+  });
+
+  it("keeps a closed item while the user's pull request waits", async () => {
+    const closed = workItem({ id: 16, title: 'The login page', state: 'Closed', stage: 'release', pullsWaiting: 2 });
+    server(() => view({ items: [closed] }));
+    start();
+    go('devops/release/16');
+    const p = await page();
+    expect(p.get('[data-item="16"]').text()).toContain('2 pull requests wait');
+    expect(p.get('[data-who]').text()).toContain('It is closed, but 2 pull requests wait.');
   });
 
   it('reads every two minutes while the window shows, at once when asked or back, and never while away', async () => {

@@ -136,6 +136,11 @@
   --color-stage-build-fill: light-dark(#c3d9fb, #24457c);
   --color-stage-test-fill: light-dark(#b4e3ea, #0f5263);
   --color-stage-release-fill: light-dark(#bfe5cd, #22513a);
+  /* A pull request: open in blue, merged in green, a draft grey. Its icon and the text of its tag, and the tag's fill. */
+  --color-state-open: light-dark(#1b55b8, #9cc2ff);
+  --color-state-open-soft: light-dark(rgba(47, 111, 220, 0.11), rgba(110, 162, 255, 0.16));
+  --color-state-done: light-dark(#1a6a3b, #7fd6a1);
+  --color-state-done-soft: light-dark(rgba(26, 143, 74, 0.14), rgba(62, 207, 122, 0.16));
   /* The kinds of work items: an icon in Azure DevOps' own colours. */
   --color-kind-bug: light-dark(#cc293d, #ff7b88);
   --color-kind-feature: light-dark(#71338d, #d3a0ec);
@@ -529,8 +534,8 @@ body {
   container: work-list / inline-size;
 }
 @utility grid-cols-work {
-  /* What it is, its state, who has it, for how long. In a narrow list the mark stands alone for who. */
-  grid-template-columns: minmax(0, 1fr) 132px 20px 52px;
+  /* What it is, its state (in a narrow list its stage's word), who has it, for how long. */
+  grid-template-columns: minmax(0, 1fr) 72px 100px 52px;
   @container work-list (min-width: 700px) {
     grid-template-columns: minmax(0, 1fr) 172px 132px 56px;
   }
@@ -538,8 +543,8 @@ body {
     grid-template-columns: minmax(0, 1fr) 196px 184px 64px;
   }
 }
-@utility work-who {
-  /* The name stays for screen readers and in the row's tooltip. */
+@utility work-state {
+  /* The state, and the number, stay for screen readers and in the row's tooltip. */
   @container work-list (max-width: 699.9px) {
     position: absolute;
     overflow: hidden;
@@ -547,6 +552,71 @@ body {
     height: 1px;
     clip-path: inset(50%);
   }
+}
+@utility work-stage {
+  display: none;
+  @container work-list (max-width: 699.9px) {
+    display: block;
+  }
+}
+@utility work-number {
+  @container work-list (max-width: 699.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+@utility work-split {
+  /* The list beside an open item, within what both need; in a page too narrow for the two the item takes its place. */
+  display: flex;
+  flex: none;
+  width: clamp(480px, 39%, 100% - 472px);
+  @container work-page (max-width: 951.9px) {
+    display: none;
+  }
+}
+@utility work-piece {
+  container: work-piece / inline-size;
+}
+@utility grid-cols-work-piece {
+  /* The open item: what it is and its steps, then its state, pull requests and activity in a column of their own once
+     there is room; below them in a narrow panel. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  @container work-piece (min-width: 760px) {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: none;
+  }
+}
+@utility work-side {
+  border-top: 1px solid var(--color-divider);
+  @container work-piece (min-width: 760px) {
+    border-top: 0;
+    border-left: 1px solid var(--color-divider);
+  }
+}
+@utility grid-cols-work-steps {
+  /* Its steps' columns, as wide as what is in them: mark, name, number, who. */
+  grid-template-columns: 36px minmax(0, 1fr) repeat(2, auto);
+}
+@utility work-cell {
+  padding-left: 12px;
+  white-space: nowrap;
+}
+@utility work-extra {
+  /* A step's number, in a narrow panel: its tooltip says it. */
+  @container work-piece (max-width: 519.9px) {
+    display: none;
+  }
+}
+@utility grid-cols-work-facts {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+@utility grid-cols-work-log {
+  /* When and what. */
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 @utility work-tasks {
   @container work-list (max-width: 699.9px) {

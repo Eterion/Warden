@@ -9,13 +9,16 @@ use crate::policy::{ALLOWED_OUTBOUND_HOSTS, https_host};
 use crate::secret::Secret;
 use crate::time::parse_rfc3339_ms;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use zeroize::Zeroizing;
+
+mod item;
+pub use item::*;
 
 pub const DEVOPS_HOST: &str = "dev.azure.com";
 
@@ -103,6 +106,16 @@ impl Connection {
         &self.project
     }
 
+    /// A pull request's own page.
+    fn pull_request_url(&self, project: &str, repository: &str, id: u32) -> String {
+        format!(
+            "https://{DEVOPS_HOST}/{}/{}/_git/{}/pullrequest/{id}",
+            self.organization,
+            in_a_path(project),
+            in_a_path(repository)
+        )
+    }
+
     /// A work item's own page.
     pub fn item_url(&self, id: u32) -> String {
         format!(
@@ -134,7 +147,7 @@ fn in_a_path(segment: &str) -> String {
     out
 }
 
-/// Everything Warden can ask Azure DevOps. Each only reads: the two sent as a `POST` carry a question too long for an
+/// Everything Warden can ask Azure DevOps. Each only reads: those sent as a `POST` carry a question too long for an
 /// address (`the_only_requests_read`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -148,6 +161,20 @@ pub enum Request {
     OldQuery { wiql: String },
     /// Items' fields, by id.
     Items { ids: Vec<u32> },
+    /// Items by id with all their fields and links.
+    Linked { ids: Vec<u32> },
+    /// What changed in an item, oldest first, after the first `skip` changes.
+    Updates { id: u32, skip: usize },
+    /// One pull request, in the project with this id.
+    PullRequest { project: String, id: u32 },
+    /// The project's open pull requests by one person, by their id.
+    PullRequests { creator: String },
+    /// Which items a pull request is linked to, in the project and the repository with these ids.
+    ItemsOf {
+        project: String,
+        repository: String,
+        id: u32,
+    },
 }
 
 /// The fields a reading asks for.
@@ -172,7 +199,12 @@ impl Request {
                 | Request::Categories
                 | Request::Query { .. }
                 | Request::OldQuery { .. }
-                | Request::Items { .. } => {}
+                | Request::Items { .. }
+                | Request::Linked { .. }
+                | Request::Updates { .. }
+                | Request::PullRequest { .. }
+                | Request::PullRequests { .. }
+                | Request::ItemsOf { .. } => {}
             }
         }
         let all = vec![
@@ -185,6 +217,20 @@ impl Request {
                 wiql: "SELECT [System.Id] FROM WorkItems".into(),
             },
             Request::Items { ids: vec![1] },
+            Request::Linked { ids: vec![1] },
+            Request::Updates { id: 1, skip: 0 },
+            Request::PullRequest {
+                project: "00000000-0000-0000-0000-000000000001".into(),
+                id: 1,
+            },
+            Request::PullRequests {
+                creator: "00000000-0000-0000-0000-000000000002".into(),
+            },
+            Request::ItemsOf {
+                project: "00000000-0000-0000-0000-000000000001".into(),
+                repository: "00000000-0000-0000-0000-000000000003".into(),
+                id: 1,
+            },
         ];
         all.iter().for_each(listed);
         all
@@ -192,8 +238,16 @@ impl Request {
 
     pub fn method(&self) -> &'static str {
         match self {
-            Request::Types | Request::Categories => "GET",
-            Request::Query { .. } | Request::OldQuery { .. } | Request::Items { .. } => "POST",
+            Request::Types
+            | Request::Categories
+            | Request::Updates { .. }
+            | Request::PullRequest { .. }
+            | Request::PullRequests { .. }
+            | Request::ItemsOf { .. } => "GET",
+            Request::Query { .. }
+            | Request::OldQuery { .. }
+            | Request::Items { .. }
+            | Request::Linked { .. } => "POST",
         }
     }
 
@@ -205,6 +259,11 @@ impl Request {
             Request::Query { .. } => "the user's items",
             Request::OldQuery { .. } => "the older items",
             Request::Items { .. } => "the items' fields",
+            Request::Linked { .. } => "an item and its links",
+            Request::Updates { .. } => "an item's history",
+            Request::PullRequest { .. } => "a pull request",
+            Request::PullRequests { .. } => "the user's pull requests",
+            Request::ItemsOf { .. } => "a pull request's items",
         }
     }
 
@@ -227,21 +286,65 @@ impl Request {
                 format!("{project}/_apis/wit/wiql?api-version=7.1")
             }
             // Of the organisation: an item's parent can be in another project.
-            Request::Items { .. } => {
+            Request::Items { .. } | Request::Linked { .. } => {
                 format!("{organization}/_apis/wit/workitemsbatch?api-version=7.1")
             }
+            Request::Updates { id, .. } => {
+                format!("{project}/_apis/wit/workItems/{id}/updates?api-version=7.1")
+            }
+            Request::PullRequest { project, id } => format!(
+                "{organization}/{}/_apis/git/pullrequests/{id}?api-version=7.1",
+                in_a_path(project)
+            ),
+            Request::PullRequests { .. } => {
+                format!("{project}/_apis/git/pullrequests?api-version=7.1")
+            }
+            Request::ItemsOf {
+                project,
+                repository,
+                id,
+            } => format!(
+                "{organization}/{}/_apis/git/repositories/{}/pullRequests/{id}/workitems?api-version=7.1",
+                in_a_path(project),
+                in_a_path(repository)
+            ),
+        }
+    }
+
+    /// What the address asks for beside its version, for the HTTP client to encode.
+    fn query(&self) -> Vec<(&'static str, String)> {
+        match self {
+            Request::Updates { skip, .. } => {
+                vec![("$top", UPDATES.to_string()), ("$skip", skip.to_string())]
+            }
+            Request::PullRequests { creator } => vec![
+                ("searchCriteria.creatorId", creator.clone()),
+                ("searchCriteria.status", "active".into()),
+                ("$top", "100".into()),
+            ],
+            _ => Vec::new(),
         }
     }
 
     pub fn body(&self) -> Option<Vec<u8>> {
         let body = match self {
-            Request::Types | Request::Categories => return None,
+            Request::Types
+            | Request::Categories
+            | Request::Updates { .. }
+            | Request::PullRequest { .. }
+            | Request::PullRequests { .. }
+            | Request::ItemsOf { .. } => return None,
             Request::Query { wiql } | Request::OldQuery { wiql } => {
                 serde_json::json!({ "query": wiql })
             }
             Request::Items { ids } => serde_json::json!({
                 "ids": ids,
                 "fields": FIELDS,
+                "errorPolicy": "omit",
+            }),
+            Request::Linked { ids } => serde_json::json!({
+                "ids": ids,
+                "$expand": "Relations",
                 "errorPolicy": "omit",
             }),
         };
@@ -353,6 +456,7 @@ impl DevOpsEndpoint for AzureDevOps {
                 .config()
                 .timeout_global(Some(request.patience()))
                 .build()
+                .query_pairs(request.query())
                 .header("Authorization", auth.as_str())
                 .header("Accept", "application/json")
                 .header("X-TFS-FedAuthRedirect", "Suppress")
@@ -652,6 +756,14 @@ pub fn stage(state: &str, category: Option<Category>) -> Stage {
     }
 }
 
+/// An item's stage; a closed one is past its test, whatever its state is called.
+fn stage_of(raw: &Raw, types: &Types) -> Stage {
+    match types.category(&raw.type_name, &raw.state) {
+        Some(Category::Completed) => Stage::Release,
+        category => stage(&raw.state, category),
+    }
+}
+
 /// What kind of work an item is, for its icon and colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -699,8 +811,28 @@ pub struct WorkItem {
     pub since: Option<i64>,
     /// When anything in it last changed (ms).
     pub changed_at: Option<i64>,
-    /// How many of the user's own open tasks it holds; they have no row of their own.
+    /// How many of the user's own tasks in it are still to do, a resolved one not among them; none has a row of its own.
     pub tasks: usize,
+    /// How many of the user's pull requests still wait on this closed item, which is here only for them; 0 for an open
+    /// one.
+    pub pulls_waiting: usize,
+}
+
+/// What earlier readings learned, so that not every one has to ask for it again.
+#[derive(Debug, Clone, Default)]
+pub struct Learned {
+    /// The user's id in DevOps, as an item assigned to them gives it.
+    pub me: Option<String>,
+    /// The items each of their open pull requests is linked to, the one asked for longest ago first.
+    links: VecDeque<(u32, Vec<u32>)>,
+}
+
+/// The user's items, and what could not be read beside them.
+#[derive(Debug, Clone, Default)]
+pub struct Reading {
+    pub items: Vec<WorkItem>,
+    /// The token may not read pull requests, so a closed item one of them waits on is missing.
+    pub pulls_refused: bool,
 }
 
 /// One item as DevOps gives it.
@@ -710,10 +842,59 @@ struct Raw {
     title: String,
     state: String,
     assignee: Option<String>,
+    assignee_id: Option<String>,
     parent: Option<u32>,
     project: String,
     since: Option<i64>,
     changed_at: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    #[serde(rename = "displayName", default)]
+    name: String,
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Fields {
+    #[serde(rename = "System.WorkItemType")]
+    type_name: String,
+    #[serde(rename = "System.State")]
+    state: String,
+    #[serde(rename = "System.Title", default)]
+    title: String,
+    #[serde(rename = "System.AssignedTo")]
+    assignee: Option<Person>,
+    #[serde(rename = "System.TeamProject", default)]
+    project: String,
+    #[serde(rename = "System.Parent")]
+    parent: Option<u32>,
+    #[serde(rename = "System.ChangedDate")]
+    changed: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Common.StateChangeDate")]
+    since: Option<String>,
+    #[serde(rename = "Microsoft.VSTS.Common.Activity")]
+    activity: Option<String>,
+}
+
+impl Raw {
+    fn new(id: u32, fields: Fields) -> Raw {
+        let when = |s: Option<String>| s.as_deref().and_then(parse_rfc3339_ms);
+        let (name, assignee_id) = fields.assignee.map(|p| (short(&p.name), p.id)).unzip();
+        Raw {
+            id,
+            type_name: short(&fields.type_name),
+            title: short(&fields.title),
+            state: short(&fields.state),
+            assignee: name.filter(|n| !n.is_empty()),
+            assignee_id: assignee_id.flatten(),
+            parent: fields.parent,
+            project: fields.project,
+            since: when(fields.since),
+            changed_at: when(fields.changed),
+        }
+    }
 }
 
 /// The query for the user's items: `who` is whom they belong to. Open ones of this project only, so no
@@ -790,15 +971,95 @@ pub fn read_older(
     ids(endpoint, at, token, &Request::OldQuery { wiql })
 }
 
-/// Reads the user's open items, all of them, changed last first: two queries, then the items' fields and those of the
-/// parents of their tasks. `older` is what [`read_older`] found; the ones closed since are left out.
+/// Pull requests whose links are asked for in one reading: the new ones, and again those asked for longest ago.
+const NEW_LINKS: usize = 25;
+const LINKS_AGAIN: usize = 3;
+
+/// The user's open pull requests by the item they are linked to. DevOps gives the links of one at a time, so `links`
+/// keeps them between readings.
+fn pulls_by_item(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    me: &str,
+    links: &mut VecDeque<(u32, Vec<u32>)>,
+) -> Result<HashMap<u32, HashSet<u32>>, Refused> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    struct Repository {
+        id: String,
+        project: Id,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Pull {
+        pull_request_id: u32,
+        repository: Repository,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        // A number as text.
+        id: String,
+    }
+    let request = Request::PullRequests { creator: me.into() };
+    let pulls: List<Pull> =
+        serde_json::from_str(&ask(endpoint, at, &request, token)?).map_err(|_| unexpected())?;
+    let pulls: HashMap<u32, Repository> = pulls
+        .value
+        .into_iter()
+        .filter(|p| is_guid(&p.repository.id) && is_guid(&p.repository.project.id))
+        .map(|p| (p.pull_request_id, p.repository))
+        .collect();
+    links.retain(|(id, _)| pulls.contains_key(id));
+    let again: Vec<u32> = links.iter().take(LINKS_AGAIN).map(|(id, _)| *id).collect();
+    let mut new: Vec<u32> = pulls
+        .keys()
+        .filter(|id| !links.iter().any(|(known, _)| known == *id))
+        .copied()
+        .collect();
+    new.sort_unstable_by_key(|id| std::cmp::Reverse(*id));
+    new.truncate(NEW_LINKS);
+    for id in new.into_iter().chain(again) {
+        let repository = &pulls[&id];
+        let request = Request::ItemsOf {
+            project: repository.project.id.clone(),
+            repository: repository.id.clone(),
+            id,
+        };
+        let items: List<Item> = match ask(endpoint, at, &request, token) {
+            Ok(body) => serde_json::from_str(&body).map_err(|_| unexpected())?,
+            // Gone since the list of them was read.
+            Err(Refused::NotFound) => List { value: Vec::new() },
+            Err(refused) => return Err(refused),
+        };
+        let items = items.value.iter().filter_map(|i| i.id.parse().ok());
+        links.retain(|(known, _)| *known != id);
+        links.push_back((id, items.collect()));
+    }
+    let mut out: HashMap<u32, HashSet<u32>> = HashMap::new();
+    for (pull, items) in links {
+        for item in items {
+            out.entry(*item).or_default().insert(*pull);
+        }
+    }
+    Ok(out)
+}
+
+/// Reads the user's open items, all of them, changed last first: two queries, the items' fields, the user's open pull
+/// requests and what those not in `learned` are linked to, then the fields of the parents of the user's tasks and of the
+/// closed items a pull request still waits on, which come last. `older` is what [`read_older`] found; the ones closed
+/// since are left out.
 pub fn read_items(
     endpoint: &dyn DevOpsEndpoint,
     at: &Connection,
     token: &Secret,
     types: &Types,
     older: &[u32],
-) -> Result<Vec<WorkItem>, Refused> {
+    learned: &mut Learned,
+) -> Result<Reading, Refused> {
     let find = |who: &str| {
         let wiql = query(who, types);
         ids(endpoint, at, token, &Request::Query { wiql })
@@ -822,22 +1083,66 @@ pub fn read_items(
         .iter()
         .find_map(|id| all.get(id))
         .map(|raw| raw.project.clone());
-    let mut parents: Vec<u32> = own
+    let found = mine
+        .iter()
+        .find_map(|id| all.get(id)?.assignee_id.clone())
+        .filter(|id| is_guid(id));
+    learned.me = found.or(learned.me.take());
+    let me = learned.me.clone();
+    let mut pulls_refused = false;
+    let mut waiting = match &me {
+        None => HashMap::new(),
+        Some(me) => match pulls_by_item(endpoint, at, token, me, &mut learned.links) {
+            Ok(found) => found,
+            // The items could be read, so it is what the token may do: they are worth showing without this.
+            Err(Refused::Token | Refused::Forbidden) => {
+                pulls_refused = true;
+                HashMap::new()
+            }
+            // A project without repositories.
+            Err(Refused::NotFound) => HashMap::new(),
+            Err(refused) => return Err(refused),
+        },
+    };
+    waiting.retain(|id, _| !all.contains_key(id));
+    let mut wanted: Vec<u32> = own
         .iter()
         .filter_map(|id| all.get(id))
         .filter(|raw| types.is_task(&raw.type_name))
         .filter_map(|raw| raw.parent)
         .filter(|p| !all.contains_key(p))
+        .chain(waiting.keys().copied())
         .collect();
-    parents.sort_unstable();
-    parents.dedup();
-    for raw in fetch(endpoint, at, token, &parents)? {
+    wanted.sort_unstable();
+    wanted.dedup();
+    let done = |raw: &Raw| types.category(&raw.type_name, &raw.state) == Some(Category::Completed);
+    let mut closed: HashMap<u32, Raw> = HashMap::new();
+    for raw in fetch(endpoint, at, token, &wanted)? {
         // Another project's states can mean something else: only a parent known to be open takes the task's row, so a
         // task is never hidden under one that is closed.
         let known = Some(&raw.project) == project.as_ref()
             && types.category(&raw.type_name, &raw.state).is_some();
         if known && open(&raw) {
             all.insert(raw.id, raw);
+        } else if known && done(&raw) {
+            closed.insert(raw.id, raw);
+        }
+    }
+    // A closed task's pull request waits on the item it belongs to.
+    let task_of = |raw: &Raw| raw.parent.filter(|_| types.is_task(&raw.type_name));
+    let mut above: Vec<u32> = closed
+        .values()
+        .filter(|raw| waiting.contains_key(&raw.id))
+        .filter_map(task_of)
+        .filter(|p| !all.contains_key(p) && !closed.contains_key(p))
+        .collect();
+    above.sort_unstable();
+    above.dedup();
+    if !above.is_empty() {
+        for raw in fetch(endpoint, at, token, &above)? {
+            if Some(&raw.project) == project.as_ref() && done(&raw) {
+                closed.insert(raw.id, raw);
+            }
         }
     }
     // A task shows as the item it belongs to, if that one is open; a task inside a task goes all the way up.
@@ -864,17 +1169,38 @@ pub fn read_items(
         if listed.insert(row) {
             order.push(row);
         }
-        if row != id {
+        // One that is resolved waits for nobody, and its step shows as done.
+        let resolved = all.get(&id).is_some_and(|raw| {
+            types.category(&raw.type_name, &raw.state) == Some(Category::Resolved)
+        });
+        if row != id && !resolved {
             *tasks.entry(row).or_default() += 1;
         }
     }
-    Ok(order
+    let mut waits: HashMap<u32, HashSet<u32>> = HashMap::new();
+    for (id, pulls) in waiting {
+        let up = closed.get(&id).and_then(task_of);
+        let row = up
+            .filter(|p| listed.contains(p) || closed.contains_key(p))
+            .unwrap_or(id);
+        waits.entry(row).or_default().extend(pulls);
+    }
+    closed.retain(|id, _| waits.contains_key(id));
+    let mut closed: Vec<Raw> = closed.into_values().collect();
+    closed.sort_by_key(|raw| std::cmp::Reverse((raw.changed_at, raw.id)));
+    let items = order
         .into_iter()
         .filter_map(|id| all.remove(&id))
-        .map(|raw| WorkItem {
+        .map(|raw| (raw, 0))
+        .chain(closed.into_iter().map(|raw| {
+            let pulls = waits.get(&raw.id).map_or(0, HashSet::len);
+            (raw, pulls)
+        }))
+        .map(|(raw, pulls_waiting)| WorkItem {
             kind: kind_of(&raw.type_name, types),
-            stage: stage(&raw.state, types.category(&raw.type_name, &raw.state)),
-            mine: mine.contains(&raw.id),
+            stage: stage_of(&raw, types),
+            mine: mine.contains(&raw.id) || (me.is_some() && raw.assignee_id == me),
+            pulls_waiting,
             tasks: tasks.get(&raw.id).copied().unwrap_or(0),
             since: raw.since,
             changed_at: raw.changed_at,
@@ -884,7 +1210,11 @@ pub fn read_items(
             state: raw.state,
             assignee: raw.assignee,
         })
-        .collect())
+        .collect();
+    Ok(Reading {
+        items,
+        pulls_refused,
+    })
 }
 
 /// The items with these ids, in no order; one that is gone, or that the user may not see, is left out.
@@ -895,57 +1225,21 @@ fn fetch(
     ids: &[u32],
 ) -> Result<Vec<Raw>, Refused> {
     #[derive(Deserialize)]
-    struct Person {
-        #[serde(rename = "displayName")]
-        name: String,
-    }
-    #[derive(Deserialize)]
-    struct Fields {
-        #[serde(rename = "System.WorkItemType")]
-        type_name: String,
-        #[serde(rename = "System.State")]
-        state: String,
-        #[serde(rename = "System.Title", default)]
-        title: String,
-        #[serde(rename = "System.AssignedTo")]
-        assignee: Option<Person>,
-        #[serde(rename = "System.TeamProject", default)]
-        project: String,
-        #[serde(rename = "System.Parent")]
-        parent: Option<u32>,
-        #[serde(rename = "System.ChangedDate")]
-        changed: Option<String>,
-        #[serde(rename = "Microsoft.VSTS.Common.StateChangeDate")]
-        since: Option<String>,
-    }
-    #[derive(Deserialize)]
     struct Item {
         id: u32,
         fields: Fields,
     }
-    let when = |s: Option<String>| s.as_deref().and_then(parse_rfc3339_ms);
     let mut out = Vec::with_capacity(ids.len());
     for ids in ids.chunks(BATCH) {
         let request = Request::Items { ids: ids.to_vec() };
         let list: List<Option<Item>> =
             serde_json::from_str(&ask(endpoint, at, &request, token)?).map_err(|_| unexpected())?;
-        out.extend(list.value.into_iter().flatten().map(|item| {
-            Raw {
-                id: item.id,
-                type_name: short(&item.fields.type_name),
-                title: short(&item.fields.title),
-                state: short(&item.fields.state),
-                assignee: item
-                    .fields
-                    .assignee
-                    .map(|p| short(&p.name))
-                    .filter(|n| !n.is_empty()),
-                parent: item.fields.parent,
-                project: item.fields.project,
-                since: when(item.fields.since),
-                changed_at: when(item.fields.changed),
-            }
-        }));
+        out.extend(
+            list.value
+                .into_iter()
+                .flatten()
+                .map(|item| Raw::new(item.id, item.fields)),
+        );
     }
     Ok(out)
 }
@@ -1295,6 +1589,7 @@ mod tests {
                     ]},
                     { "name": "Task", "states": [
                         { "name": "Active", "category": "InProgress" },
+                        { "name": "Resolved", "category": "Resolved" },
                         { "name": "Done", "category": "Completed" },
                         { "name": "Closed", "category": "Completed" },
                     ]},
@@ -1326,6 +1621,8 @@ mod tests {
                         .collect();
                     serde_json::json!({ "value": found })
                 }
+                // Its own tests are in `item`.
+                _ => serde_json::json!({ "value": [] }),
             }
             .to_string())
         }
@@ -1342,7 +1639,9 @@ mod tests {
     fn read(fake: &Fake) -> Vec<WorkItem> {
         let token = Secret::from("t".to_owned());
         let types = read_types(fake, &at(), &token).expect("types");
-        read_items(fake, &at(), &token, &types, &[]).expect("items")
+        read_items(fake, &at(), &token, &types, &[], &mut Learned::default())
+            .expect("items")
+            .items
     }
 
     #[test]
@@ -1357,11 +1656,13 @@ mod tests {
                 item(5, "Bug", "New", None, None),
                 item(6, "Task", "Active", Some("Ann"), Some(2)),
                 item(7, "Bug", "Done", Some("Ann"), None),
+                // Resolved: in it, but nothing left to do.
+                item(11, "Task", "Resolved", Some("Ann"), Some(1)),
                 item(8, "Task", "Done", Some("Ann"), Some(1)),
                 item(9, "Bug", "Closed", Some("Ann"), None),
             ],
-            ever: vec![6, 7, 1, 2, 3, 4, 8, 10],
-            mine: vec![2, 3, 4, 6, 7, 8],
+            ever: vec![6, 7, 1, 2, 3, 4, 8, 10, 11],
+            mine: vec![2, 3, 4, 6, 7, 8, 11],
             sent: Mutex::default(),
             wait_s: AtomicU64::new(0),
         };
@@ -1409,7 +1710,16 @@ mod tests {
         };
         let token = Secret::from("t".to_owned());
         let types = read_types(&fake, &at(), &token).expect("types");
-        let items = read_items(&fake, &at(), &token, &types, &[3, 4, 1]).expect("items");
+        let items = read_items(
+            &fake,
+            &at(),
+            &token,
+            &types,
+            &[3, 4, 1],
+            &mut Learned::default(),
+        )
+        .expect("items")
+        .items;
         // Changed last first; the one closed since is gone.
         assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 1, 3]);
         read_older(&fake, &at(), &token, &types).expect("older");
@@ -1555,7 +1865,14 @@ mod tests {
             Err(Refused::Failed(_))
         ));
         assert!(matches!(
-            read_items(&Broken, &at(), &token, &Types::default(), &[]),
+            read_items(
+                &Broken,
+                &at(),
+                &token,
+                &Types::default(),
+                &[],
+                &mut Learned::default()
+            ),
             Err(Refused::Failed(_))
         ));
     }

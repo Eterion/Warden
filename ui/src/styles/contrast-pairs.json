@@ -2002,5 +2002,239 @@
     "bg": ["panel", "row-press", "row-press"],
     "min": 4.5,
     "use": "a work item's state on the rest of its pill"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel", "state-open-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is open"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "icon of a pull request that is open"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel", "row-hover", "state-open-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is open"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "icon of a pull request that is open"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel", "row-press", "state-open-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is open"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "icon of a pull request that is open"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel", "state-done-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is merged"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "icon of a pull request that is merged"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel", "row-hover", "state-done-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is merged"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "icon of a pull request that is merged"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel", "row-press", "state-done-soft"],
+    "min": 4.5,
+    "use": "tag of a pull request that is merged"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "icon of a pull request that is merged"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "row-off"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "row-off", "row-hover"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "row-off", "row-press"],
+    "min": 3,
+    "use": "a stage's mark on its line of the steps"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a step's mark"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a step's mark"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a step's mark"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a step's mark"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "chip-off", "row-press"],
+    "min": 4.5,
+    "use": "the state in the open item's row"
+  },
+  {
+    "fg": "control-press",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "no one's ring in the open item's row"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "press", "row-press"],
+    "min": 4.5,
+    "use": "the state in the open item's row"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "press", "chip-off"],
+    "min": 4.5,
+    "use": "who has it, in the open item's row"
+  },
+  {
+    "fg": "control-press",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "no one's ring in the open item's row"
   }
 ]

@@ -429,6 +429,7 @@ fn warden_never_changes_anything_in_devops() {
         (4, "Bug", "Ready for test", "Four", "Tess", 0),
     ];
     *f.devops.older.lock().expect("lock") = vec![4];
+    *f.devops.pulls.lock().expect("lock") = vec![(70, 1, false)];
     let server = f.start_with(Some(std::sync::Arc::new(common::FakeDesktop::default())));
     let addr = server.addr;
     let connect = r#"{"organization": "example", "project": "Example Project", "token": "made-up-token-made-up-token"}"#;
@@ -438,7 +439,9 @@ fn warden_never_changes_anything_in_devops() {
         ("POST", "/api/devops/read", None),
         ("POST", "/api/devops/older", None),
         ("GET", "/api/devops", None),
+        ("GET", "/api/devops/items/1", None),
         ("POST", "/api/devops/open", Some(r#"{"item": 1}"#)),
+        ("POST", "/api/devops/open", Some(r#"{"pullRequest": 70}"#)),
         ("DELETE", "/api/devops", None),
     ] {
         let reply = call(addr, method, path, body);
@@ -446,9 +449,10 @@ fn warden_never_changes_anything_in_devops() {
     }
     server.stop();
     let sent = f.devops.sent.lock().expect("lock").clone();
-    // Types, categories, two queries, the items and a parent; twice, for the connection and the asked reading.
-    // Then the search for older items, and a reading with them (its types are known).
-    assert_eq!(sent.len(), 17, "{sent:?}");
+    // Types, categories, two queries, the items, the user's pull requests, what one is linked to and a parent; twice,
+    // for the connection and the asked reading. Then the search for older items, and a reading with them (its types are
+    // known). Last an item, its steps, its history and its pull request.
+    assert_eq!(sent.len(), 27, "{sent:?}");
     for (at, request, _) in &sent {
         check(at, request);
     }

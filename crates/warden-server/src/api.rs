@@ -127,11 +127,13 @@ struct ConnectBody {
     token: Option<Secret>,
 }
 
-/// One of the two: an item on the page, or the page where an organisation's tokens are made.
+/// One of the three: an item on the page or a step of the open one, a pull request of the open one, or the page where an
+/// organisation's tokens are made.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OpenDevOpsBody {
     item: Option<u32>,
+    pull_request: Option<u32>,
     tokens_of: Option<String>,
 }
 
@@ -256,6 +258,14 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
                     serde_json::to_value(app.devops(false)?).unwrap_or_default(),
                 ));
             }
+            ("GET", ["devops", "items", id]) => {
+                let id = id
+                    .parse()
+                    .map_err(|_| ApiError::bad("An item's number is a number."))?;
+                return Ok(Some(
+                    serde_json::to_value(app.devops_item(id)?).unwrap_or_default(),
+                ));
+            }
             ("POST", ["devops", "read"]) => {
                 return Ok(Some(
                     serde_json::to_value(app.devops(true)?).unwrap_or_default(),
@@ -273,10 +283,15 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
             ("DELETE", ["devops"]) => app.disconnect_devops()?,
             ("POST", ["devops", "open"]) => {
                 let b: OpenDevOpsBody = self::body(body)?;
-                match (b.item, b.tokens_of) {
-                    (Some(id), None) => app.open_work_item(id)?,
-                    (None, Some(organization)) => app.open_token_page(&organization)?,
-                    _ => return Err(ApiError::bad("Name one item, or one organisation.")),
+                match (b.item, b.pull_request, b.tokens_of) {
+                    (Some(id), None, None) => app.open_work_item(id)?,
+                    (None, Some(id), None) => app.open_pull_request(id)?,
+                    (None, None, Some(organization)) => app.open_token_page(&organization)?,
+                    _ => {
+                        return Err(ApiError::bad(
+                            "Name one item, one pull request or one organisation.",
+                        ));
+                    }
                 }
             }
             ("POST", ["logs", "open"]) => app.open_log_folder()?,

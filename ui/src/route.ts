@@ -1,6 +1,6 @@
 // Which page shows and which modal is open, kept in the address: # or #/overview for the Overview (what Warden opens
 // on), #/memory (today's; #/memory/2026-11-20 a past day's), #/devops (its list of what is under way; #/devops/release
-// and so on another), #/news; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add,
+// and so on another; #/devops/57595 or #/devops/release/57595 with an item open beside it), #/news; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add,
 // #/settings/devops, or #/add-account for Add account on its own, from the sidebar. So each
 // state has its own link and the back button goes back to it. A modal opens over the page it was opened on, which stays
 // underneath.
@@ -32,8 +32,9 @@ interface PageAt {
   page: Page;
   /** The Memory page's day (yyyy-MM-dd); null: today. */
   day: string | null;
-  /** The DevOps page's list. */
+  /** The DevOps page's list, and the item open beside it. */
   tab: WorkTab;
+  item: number | null;
   /** Its address, to go back to from a modal. */
   hash: string;
 }
@@ -41,13 +42,17 @@ interface PageAt {
 /** The addresses that open a modal over the page. */
 const MODALS = ['settings', 'add-account'];
 /** The page under a modal: the one shown when it opened. */
-const lastPage = shallowRef<PageAt>({ page: 'overview', day: null, tab: 'active', hash: '' });
+const lastPage = shallowRef<PageAt>({ page: 'overview', day: null, tab: 'active', item: null, hash: '' });
 const pageNow = computed<PageAt>(() => {
-  const [first, second = ''] = parts.value;
+  const [first, second = '', third = ''] = parts.value;
   if (MODALS.includes(first ?? '')) return lastPage.value;
-  const at: PageAt = { page: 'overview', day: null, tab: 'active', hash: hash.value };
+  const at: PageAt = { page: 'overview', day: null, tab: 'active', item: null, hash: hash.value };
   if (first === 'memory') return { ...at, page: 'memory', day: realDay(second) ? second : null };
-  if (first === 'devops') return { ...at, page: 'devops', tab: WORK_TABS.find((t) => t === second) ?? 'active' };
+  if (first === 'devops') {
+    const tab = WORK_TABS.find((t) => t === second);
+    const item = tab ? third : second;
+    return { ...at, page: 'devops', tab: tab ?? 'active', item: /^[1-9]\d{0,8}$/.test(item) ? Number(item) : null };
+  }
   if (first === 'news') return { ...at, page: 'news' };
   return at;
 });
@@ -74,7 +79,13 @@ export const route = {
   day: computed(() => pageNow.value.day),
   /** The list the DevOps page shows. */
   tab: computed(() => pageNow.value.tab),
+  /** The item open beside it. */
+  item: computed(() => pageNow.value.item),
 };
+
+/** A list of the DevOps page, alone or with an item open beside it. */
+export const workPath = (tab: WorkTab, item?: number): string =>
+  ['devops', tab === 'active' ? null : tab, item].filter(Boolean).join('/');
 
 export function go(path: string): void {
   location.hash = path ? `#/${path}` : '';

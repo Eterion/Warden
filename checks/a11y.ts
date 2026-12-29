@@ -21,6 +21,7 @@ import { build, preview, type Plugin } from 'vite';
 import {
   candidates,
   desktopState,
+  devopsItemState,
   devopsState,
   fiveCandidates,
   healthyState,
@@ -94,6 +95,9 @@ type Fixture =
   | 'devopsRefused'
   | 'devopsNone'
   | 'devopsOlder'
+  | 'devopsItemReading'
+  | 'devopsItemFailed'
+  | 'devopsNoCode'
   | 'devopsNotConnected'
   | 'accentOrange';
 
@@ -518,6 +522,61 @@ export const PAGES: {
     path: '/?desktop#/devops/release',
     fixture: 'devops',
     ready: '[data-item]',
+  },
+  {
+    // An item open beside the list, a step under the pointer.
+    name: 'devops-item',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devops',
+    ready: '[data-activity]',
+    steps: [{ hover: '[data-step="41202"]' }, { waitFor: '[role=tooltip]' }],
+    viewport: { width: 1600, height: 1000 },
+  },
+  {
+    // At the window's smallest the item takes the list's place; its pull requests and activity are below its steps.
+    name: 'devops-item-narrow',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devops',
+    ready: '[data-activity]',
+    steps: [{ focus: '[data-pull="709"]' }, { waitFor: '[role=tooltip]' }],
+    viewport: { width: 800, height: 700 },
+  },
+  {
+    // Between the two: the list at its narrowest, and one column in the panel.
+    name: 'devops-item-beside',
+    path: '/?desktop#/devops/4110',
+    fixture: 'devops',
+    ready: '[data-activity]',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    name: 'devops-item-no-steps',
+    path: '/?desktop#/devops/4116',
+    fixture: 'devops',
+    ready: '[data-no-steps]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    name: 'devops-item-reading',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devopsItemReading',
+    ready: '[data-reading]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    name: 'devops-item-failed',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devopsItemFailed',
+    ready: '[data-item-problem]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    // A closed item whose pull requests wait, and a token that may not read them.
+    name: 'devops-item-closed',
+    path: '/?desktop#/devops/release/4160',
+    fixture: 'devopsNoCode',
+    ready: '[data-activity]',
+    viewport: { width: 1600, height: 900 },
   },
   {
     name: 'devops-search-none',
@@ -1535,6 +1594,14 @@ function fakeApi(current: () => Fixture): Plugin {
         if (url === '/devops') {
           const kind = fixture === 'devopsRefused' ? 'refused' : fixture === 'devopsNone' ? 'none' : 'read';
           send(res, { ...devopsState(now, kind), older: fixture === 'devopsOlder' ? 'wanted' : 'ready' });
+          return;
+        }
+        const open = /^\/devops\/items\/(\d+)$/.exec(url);
+        if (open) {
+          // Never read while the page is checked.
+          if (fixture === 'devopsItemReading') return;
+          const kind = fixture === 'devopsItemFailed' ? 'failed' : fixture === 'devopsNoCode' ? 'refused' : 'read';
+          send(res, devopsItemState(now, Number(open[1]), kind));
           return;
         }
         // Never found while the page is checked.

@@ -254,8 +254,85 @@ export interface WorkItem {
   since: number | null;
   /** When anything in it last changed. */
   changedAt: number | null;
-  /** How many of the user's own open tasks it holds. */
+  /** How many of the user's own tasks in it are still to do. */
   tasks: number;
+  /** How many of the user's pull requests wait on this closed item, which is here only for them; 0 for an open one. */
+  pullsWaiting: number;
+}
+
+/** A child item of the open one: a step under its stage. */
+export interface WorkStep {
+  id: number;
+  kind: WorkKind;
+  typeName: string;
+  /** What it is called under its stage: without the stage's word and what repeats the item's own title. */
+  name: string;
+  /** Its whole title in DevOps. */
+  title: string;
+  stage: WorkStage;
+  progress: 'done' | 'now' | 'todo';
+  state: string;
+  assignee: string | null;
+  mine: boolean;
+}
+
+/** A pull request linked to the open item or one of its steps. */
+export interface WorkPull {
+  id: number;
+  title: string;
+  state: 'draft' | 'review' | 'approved' | 'changes' | 'merged';
+  repository: string;
+  /** The branch it goes into. */
+  target: string;
+  /** When it was merged, else opened. */
+  at: number | null;
+}
+
+export interface WorkWho {
+  name: string | null;
+  mine: boolean;
+}
+
+/** Something that happened to the open item. */
+export interface WorkEvent {
+  at: number;
+  kind: 'created' | 'changed' | 'step' | 'pullOpened' | 'pullMerged';
+  /** Null when DevOps does not say. */
+  by: WorkWho | null;
+  /** The state it, or the step, changed to. */
+  state: string | null;
+  handedTo: WorkWho | null;
+  step: string | null;
+  pullRequest: number | null;
+}
+
+export interface OpenedItem {
+  id: number;
+  kind: WorkKind;
+  typeName: string;
+  title: string;
+  state: string;
+  stage: WorkStage;
+  assignee: string | null;
+  mine: boolean;
+  since: number | null;
+  steps: WorkStep[];
+  /** The newest first, without the abandoned ones. */
+  pullRequests: WorkPull[];
+  /** How many older ones were not read. */
+  morePullRequests: number;
+  /** The token may not read pull requests. */
+  pullRequestsRefused: boolean;
+  /** The newest first. */
+  activity: WorkEvent[];
+}
+
+/** `GET /api/devops/items/{id}`: one item of the list. */
+export interface DevOpsItem {
+  readAt: number | null;
+  problem: DevOpsProblem | null;
+  /** As last read; null while it never was. */
+  item: OpenedItem | null;
 }
 
 /** `GET /api/devops`. */
@@ -379,6 +456,8 @@ export const api = {
   /** Opens a changelog entry in the user's browser (desktop app only). */
   openNews: (entry: string) => request<State>('POST', '/api/news/open', { entry }),
   devops: () => request<DevOps>('GET', '/api/devops'),
+  /** One item with its steps, pull requests and activity. */
+  devOpsItem: (id: number) => request<DevOpsItem>('GET', `/api/devops/items/${id}`),
   /** Reads DevOps now, however fresh the last reading is. */
   readDevOps: () => request<DevOps>('POST', '/api/devops/read'),
   /** Looks for the older items, which can take a minute; the next reading has them. */
@@ -387,8 +466,12 @@ export const api = {
   connectDevOps: (organization: string, project: string, token?: string) =>
     request<State>('PUT', '/api/devops', { organization, project, token }),
   disconnectDevOps: () => request<State>('DELETE', '/api/devops'),
-  /** Opens a shown item, or the page where an organisation's tokens are made, in the browser (desktop app only). */
-  openDevOps: (what: { item: number } | { tokensOf: string }) => request<State>('POST', '/api/devops/open', what),
+  /**
+   * Opens a shown item, a step or a pull request of the open one, or the page where an organisation's tokens are made, in
+   * the browser (desktop app only).
+   */
+  openDevOps: (what: { item: number } | { pullRequest: number } | { tokensOf: string }) =>
+    request<State>('POST', '/api/devops/open', what),
   installUpdate: () => request<State>('POST', '/api/update/install'),
   memoryDay: (date: string, signal?: AbortSignal) =>
     request<MemoryDay>('GET', `/api/memory/day?date=${encodeURIComponent(date)}`, undefined, signal),

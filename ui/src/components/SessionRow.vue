@@ -4,7 +4,16 @@
 // list around it is the caller's, in a `now-list`.
 import { MessageSquare } from '@lucide/vue';
 import { computed } from 'vue';
-import { isQuiet, runningFor, sessionName, shownState, STATE_LABEL, subagentsLabel, type TreeRow } from '../sessions';
+import {
+  isQuiet,
+  runningFor,
+  sessionName,
+  shownState,
+  STATE_LABEL,
+  subagentsLabel,
+  waitingFor,
+  type TreeRow,
+} from '../sessions';
 import { accountLabel, store } from '../store';
 import AccountIcon from './AccountIcon.vue';
 import SessionTreeLines from './SessionTreeLines.vue';
@@ -12,9 +21,13 @@ import StateIcon from './StateIcon.vue';
 import SubagentsBadge from './SubagentsBadge.vue';
 import WTooltip from './WTooltip.vue';
 
-/** `bare`: without the inset of a card's rows. */
-const props = defineProps<{ row: TreeRow; bare?: boolean }>();
+/**
+ * `bare`: without the inset of a card's rows. `waits`: while it waits for the user, for how long it has, in place of how
+ * long it runs.
+ */
+const props = defineProps<{ row: TreeRow; bare?: boolean; waits?: boolean }>();
 const s = computed(() => props.row.session);
+const waited = computed(() => (props.waits ? waitingFor(s.value, store.now) : null));
 
 /** Drawn faded: a parent shown only for the sessions under it, or a session that has ended or is not known. */
 const dim = computed(() => props.row.faded || isQuiet(s.value));
@@ -97,8 +110,14 @@ const whole = computed(() =>
       >
     </span>
 
-    <span class="now-first text-right whitespace-nowrap text-tertiary tabular-nums" title="Running for">{{
-      runningFor(s, store.now)
-    }}</span>
+    <span
+      :class="[
+        'now-first text-right whitespace-nowrap tabular-nums',
+        waited !== null && !dim ? 'font-medium text-text' : 'text-tertiary',
+      ]"
+      :title="waited === null ? 'Running for' : 'Waiting for you for'"
+      data-how-long
+      >{{ waited ?? runningFor(s, store.now) }}</span
+    >
   </li>
 </template>

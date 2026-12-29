@@ -589,7 +589,7 @@ impl App {
             (types, older.unwrap_or_default(), s.learned.clone())
         };
         if types_too {
-            learned.forget_chats();
+            learned.ask_chats_again();
         }
         let watched = Watched::new(desk, endpoint);
         let read = match tokens.get() {

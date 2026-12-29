@@ -1282,6 +1282,39 @@ mod tests {
         assert_eq!(ask(&[1, 5, 99]), (vec![(1, 1), (5, 1)], vec![]));
         assert_eq!(ask(&[5, 6]).1, items(&[6]));
         assert_eq!(ask(&[]), (vec![(1, 1)], vec![]));
+
+        // Asked for again when the user wants it, and what they were stays while DevOps does not answer.
+        ask(&[1, 5]);
+        learned.ask_chats_again();
+        let refuses = Canned(|_: &Request| Err(Refused::Slow), Mutex::default());
+        let refused = find_chats(
+            &refuses,
+            &at(),
+            &token,
+            &types,
+            &reading,
+            &[1, 5],
+            &mut learned,
+        );
+        assert_eq!(refused, Err(Refused::Slow));
+        assert_eq!(reading.numbers(&learned).get(&5), Some(&1));
+        let mut again = || {
+            fake.1.lock().expect("sent").clear();
+            find_chats(
+                &fake,
+                &at(),
+                &token,
+                &types,
+                &reading,
+                &[1, 5],
+                &mut learned,
+            )
+            .expect("answered");
+            fake.1.lock().expect("sent").clone()
+        };
+        assert_eq!(again(), items(&[5]));
+        assert_eq!(again(), []);
+        assert_eq!(reading.numbers(&learned).get(&5), Some(&1));
     }
 
     #[test]

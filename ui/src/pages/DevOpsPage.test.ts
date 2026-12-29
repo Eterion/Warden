@@ -180,6 +180,8 @@ describe('DevOpsPage', () => {
     const chats = p.get('[data-chats]');
     expect(chats.get('h3').text()).toMatch(/^Chats\s*1$/);
     expect(chats.findAll('[data-now-row]').map((r) => r.attributes('data-now-row'))).toEqual(['c1', 'c2']);
+    // How long the one has waited, how long the other runs.
+    expect(chats.findAll('[data-how-long]').map((r) => r.text())).toEqual(['12m', '30m']);
     go('devops/10');
     await flushPromises();
     expect(p.get('[data-who]').text()).toContain('Works on it in “10 the bill”. Assigned to Tess Lund.');
@@ -206,6 +208,7 @@ describe('DevOpsPage', () => {
     const p = await page();
     const rows = () => p.findAll('[data-now-row]').map((r) => r.attributes('data-now-row'));
     expect(rows()).toEqual(['c3', 'c2', 'c4']);
+    expect(p.findAll('[data-how-long]').map((r) => r.text())).toEqual(['12m', '30m', '30m']);
     expect(p.get('nav[aria-label=Lists] [aria-current=page]').text()).toBe('Chats2');
     expect(p.find('[role=radiogroup]').exists()).toBe(false);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));

@@ -136,11 +136,22 @@ export function nowLabel(t: Tally): string | null {
 }
 
 /** "38m", "1h 02m", "2h 14m". */
-export function runningFor(s: Session, now: number): string {
-  const end = s.endedAt ?? now;
-  const minutes = Math.max(0, Math.floor((end - s.startedAt) / MINUTE));
+function lasted(from: number, to: number): string {
+  const minutes = Math.max(0, Math.floor((to - from) / MINUTE));
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+export const runningFor = (s: Session, now: number): string => lasted(s.startedAt, s.endedAt ?? now);
+
+/** Since when a session waits for the user; null while it does not. */
+export const waitsSince = (s: Session): number | null =>
+  shownState(s) === 'waiting' ? (s.waitingSince ?? s.lastEventAt) : null;
+
+/** How long it has waited for the user; null while it does not wait. */
+export function waitingFor(s: Session, now: number): string | null {
+  const since = waitsSince(s);
+  return since === null ? null : lasted(since, now);
 }
 
 /** "1 subagent: Explore", "2 subagents: Explore, general-purpose". */

@@ -831,12 +831,14 @@ pub struct Learned {
     /// What the numbers in the chats' names turned out to be that no reading explains: the item a task is in, or
     /// nothing of interest.
     chats: HashMap<u32, Option<u32>>,
+    /// The next reading asks for those numbers again: a task may have moved since.
+    chats_again: bool,
 }
 
 impl Learned {
-    /// Asks for the chats' numbers again with the next reading.
-    pub fn forget_chats(&mut self) {
-        self.chats.clear();
+    /// Asks for the chats' numbers again with the next reading. Until DevOps answers, what they were stays.
+    pub fn ask_chats_again(&mut self) {
+        self.chats_again = true;
     }
 }
 
@@ -872,7 +874,8 @@ impl Reading {
 }
 
 /// Asks what the numbers in the chats' names are that the reading does not explain: often a task that is closed or
-/// somebody else's, and the chat is then for the item it is in. Each is asked for once, in one request.
+/// somebody else's, and the chat is then for the item it is in. Each is asked for once, in one request, and again
+/// after [`Learned::ask_chats_again`].
 pub fn find_chats(
     endpoint: &dyn DevOpsEndpoint,
     at: &Connection,
@@ -883,17 +886,25 @@ pub fn find_chats(
     learned: &mut Learned,
 ) -> Result<(), Refused> {
     learned.chats.retain(|n, _| numbers.contains(n));
-    let known = reading.numbers(learned);
+    let nothing = Learned::default();
+    let told = if learned.chats_again {
+        &nothing
+    } else {
+        &*learned
+    };
+    let known = reading.numbers(told);
     let unknown: Vec<u32> = numbers
         .iter()
         .copied()
-        .filter(|n| !known.contains_key(n) && !learned.chats.contains_key(n))
+        .filter(|n| !known.contains_key(n) && !told.chats.contains_key(n))
         .take(BATCH)
         .collect();
-    if unknown.is_empty() {
-        return Ok(());
-    }
-    let found = fetch(endpoint, at, token, &unknown)?;
+    let found = if unknown.is_empty() {
+        Vec::new()
+    } else {
+        fetch(endpoint, at, token, &unknown)?
+    };
+    learned.chats_again = false;
     learned.chats.extend(unknown.into_iter().map(|n| (n, None)));
     for raw in found {
         if types.is_task(&raw.type_name) && Some(&raw.project) == learned.project.as_ref() {

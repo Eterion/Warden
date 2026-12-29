@@ -1806,10 +1806,20 @@ pub fn place_of(cwd: &Path) -> Place {
 }
 
 /// The numbers in a chat's name or branch that may be a work item's: digits that stand alone, after a `#` or at least
-/// four of them. Not a year (and so not a date's), a version or port, nor a pull request's ("!35428", "PR 35428").
+/// four of them. Not a year or a date ("2026-12-29", "20261229", "29122026"), a version or port, nor a pull request's ("!35428", "PR 35428").
 pub fn numbers_in(text: &str) -> Vec<u32> {
     /// More than anybody names a chat after.
     const MOST: usize = 8;
+    let date = |digits: &str| {
+        let part = |r: std::ops::Range<usize>| digits[r].parse().unwrap_or(0);
+        let is = |year: u32, month: u32, day: u32| {
+            (1900..2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)
+        };
+        digits.len() == 8
+            && (is(part(0..4), part(4..6), part(6..8))
+                || is(part(4..8), part(2..4), part(0..2))
+                || is(part(4..8), part(0..2), part(2..4)))
+    };
     let chars: Vec<char> = text.chars().collect();
     let at = |i: usize| chars.get(i).copied();
     let before = |i: usize| i.checked_sub(1).and_then(at);
@@ -1840,7 +1850,7 @@ pub fn numbers_in(text: &str) -> Vec<u32> {
             && !pull_request
             && !digits.starts_with('0')
             && digits.len() <= 9
-            && (marked || digits.len() >= 4 && !year);
+            && (marked || digits.len() >= 4 && !year && !date(&digits));
         if let (true, Ok(number)) = (counts, digits.parse())
             && !out.contains(&number)
         {
@@ -2537,6 +2547,7 @@ mod named_and_asking_tests {
         let numbers = |title| folder.titled(Some(title)).numbers;
         assert_eq!(numbers("Payroll export"), [55389]);
         assert_eq!(numbers("#55402: Fix login"), [55402]);
+        assert_eq!(numbers("Report 20261229"), [55389]);
     }
 
     #[test]
@@ -2553,6 +2564,9 @@ mod named_and_asking_tests {
             ("W-2 2026 box 14b", &[]),
             ("timelog 2026-12-28", &[]),
             ("scratch-2026-12-29-31811e", &[]),
+            ("Report 20261229", &[]),
+            ("Report 29122026, 12292026", &[]),
+            ("20261329 is no date", &[20_261_329]),
             ("Release 1.12345", &[]),
             ("localhost:5173 is taken", &[]),
             ("lane-c57595", &[]),

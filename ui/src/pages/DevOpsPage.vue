@@ -328,10 +328,11 @@ const olderText = computed(() => {
           </p>
           <template v-else-if="tab === 'chats'">
             <ul class="now-list divide-y divide-divider">
-              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" />
+              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" waits />
             </ul>
             <p class="border-t border-divider px-4 py-3 text-12 text-tertiary">
-              A chat shows with its work item when its name or branch has the item’s number.
+              A chat shows with its work item when its name, branch or folder has the item’s number, or the chat that
+              started it belongs there.
             </p>
           </template>
           <template v-else-if="tab === 'active'">

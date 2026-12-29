@@ -15,7 +15,7 @@ import type {
 } from './api';
 import { dayText, resetTime } from './format';
 import type { WorkTab } from './route';
-import { sessionName, shownState } from './sessions';
+import { sessionName, shownState, waitsSince } from './sessions';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -72,15 +72,16 @@ export interface Holder {
   waits: number | null;
 }
 
-const waitsSince = (s: Session): number => s.waitingSince ?? s.lastEventAt;
-
 /** `chats`: those for this item. The chat that has waited longest counts, else the one working longest. */
 export function holderOf(item: Pick<WorkItem, 'mine' | 'assignee'>, chats: Session[]): Holder {
-  const first = (state: Session['state'], since: (s: Session) => number) =>
-    chats.filter((s) => shownState(s) === state).sort((a, b) => since(a) - since(b))[0] ?? null;
-  const waiting = first('waiting', waitsSince);
-  if (waiting) return { name: 'You', you: true, works: null, chat: waiting, waits: waitsSince(waiting) };
-  const working = first('working', (s) => s.startedAt);
+  const longest = (since: (s: Session) => number | null) =>
+    chats
+      .flatMap((chat) => ({ chat, at: since(chat) }))
+      .filter((c): c is { chat: Session; at: number } => c.at !== null)
+      .sort((a, b) => a.at - b.at)[0];
+  const waiting = longest(waitsSince);
+  if (waiting) return { name: 'You', you: true, works: null, chat: waiting.chat, waits: waiting.at };
+  const working = longest((s) => (shownState(s) === 'working' ? s.startedAt : null))?.chat;
   if (working) {
     const name = working.provider === 'claude' ? 'Claude' : 'Codex';
     return { name, you: false, works: working.provider, chat: working, waits: null };

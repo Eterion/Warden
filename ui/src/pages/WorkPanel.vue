@@ -227,7 +227,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               }}</span>
             </h3>
             <ul class="now-list">
-              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" bare />
+              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" bare waits />
             </ul>
           </section>
 

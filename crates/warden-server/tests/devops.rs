@@ -191,11 +191,12 @@ fn an_opened_item_says_how_long_chats_worked_on_it() {
     f.devops.items.lock().expect("lock").extend([
         (5011, "Bug", "Active", "The list is slow", "Ann", 0),
         (5012, "Task", "Active", "Fix", "Ann", 5011),
+        (5013, "Bug", "Active", "So is the search", "Ann", 0),
     ]);
     let folder = f.claude_folder(".claude-work", "ann@acme.example", "t1");
     write(
         &f.home.path().join("shop/.git/HEAD"),
-        "ref: refs/heads/fix/5011-slow-list\n",
+        "ref: refs/heads/fix/5011-5013-slow-list\n",
     );
     let server = f.start();
     let addr = server.addr;
@@ -228,6 +229,8 @@ fn an_opened_item_says_how_long_chats_worked_on_it() {
     assert!(before["countedSince"].is_i64());
     assert!(before["item"]["time"]["worked"].is_null());
     beats();
+    // The next reading finds both items of the branch, and that is kept: one may be gone before the other.
+    call(addr, "POST", "/api/devops/read", None);
     let after = opened();
     // The one task the user had open has it. Both were made nobody knows when.
     assert_eq!(after["item"]["steps"][0]["time"]["worked"], 1);
@@ -235,7 +238,12 @@ fn an_opened_item_says_how_long_chats_worked_on_it() {
     assert_eq!(after["item"]["time"]["partial"], true);
     send("Stop");
     server.stop();
-    assert!(file.exists());
+    let saved = std::fs::read_to_string(&file).expect("saved");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("json");
+    assert_eq!(
+        saved["worked"][0]["items"],
+        serde_json::json!([[5011, 5011], [5013, 5013]])
+    );
 
     let server = f.start();
     let addr = server.addr;

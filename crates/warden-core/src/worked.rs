@@ -32,13 +32,17 @@ struct Entry {
     numbers: Vec<u32>,
     /// Five-minute marks since 1970 and the seconds worked in each, in order.
     at: Vec<(i64, u32)>,
+    /// Of several numbers, the item each was found to be in ([`Worked::learn`]): one that is done leaves the list, and
+    /// its share of the time stays its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    items: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
     /// The numbers mean something only in this DevOps organisation.
     organization: String,
-    /// Since when time is counted (ms).
+    /// Since when time is counted, and all of it is still here (ms).
     since: i64,
     worked: Vec<Entry>,
 }
@@ -148,6 +152,7 @@ impl Worked {
                     worked.push(Entry {
                         numbers,
                         at: Vec::new(),
+                        items: Vec::new(),
                     });
                     worked.len() - 1
                 });
@@ -160,7 +165,28 @@ impl Worked {
         self.keep_small();
     }
 
-    /// Lets go of what was left alone longest.
+    /// Keeps which items the numbers of a shared name are in, as far as this reading knows.
+    pub fn learn(&mut self, item_of: impl Fn(u32) -> Option<u32>) {
+        for entry in &mut self.saved.worked {
+            if entry.numbers.len() < 2 {
+                continue;
+            }
+            for &number in &entry.numbers {
+                let Some(item) = item_of(number) else {
+                    continue;
+                };
+                match entry.items.iter_mut().find(|(n, _)| *n == number) {
+                    Some((_, known)) if *known == item => continue,
+                    Some((_, known)) => *known = item,
+                    None => entry.items.push((number, item)),
+                }
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Lets go of what was left alone longest. What was made before then may have lost some, so the time is complete
+    /// only from there on.
     fn keep_small(&mut self) {
         let worked = &mut self.saved.worked;
         let mut marks: usize = worked.iter().map(|e| e.at.len()).sum();
@@ -171,7 +197,11 @@ impl Worked {
                 .min_by_key(|(_, e)| e.at.last().map(|(m, _)| *m))
                 .map(|(i, _)| i);
             let Some(i) = oldest else { return };
-            marks -= worked.swap_remove(i).at.len();
+            let gone = worked.swap_remove(i).at;
+            marks -= gone.len();
+            if let Some((last, _)) = gone.last() {
+                self.saved.since = self.saved.since.max((last + 1) * MARK_MS);
+            }
         }
     }
 
@@ -202,12 +232,16 @@ impl Worked {
     }
 
     /// Says how long chats worked on an opened item and on each of its steps. `item_of`: the item another number
-    /// stands for, as far as the last reading knows; time under the names of several items is shared evenly.
+    /// stands for, as far as the last reading knows, else an earlier one; time under the names of several items is
+    /// shared evenly.
     pub fn tell(&self, item: &mut OpenedItem, item_of: impl Fn(u32) -> Option<u32>) {
         let mut itself = 0.0;
         let mut of_steps = vec![0.0; item.steps.len()];
         for entry in &self.saved.worked {
             let step_of = |n: u32| item.steps.iter().position(|s| s.id == n);
+            let item_of = |n: u32| {
+                item_of(n).or_else(|| entry.items.iter().find(|(m, _)| *m == n).map(|(_, i)| *i))
+            };
             let (mut here, mut named, mut others) = (false, BTreeSet::new(), BTreeSet::new());
             for &n in &entry.numbers {
                 let whole = item_of(n).unwrap_or(n);
@@ -256,8 +290,9 @@ fn minutes(seconds: f64) -> Option<u32> {
     (seconds > 0.0).then(|| ((seconds / 60.0).round() as u32).max(1))
 }
 
-/// The step that was worked on then: of those the user had open, the one finished first, then the one begun first; when
-/// none was open, the next one finished, since a step's task is often made only once its work is done.
+/// The step that was worked on then: of those the user had open, the one finished first, then the one begun first. When
+/// none was open, one begun later, picked the same way: a step's task is often made, or set under way, only once its
+/// work goes on or is done.
 fn open_at(steps: &[Step], at: i64) -> Option<usize> {
     steps
         .iter()
@@ -437,6 +472,18 @@ mod tests {
             [None, Some(15), Some(16)]
         );
         assert_eq!(told(&w, &mut item(9, vec![]), item_of), [Some(10)]);
+        // Once the other item is done and gone from the list, its half is still its own.
+        let mut later = counting(T0);
+        later.saved.worked = w.saved.worked.clone();
+        later.learn(item_of);
+        let gone = |n| item_of(n).filter(|i| *i != 9);
+        assert_eq!(
+            told(&later, &mut item(1, steps()), gone),
+            [None, Some(15), Some(16)]
+        );
+        later.changed = false;
+        later.learn(gone);
+        assert!(!later.changed, "nothing new");
         // Two tasks in one name share it.
         let mut w = counting(T0);
         work(&mut w, &[&[1, 2, 3]], T0, T0 + 10 * MIN);
@@ -523,10 +570,17 @@ mod tests {
         }
         assert_eq!(w.saved.worked.len(), MAX_NAMES);
         assert!(w.saved.worked.iter().all(|e| e.numbers != [10_000]));
+        // What was there before then may miss some of its time now.
+        assert_eq!(w.since(), Some(T0 + MARK_MS));
+        let mut again = item(10_000, vec![]);
+        again.made = Some(T0 + MIN);
+        w.tell(&mut again, |_| None);
+        assert!(again.time.partial);
 
         let long = |numbers: u32, from: i64, marks: usize| Entry {
             numbers: vec![numbers],
             at: (from..).take(marks).map(|m| (m, 300)).collect(),
+            items: Vec::new(),
         };
         w.saved.worked = vec![long(1, 100, MAX_MARKS / 2), long(2, 0, MAX_MARKS / 2 + 1)];
         w.keep_small();

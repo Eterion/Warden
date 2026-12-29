@@ -682,6 +682,8 @@ impl App {
             }
             s.problem != before || moved
         };
+        let numbers = desk.lock().numbers.clone();
+        self.worked().learn(|number| numbers.get(&number).copied());
         if changed {
             self.desk_changed();
         }

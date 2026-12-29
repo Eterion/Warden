@@ -27,7 +27,7 @@ const figure = computed(() => hoursFigure(props.value));
     <span
       v-if="props.value.off"
       aria-hidden="true"
-      :class="['work-cell work-extra col-start-6 text-right', props.value.off > 0 ? 'text-danger' : 'text-ok']"
+      :class="['work-cell col-start-6 text-right', props.value.off > 0 ? 'text-danger' : 'text-ok']"
       data-off
       >{{ offText(props.value.off) }}</span
     >

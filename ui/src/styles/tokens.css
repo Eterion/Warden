@@ -624,12 +624,6 @@ body {
   padding-left: 12px;
   white-space: nowrap;
 }
-@utility work-extra {
-  /* A step's difference from the estimate, in a narrow panel: its bar shows it, its tooltip says it. */
-  @container work-piece (max-width: 519.9px) {
-    display: none;
-  }
-}
 @utility work-number {
   /* A step's number, where the steps have little room: its tooltip says it. */
   @container work-piece (max-width: 519.9px) or (760px <= width < 920px) {

@@ -96,7 +96,8 @@ const LEGEND = [
   { kind: 'estimate', name: 'Estimate', fill: 'bg-hours-estimate' },
 ];
 const legend = computed(() => LEGEND.filter((l) => bars.value.some((b) => b.some((p) => p.kind === l.kind))));
-const ACTUAL = 'The time Claude and Codex worked on it, without the time they waited for you';
+const ACTUAL =
+  'The time Claude and Codex worked on it, without the time they waited for you. Chats working at the same time add up.';
 
 const openError = ref<string | null>(null);
 async function open(what: { item: number } | { pullRequest: number }): Promise<void> {

@@ -74,7 +74,8 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   }
   if (e.key === 'Escape' && (searching.value || opened.value !== null)) {
     e.preventDefault();
-    void (searching.value ? search(false) : close());
+    // The item first: a search is still there to pick the next from.
+    void (opened.value !== null ? close() : search(false));
   }
 });
 
@@ -102,6 +103,8 @@ function uncover(): void {
 async function close(): Promise<void> {
   const id = opened.value;
   go(workPath(tab.value));
+  // Its group may have been folded since.
+  for (const g of groups.value) if (g.items.some((i) => i.id === id)) fold(`${groupBy.value}:${g.key}`, false);
   await nextTick();
   const back = page.value?.querySelector<HTMLElement>(`[data-item="${id}"]`);
   (back ?? page.value?.querySelector<HTMLElement>('nav [aria-current=page]'))?.focus();

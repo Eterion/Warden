@@ -310,7 +310,7 @@ interface OpenedItem {
   pullRequests: WorkPull[];
   /** How many older ones were not read. */
   morePullRequests: number;
-  /** The token may not read pull requests (it lacks Code: Read). */
+  /** The token may not read pull requests (it lacks Code: Read). One in a repository the user may not see is left out. */
   pullRequestsRefused: boolean;
   /** The newest first, 30 at most. */
   activity: WorkEvent[];

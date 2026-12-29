@@ -117,7 +117,8 @@ export function useOpenItem(id: Ref<number | null>, list: DevOpsFeed): ItemFeed 
         view.value = null;
         error.value = null;
       }
-      if (open === null || !data?.readAt) return;
+      // Nothing is read while the window is away: back, the list is read again and the item with it.
+      if (open === null || !data?.readAt || store.away) return;
       try {
         const read = await api.devOpsItem(open);
         if (mine !== latest) return;

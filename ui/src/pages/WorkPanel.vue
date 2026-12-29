@@ -20,6 +20,8 @@ import {
   eventText,
   howLong,
   PULL_STATE,
+  pullName,
+  pullTip,
   pullsText,
   SAID,
   stagesOf,
@@ -214,7 +216,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
             <ul>
               <li v-for="p in item.pullRequests" :key="p.id">
                 <WTooltip
-                  :text="`${p.title}\n${p.repository}, into ${p.target}${canOpen ? '\nOpens in Azure DevOps' : ''}`"
+                  :text="pullTip(p, store.now) + (canOpen ? '\nOpens in Azure DevOps' : '')"
                   :disabled="!canOpen"
                   as-child
                 >
@@ -227,11 +229,11 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
                   >
                     <span class="flex h-5 items-center"><PullMark :state="p.state" /></span>
                     <span class="flex min-w-0 flex-auto flex-col">
-                      <span :class="['truncate', p.state === 'merged' && 'text-secondary']">{{ p.title }}</span>
-                      <span class="mt-1 flex items-center gap-2.5 text-12 whitespace-nowrap text-tertiary tabular-nums">
+                      <span :class="['truncate', p.state === 'merged' && 'text-secondary']">{{ pullName(p) }}</span>
+                      <span class="mt-1 flex items-center gap-2 text-12 whitespace-nowrap text-tertiary tabular-nums">
                         <WTag :look="PULL_STATE[p.state].look">{{ PULL_STATE[p.state].name }}</WTag>
+                        <span class="min-w-0 truncate">{{ p.target }}</span>
                         <span>{{ p.id }}</span>
-                        <time v-if="p.at !== null">{{ stamp(p.at, store.now) }}</time>
                       </span>
                     </span>
                   </component>

@@ -2236,5 +2236,47 @@
     "bg": ["panel", "press"],
     "min": 3,
     "use": "no one's ring in the open item's row"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "press-strong", "row-press"],
+    "min": 4.5,
+    "use": "the state in the open item's row"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["panel", "press-strong", "chip-off"],
+    "min": 4.5,
+    "use": "who has it, in the open item's row"
+  },
+  {
+    "fg": "control-press",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "no one's ring in the open item's row"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["panel", "press-strong"],
+    "min": 4.5,
+    "use": "the open item's row"
   }
 ]

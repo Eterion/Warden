@@ -535,9 +535,9 @@ body {
 }
 @utility grid-cols-work {
   /* What it is, its state (in a narrow list its stage's word), who has it, for how long. */
-  grid-template-columns: minmax(0, 1fr) 72px 100px 52px;
+  grid-template-columns: minmax(0, 1fr) 72px 100px 60px;
   @container work-list (min-width: 700px) {
-    grid-template-columns: minmax(0, 1fr) 172px 132px 56px;
+    grid-template-columns: minmax(0, 1fr) 172px 132px 60px;
   }
   @container work-list (min-width: 1100px) {
     grid-template-columns: minmax(0, 1fr) 196px 184px 64px;
@@ -586,7 +586,7 @@ body {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   @container work-piece (min-width: 760px) {
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: minmax(0, 1fr) 296px;
     grid-template-rows: none;
   }
 }

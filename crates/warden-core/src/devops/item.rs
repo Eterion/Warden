@@ -8,6 +8,8 @@ const MAX_EVENTS: usize = 30;
 /// How many updates DevOps gives at once, and how many such pages are read at most.
 pub(super) const UPDATES: usize = 200;
 const MAX_PAGES: usize = 5;
+/// Pull requests refused before the first that may be read: it is what the token may do, not what one repository allows.
+const REFUSALS: usize = 3;
 /// Items asked for at once with all their fields: descriptions can be long.
 const LINKED_BATCH: usize = 50;
 
@@ -156,6 +158,7 @@ pub(super) fn is_guid(s: &str) -> bool {
 /// An item with its links.
 struct Linked {
     raw: Raw,
+    created_at: Option<i64>,
     rev: usize,
     activity: String,
     children: Vec<u32>,
@@ -192,6 +195,7 @@ fn fetch_linked(
             let links = item.relations.unwrap_or_default();
             out.push(Linked {
                 rev: item.rev,
+                created_at: item.fields.created.as_deref().and_then(parse_rfc3339_ms),
                 activity: item.fields.activity.clone().unwrap_or_default(),
                 children: links
                     .iter()
@@ -239,30 +243,40 @@ pub fn read_item(
     links.dedup_by_key(|l| l.id);
     let more_pull_requests = links.len().saturating_sub(MAX_PULLS);
     let mut pull_requests = Vec::new();
-    let mut pull_requests_refused = false;
+    // Whether any could be read, an abandoned one too, and how many could not.
+    let (mut may_read, mut refusals) = (false, 0);
     for link in links.into_iter().take(MAX_PULLS) {
         match pull_request(endpoint, at, token, me, link) {
-            Ok(None) | Err(Refused::NotFound) => {}
-            Ok(Some((pull, events))) => {
-                pull_requests.push(pull);
-                activity.extend(events);
+            Ok(found) => {
+                may_read = true;
+                if let Some((pull, events)) = found {
+                    pull_requests.push(pull);
+                    activity.extend(events);
+                }
             }
-            // The items could be read, so it is what the token may do.
+            Err(Refused::NotFound) => {}
+            // The items could be read, so the token is good: it may not read code, or this one is in a repository the
+            // user may not see.
             Err(Refused::Token | Refused::Forbidden) => {
-                pull_requests_refused = true;
-                break;
+                refusals += 1;
+                if !may_read && refusals == REFUSALS {
+                    break;
+                }
             }
             Err(refused) => return Err(refused),
         }
     }
 
     let is_me = |who: &Option<String>| who.is_some() && who.as_deref() == me;
-    let steps: Vec<Step> = children
-        .iter()
-        .map(|c| step(c, &item.raw.title, types, is_me(&c.raw.assignee_id)))
-        .collect();
+    let pull_requests_refused = refusals > 0 && !may_read;
+    let steps = steps(&children, &item.raw.title, types, is_me);
     for (step, child) in steps.iter().zip(&children) {
-        if let (Some(at), true) = (child.raw.since, step.progress != Progress::Todo) {
+        // One still to do says something only when it was begun before.
+        let moved = step.progress != Progress::Todo
+            || child
+                .created_at
+                .is_some_and(|made| child.raw.since > Some(made + 60_000));
+        if let (Some(at), true) = (child.raw.since, moved) {
             activity.push(Event {
                 state: Some(step.state.clone()),
                 step: Some(step.name.clone()),
@@ -307,26 +321,73 @@ fn stage_word(word: &str) -> Option<Stage> {
     })
 }
 
-/// The stage a step's title names, and what the step is called under it.
-fn step_name(title: &str, item: &str) -> (Option<Stage>, String) {
-    let cut = [" — ", " – ", " - ", ": "]
+/// A step's title taken apart: the stage it names, the words that name it where they stand apart ("Fix"), and what the
+/// step is called under it.
+struct Named {
+    stage: Option<Stage>,
+    word: Option<String>,
+    name: String,
+}
+
+fn step_name(title: &str, item: &str) -> Named {
+    const BETWEEN: [&str; 4] = [" — ", " – ", " - ", ": "];
+    let first = BETWEEN
         .iter()
         .filter_map(|s| title.find(s).map(|i| (i, i + s.len())))
         .min();
-    if let Some((head, rest)) = cut.map(|(a, b)| (title[..a].trim(), title[b..].trim())) {
-        let words: Vec<&str> = head.split_whitespace().collect();
+    let last = BETWEEN
+        .iter()
+        .filter_map(|s| title.rfind(s).map(|i| (i, i + s.len())))
+        .max();
+    // The stage comes first ("Fix — …"), or last ("… - Testing").
+    let ends = [
+        first.map(|(a, b)| (title[..a].trim(), title[b..].trim(), 3)),
+        last.map(|(a, b)| (title[b..].trim(), title[..a].trim(), 1)),
+    ];
+    for (word, rest, most) in ends.into_iter().flatten() {
+        let words: Vec<&str> = word.split_whitespace().collect();
         let stage = words.iter().find_map(|w| stage_word(w));
-        if stage.is_some() && words.len() <= 3 && !rest.is_empty() {
+        if stage.is_some() && words.len() <= most && !rest.is_empty() {
+            let word = calm(word);
             let name = if rest.to_lowercase() == item.to_lowercase() {
-                calm(head)
+                word.clone()
             } else {
                 rest.to_owned()
             };
-            return (stage, name);
+            let word = Some(word);
+            return Named { stage, word, name };
         }
     }
     let first = title.split_whitespace().next().unwrap_or_default();
-    (stage_word(first), title.to_owned())
+    Named {
+        stage: stage_word(first),
+        word: None,
+        name: title.to_owned(),
+    }
+}
+
+/// An item's steps. Where two are called the same under different stages, the word of the stage tells them apart.
+fn steps(
+    children: &[Linked],
+    item: &str,
+    types: &Types,
+    is_me: impl Fn(&Option<String>) -> bool,
+) -> Vec<Step> {
+    let (mut steps, words): (Vec<Step>, Vec<Option<String>>) = children
+        .iter()
+        .map(|c| step(c, item, types, is_me(&c.raw.assignee_id)))
+        .unzip();
+    let names: Vec<String> = steps.iter().map(|s| s.name.to_lowercase()).collect();
+    for (i, (step, word)) in steps.iter_mut().zip(words).enumerate() {
+        let same = names
+            .iter()
+            .enumerate()
+            .any(|(j, n)| i != j && *n == names[i]);
+        if let (true, Some(word)) = (same, word) {
+            step.name = word;
+        }
+    }
+    steps
 }
 
 /// "TEST" as "Test"; a short one ("QA") stays.
@@ -341,23 +402,24 @@ fn calm(word: &str) -> String {
         .unwrap_or_default()
 }
 
-fn step(child: &Linked, item: &str, types: &Types, mine: bool) -> Step {
+/// One step, and the words of its title that name its stage.
+fn step(child: &Linked, item: &str, types: &Types, mine: bool) -> (Step, Option<String>) {
     let raw = &child.raw;
     let kind = kind_of(&raw.type_name, types);
-    let (stage, name) = if kind == ItemKind::Task {
-        let (named, name) = step_name(&raw.title, item);
+    let (stage, word, name) = if kind == ItemKind::Task {
+        let named = step_name(&raw.title, item);
         // DevOps' own word for the kind of work, where the title says nothing.
-        let stage = named.unwrap_or(match child.activity.as_str() {
+        let stage = named.stage.unwrap_or(match child.activity.as_str() {
             "Requirements" | "Design" => Stage::Plan,
             "Testing" => Stage::Test,
             "Deployment" => Stage::Release,
             _ => Stage::Build,
         });
-        (stage, name)
+        (stage, named.word, named.name)
     } else {
-        (Stage::Build, raw.title.clone())
+        (Stage::Build, None, raw.title.clone())
     };
-    Step {
+    let step = Step {
         id: raw.id,
         kind,
         type_name: raw.type_name.clone(),
@@ -372,7 +434,8 @@ fn step(child: &Linked, item: &str, types: &Types, mine: bool) -> Step {
         state: raw.state.clone(),
         assignee: raw.assignee.clone(),
         mine,
-    }
+    };
+    (step, word)
 }
 
 // ---- What happened ----
@@ -704,6 +767,8 @@ mod tests {
                 Some(Stage::Test),
                 "Test the bill with a tip",
             ),
+            ("The bill is wrong - Testing", Some(Stage::Test), "Testing"),
+            ("Tips: totals – QA", Some(Stage::Test), "Tips: totals"),
             // A stage's word further on is about something else.
             ("Latest prices", None, "Latest prices"),
             (
@@ -713,8 +778,44 @@ mod tests {
             ),
             ("", None, ""),
         ] {
-            assert_eq!(named(title), (stage, name.to_owned()), "{title}");
+            let got = named(title);
+            assert_eq!((got.stage, got.name.as_str()), (stage, name), "{title}");
         }
+    }
+
+    #[test]
+    fn steps_of_one_name_are_told_apart_and_a_reopened_one_is_said() {
+        let fake = Canned(
+            |r: &Request| {
+                Ok(match r {
+                    Request::Linked { ids } if ids == &[1] => {
+                        let mut item = work(1, "Bug", "New", "The bill is wrong", None);
+                        let child = |id: u32| json!({ "rel": "System.LinkTypes.Hierarchy-Forward", "url": format!("https://dev.azure.com/example/_apis/wit/workItems/{id}") });
+                        item["relations"] = json!([child(2), child(3), child(4), child(5)]);
+                        json!({ "value": [item] })
+                    }
+                    Request::Linked { .. } => {
+                        let mut reopened = work(4, "Task", "New", "Test: tips", None);
+                        reopened["fields"]["System.CreatedDate"] = "2026-12-01T10:00:00Z".into();
+                        let mut new = work(5, "Task", "New", "Test: totals", None);
+                        new["fields"]["System.CreatedDate"] = "2026-12-20T10:00:00Z".into();
+                        json!({ "value": [
+                            work(2, "Task", "New", "Analysis: Split bills", None),
+                            work(3, "Task", "New", "Development: split bills", None),
+                            reopened,
+                            new,
+                        ]})
+                    }
+                    _ => json!({ "value": [] }),
+                })
+            },
+            Mutex::default(),
+        );
+        let item = read(&fake).expect("item");
+        let names: Vec<_> = item.steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Analysis", "Development", "tips", "totals"]);
+        let moved: Vec<_> = item.activity.iter().map(|e| e.step.as_deref()).collect();
+        assert_eq!(moved, [Some("tips")]);
     }
 
     #[test]
@@ -887,10 +988,10 @@ mod tests {
             |r: &Request| match r {
                 Request::Linked { .. } => {
                     let mut item = work(1, "Bug", "New", "One", None);
-                    item["relations"] = json!([
-                        { "rel": "ArtifactLink", "url": pull_url(70, "%2F") },
-                        { "rel": "ArtifactLink", "url": pull_url(71, "%2F") },
-                    ]);
+                    let links: Vec<_> = (70..80)
+                        .map(|id| json!({ "rel": "ArtifactLink", "url": pull_url(id, "%2F") }))
+                        .collect();
+                    item["relations"] = links.into();
                     Ok(json!({ "value": [item] }))
                 }
                 Request::PullRequest { .. } => Err(Refused::Forbidden),
@@ -904,8 +1005,32 @@ mod tests {
         let pulls = asked
             .iter()
             .filter(|r| matches!(r, Request::PullRequest { .. }));
-        assert_eq!(pulls.count(), 1, "one refusal says it for all");
+        assert_eq!(pulls.count(), REFUSALS, "a few say it for all");
         drop(asked);
+
+        // Some are in a repository the user may not see: the others still show.
+        let mixed = Canned(
+            |r: &Request| match r {
+                Request::Linked { .. } => {
+                    let mut item = work(1, "Bug", "New", "One", None);
+                    let links: Vec<_> = (70..80)
+                        .map(|id| json!({ "rel": "ArtifactLink", "url": pull_url(id, "%2F") }))
+                        .collect();
+                    item["relations"] = links.into();
+                    Ok(json!({ "value": [item] }))
+                }
+                Request::PullRequest { id, .. } if id % 2 == 0 => {
+                    Ok(pull(*id, "active", false, &[]))
+                }
+                Request::PullRequest { .. } => Err(Refused::Forbidden),
+                _ => Ok(json!({ "value": [] })),
+            },
+            Mutex::default(),
+        );
+        let item = read(&mixed).expect("item");
+        assert!(!item.pull_requests_refused);
+        let shown: Vec<_> = item.pull_requests.iter().map(|p| p.id).collect();
+        assert_eq!(shown, [78, 76, 74, 72, 70]);
 
         // An item that is gone.
         let gone = Canned(
@@ -960,7 +1085,9 @@ mod tests {
                     Request::Query { .. } => json!({ "workItems": [{ "id": 1 }] }),
                     Request::Items { ids } => {
                         let mut all = others.clone();
-                        all.push(work(1, "Bug", "New", "One", Some(person("Ann Lee", ANN))));
+                        if !all.iter().any(|i| i["id"] == 1) {
+                            all.push(work(1, "Bug", "New", "One", Some(person("Ann Lee", ANN))));
+                        }
                         let wanted = |i: &Value| ids.iter().any(|id| i["id"] == *id);
                         let found: Vec<_> = all.into_iter().filter(wanted).collect();
                         json!({ "value": found })
@@ -1065,10 +1192,29 @@ mod tests {
             (76, 7),
             (77, 2),
         ];
-        let (reading, asked) = list(Ok(&pulls), others, &mut learned);
+        let (reading, asked) = list(Ok(&pulls), others.clone(), &mut learned);
         assert_eq!(asked, [77, 76, 75, 74]);
         let two = reading.expect("reading").items.pop().expect("an item");
         assert_eq!((two.id, two.pulls_waiting), (2, 2));
+
+        // The last open item was closed too: the ones a pull request waits on stay.
+        let mut closed = others;
+        closed.push(work(
+            1,
+            "Bug",
+            "Closed",
+            "One",
+            Some(person("Ann Lee", ANN)),
+        ));
+        let (reading, _) = list(Ok(&pulls), closed, &mut learned);
+        let mut left: Vec<_> = reading
+            .expect("reading")
+            .items
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        left.sort_unstable();
+        assert_eq!(left, [1, 2, 3]);
     }
 
     #[test]

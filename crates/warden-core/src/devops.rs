@@ -823,6 +823,9 @@ pub struct WorkItem {
 pub struct Learned {
     /// The user's id in DevOps, as an item assigned to them gives it.
     pub me: Option<String>,
+    /// The project's own name for itself, which an item gives: a closed one is only of interest from this project, also
+    /// once nothing is open.
+    project: Option<String>,
     /// The items each of their open pull requests is linked to, the one asked for longest ago first.
     links: VecDeque<(u32, Vec<u32>)>,
 }
@@ -870,6 +873,8 @@ struct Fields {
     project: String,
     #[serde(rename = "System.Parent")]
     parent: Option<u32>,
+    #[serde(rename = "System.CreatedDate")]
+    created: Option<String>,
     #[serde(rename = "System.ChangedDate")]
     changed: Option<String>,
     #[serde(rename = "Microsoft.VSTS.Common.StateChangeDate")]
@@ -1082,7 +1087,9 @@ pub fn read_items(
     let project = own
         .iter()
         .find_map(|id| all.get(id))
-        .map(|raw| raw.project.clone());
+        .map(|raw| raw.project.clone())
+        .or(learned.project.take());
+    learned.project.clone_from(&project);
     let found = mine
         .iter()
         .find_map(|id| all.get(id)?.assignee_id.clone())

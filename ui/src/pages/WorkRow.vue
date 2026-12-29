@@ -20,7 +20,7 @@ const props = defineProps<{ item: WorkItem; href: string; open: boolean }>();
         :aria-current="props.open ? 'true' : undefined"
         :class="[
           'grid min-h-11 grid-cols-work items-center gap-x-3 px-4 text-13 text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator',
-          props.open ? 'bg-chip-off hov:bg-press press:bg-press' : 'hov:bg-row-hover press:bg-row-press',
+          props.open ? 'bg-chip-off hov:bg-press press:bg-press-strong' : 'hov:bg-row-hover press:bg-row-press',
         ]"
         :data-item="props.item.id"
       >

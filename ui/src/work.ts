@@ -173,6 +173,15 @@ export const stepText = (s: WorkStep, opens: boolean): string =>
     .filter(Boolean)
     .join('\n');
 
+/** A pull request's title without the item's number many start with, which the card already says. */
+export const pullName = (p: Pick<WorkPull, 'title'>): string => p.title.replace(/^#\d+\s*[-–—:]?\s*/, '') || p.title;
+
+/** All of a pull request, for its tooltip: the row cuts a long title and branch short, and leaves out when. */
+export function pullTip(p: WorkPull, now: number): string {
+  const when = p.at === null ? '' : `, ${p.state === 'merged' ? 'merged' : 'opened'} ${stamp(p.at, now)}`;
+  return `${p.title}\n${p.repository}, into ${p.target}${when}`;
+}
+
 export const PULL_STATE: Record<WorkPull['state'], { name: string; look: 'quiet' | 'open' | 'done' }> = {
   draft: { name: 'Draft', look: 'quiet' },
   review: { name: 'In review', look: 'open' },

@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkEvent, WorkStage } from './api';
 import { NOW } from './test/state';
-import { event, openedItem, step, workItem as item } from './test/work';
-import { eventText, groupsOf, howLong, isLong, matches, sorted, stagesOf, stamp, tabOf, whole } from './work';
+import { event, openedItem, pull, step, workItem as item } from './test/work';
+import {
+  eventText,
+  groupsOf,
+  howLong,
+  isLong,
+  matches,
+  pullName,
+  pullTip,
+  sorted,
+  stagesOf,
+  stamp,
+  tabOf,
+  whole,
+} from './work';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -124,6 +137,23 @@ describe('work', () => {
       [{ kind: 'pullMerged', pullRequest: 705 }, 'Pull request 705 merged'],
     ];
     for (const [e, text] of said) expect(eventText(event(e))).toBe(text);
+  });
+
+  it("drops the number a pull request's title starts with", () => {
+    for (const [title, name] of [
+      ['#57595 Say who has no supervisor', 'Say who has no supervisor'],
+      ['#57595 - Activation check', 'Activation check'],
+      ['Fix #57595', 'Fix #57595'],
+      ['#57595', '#57595'],
+    ])
+      expect(pullName({ title: title! })).toBe(name);
+  });
+
+  it('says all of a pull request in its tooltip, with when', () => {
+    const p = pull({ state: 'merged', title: '#11 Fix the hours', target: 'release/1.2' });
+    expect(pullTip({ ...p, at: null }, 0)).toBe('#11 Fix the hours\nShop front, into release/1.2');
+    expect(pullTip({ ...p, at: 0 }, 0)).toMatch(/release\/1\.2, merged \d\d:\d\d$/);
+    expect(pullTip({ ...p, state: 'draft', at: 0 }, 0)).toMatch(/, opened \d\d:\d\d$/);
   });
 
   it('says when: the time today, the day before that', () => {

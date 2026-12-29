@@ -220,6 +220,56 @@ describe('DevOpsPage', () => {
     expect(p.find('[data-panel]').exists()).toBe(false);
   });
 
+  it('closes the item before the search, which stays, and unfolds the group its row is in', async () => {
+    server(() => view());
+    start();
+    const p = await page();
+    const escape = async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+    };
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    await p.get('input[type=search]').setValue('tess');
+    go('devops/11');
+    await flushPromises();
+    await escape();
+    expect(location.hash).toBe('#/devops');
+    expect(p.get<HTMLInputElement>('input[type=search]').element.value).toBe('tess');
+    expect(document.activeElement).toBe(p.get('[data-item="11"]').element);
+    await escape();
+    expect(p.find('input[type=search]').exists()).toBe(false);
+    go('devops/11');
+    await flushPromises();
+    await p.get('[data-group=test] [data-band]').trigger('click');
+    expect(p.find('[data-item="11"]').exists()).toBe(false);
+    await escape();
+    expect(document.activeElement).toBe(p.get('[data-item="11"]').element);
+  });
+
+  it('reads no item once the window is away, and again when it is back', async () => {
+    let answer: (r: Response) => void = () => {};
+    const paths: string[] = [];
+    vi.stubGlobal('fetch', (path: string) => {
+      paths.push(path);
+      return path === '/api/devops'
+        ? new Promise<Response>((r) => (answer = r))
+        : Promise.resolve(new Response(JSON.stringify(opened(11))));
+    });
+    start();
+    go('devops/11');
+    await page();
+    store.away = true;
+    answer(new Response(JSON.stringify(view())));
+    await flushPromises();
+    expect(paths).toEqual(['/api/devops']);
+    store.away = false;
+    await flushPromises();
+    answer(new Response(JSON.stringify(view())));
+    await flushPromises();
+    expect(paths).toEqual(['/api/devops', '/api/devops', '/api/devops/items/11']);
+  });
+
   it("gives an item in the list's place the focus, and brings the list back to search or group it", async () => {
     server(() => view());
     start();

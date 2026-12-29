@@ -551,6 +551,14 @@ export const PAGES: {
     viewport: { width: 1280, height: 900 },
   },
   {
+    // In a short window the list and the panel each scroll on their own.
+    name: 'devops-item-short',
+    path: '/?desktop#/devops/4110',
+    fixture: 'devops',
+    ready: '[data-activity]',
+    viewport: { width: 1280, height: 560 },
+  },
+  {
     name: 'devops-item-no-steps',
     path: '/?desktop#/devops/4116',
     fixture: 'devops',
@@ -1902,10 +1910,17 @@ async function checkStates(browser: Browser, shots: string, jobs: Job[]): Promis
           failures++;
           console.error(`FAIL ${p.name} (${theme}): its animations did not settle within 15 s`);
         }
-        // Only the app's own areas scroll (the content panel, a modal's body); the page itself never does.
+        // Only the app's own areas scroll (the content panel, a modal's body); the page itself never does. On DevOps, which
+        // fills the window, the content panel does not either: its cards do.
         const overflow = await page.evaluate(() => {
           const d = document.scrollingElement ?? document.documentElement;
-          return { sh: d.scrollHeight, h: window.innerHeight, sw: d.scrollWidth, w: window.innerWidth };
+          const filled = document.querySelector('.work-page')?.closest('main');
+          return {
+            sh: Math.max(d.scrollHeight, window.innerHeight + (filled ? filled.scrollHeight - filled.clientHeight : 0)),
+            h: window.innerHeight,
+            sw: d.scrollWidth,
+            w: window.innerWidth,
+          };
         });
         if (overflow.sh > overflow.h || overflow.sw > overflow.w) {
           failures++;

@@ -114,7 +114,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
       tabindex="0"
       role="group"
       :aria-label="about?.title ?? `Work item ${props.id}`"
-      class="min-h-0 flex-auto overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
+      class="relative min-h-0 flex-auto overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
       data-panel-body
     >
       <p v-if="openError" role="alert" class="border-b border-divider px-6 py-2.5 text-13 font-medium text-attn">

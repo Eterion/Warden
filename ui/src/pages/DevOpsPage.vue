@@ -317,7 +317,7 @@ const olderText = computed(() => {
         >
           {{ error ?? problem?.message }}
         </p>
-        <div class="min-h-0 flex-auto overflow-y-auto" data-list>
+        <div class="relative min-h-0 flex-auto overflow-y-auto" data-list>
           <p
             v-if="tab === 'chats' ? !data?.readAt || !chatRows.length : !listed.length"
             role="status"

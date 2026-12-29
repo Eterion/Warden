@@ -96,7 +96,7 @@ pub struct FakeDevOps {
         )>,
     >,
     pub refuse: Mutex<Option<warden_core::devops::Refused>>,
-    /// How long it asks to be left alone in an answer it gives, once.
+    /// How long it asks to be left alone in the answer with the items, once.
     pub wait_s: std::sync::atomic::AtomicU64,
 }
 
@@ -166,7 +166,13 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
     }
 
     fn asked_to_wait(&self) -> u64 {
-        self.wait_s.swap(0, std::sync::atomic::Ordering::Relaxed)
+        let sent = self.sent.lock().expect("lock");
+        match sent.last() {
+            Some((_, warden_core::devops::Request::Items { .. }, _)) => {
+                self.wait_s.swap(0, std::sync::atomic::Ordering::Relaxed)
+            }
+            _ => 0,
+        }
     }
 }
 

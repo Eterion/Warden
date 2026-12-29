@@ -21,17 +21,15 @@ pub const DEVOPS_HOST: &str = "dev.azure.com";
 
 /// The most items one request may ask for by id (Azure DevOps' own limit).
 const BATCH: usize = 200;
-/// The most of the user's open items a reading takes, the ones changed last first.
-pub const MAX_ITEMS: usize = 1000;
 /// The longest answer read. The work item types come with their forms, so they are by far the largest.
 const MAX_TYPES: u64 = 24 * 1024 * 1024;
 const MAX_ANSWER: u64 = 8 * 1024 * 1024;
 /// Titles, states and names longer than this are cut (Azure DevOps' own limit for a title is 255).
 const MAX_TEXT: usize = 255;
-/// How long to leave DevOps alone when it asks for it without saying how long. What it says is kept to, up to a day (a
-/// longer one can only be a mistake, and would shut the page for good).
+/// How long to leave DevOps alone when it asks for it without saying how long.
 const WAIT_S: u64 = 60;
-const MAX_WAIT_S: u64 = 24 * 60 * 60;
+/// A wait this short is waited out in the middle of a reading; a longer one ends it.
+const SHORT_WAIT_S: u64 = 5;
 
 /// Which organisation's project the page shows. Only names: the token is never beside them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,8 +352,7 @@ impl DevOpsEndpoint for AzureDevOps {
 
 /// The seconds a `Retry-After` header asks for (DevOps sends a number, never a date).
 fn wait_of(header: &str) -> Option<u64> {
-    let seconds: u64 = header.trim().parse().ok()?;
-    Some(seconds.min(MAX_WAIT_S))
+    header.trim().parse().ok()
 }
 
 /// An answer's body, decided from its status before it is touched. A sign-in page counts as a refused token whatever
@@ -470,6 +467,21 @@ impl Types {
     }
 }
 
+/// Sends one of a reading's requests, first keeping to a wait DevOps asked for in the answer before it.
+fn ask(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    request: &Request,
+    token: &Secret,
+) -> Result<String, Refused> {
+    match endpoint.asked_to_wait() {
+        0 => {}
+        seconds @ 1..=SHORT_WAIT_S => std::thread::sleep(Duration::from_secs(seconds)),
+        seconds => return Err(Refused::Busy { seconds }),
+    }
+    endpoint.send(at, request, token)
+}
+
 fn unexpected() -> Refused {
     Refused::Failed("an answer was not in the expected form".into())
 }
@@ -507,10 +519,10 @@ pub fn read_types(
         #[serde(default)]
         work_item_types: Vec<Named>,
     }
-    let types: List<Type> = serde_json::from_str(&endpoint.send(at, &Request::Types, token)?)
+    let types: List<Type> = serde_json::from_str(&ask(endpoint, at, &Request::Types, token)?)
         .map_err(|_| unexpected())?;
     let categories: List<TypeCategory> =
-        serde_json::from_str(&endpoint.send(at, &Request::Categories, token)?)
+        serde_json::from_str(&ask(endpoint, at, &Request::Categories, token)?)
             .map_err(|_| unexpected())?;
     let mut out = Types::default();
     for t in types.value {
@@ -635,14 +647,6 @@ pub struct WorkItem {
     pub tasks: usize,
 }
 
-/// The user's open items.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reading {
-    pub items: Vec<WorkItem>,
-    /// More than [`MAX_ITEMS`] are open, so the ones untouched for longest are missing.
-    pub cut: bool,
-}
-
 /// One item as DevOps gives it.
 struct Raw {
     id: u32,
@@ -656,8 +660,8 @@ struct Raw {
     changed_at: Option<i64>,
 }
 
-/// The query for the user's items: `who` is whom they belong to. Open ones of this project only, so [`MAX_ITEMS`]
-/// counts nothing else, changed last first.
+/// The query for the user's items: `who` is whom they belong to. Open ones of this project only, so no
+/// closed one is asked for by id, changed last first.
 fn query(who: &str, types: &Types) -> Request {
     let quoted = |name: &str| format!("'{}'", name.replace('\'', "''"));
     let listed = |names: &[&str]| {
@@ -689,13 +693,14 @@ fn query(who: &str, types: &Types) -> Request {
 const EVER_MINE: &str = "EVER [System.AssignedTo] = @me";
 const MINE_NOW: &str = "[System.AssignedTo] = @me";
 
-/// Reads the user's open items: two queries, then the items' fields and those of the parents of their tasks.
+/// Reads the user's open items, all of them, changed last first: two queries, then the items' fields and those of the
+/// parents of their tasks.
 pub fn read_items(
     endpoint: &dyn DevOpsEndpoint,
     at: &Connection,
     token: &Secret,
     types: &Types,
-) -> Result<Reading, Refused> {
+) -> Result<Vec<WorkItem>, Refused> {
     let ids = |who: &str| -> Result<Vec<u32>, Refused> {
         #[derive(Deserialize)]
         struct Id {
@@ -706,14 +711,12 @@ pub fn read_items(
         struct Found {
             work_items: Vec<Id>,
         }
-        let found: Found = serde_json::from_str(&endpoint.send(at, &query(who, types), token)?)
+        let found: Found = serde_json::from_str(&ask(endpoint, at, &query(who, types), token)?)
             .map_err(|_| unexpected())?;
         Ok(found.work_items.into_iter().map(|w| w.id).collect())
     };
-    let mut ever = ids(EVER_MINE)?;
+    let ever = ids(EVER_MINE)?;
     let mine: HashSet<u32> = ids(MINE_NOW)?.into_iter().collect();
-    let cut = ever.len() > MAX_ITEMS;
-    ever.truncate(MAX_ITEMS);
     let open = |raw: &Raw| !types.closed(&raw.type_name, &raw.state);
     let mut all: HashMap<u32, Raw> = HashMap::new();
     for raw in fetch(endpoint, at, token, &ever)? {
@@ -761,17 +764,18 @@ pub fn read_items(
         at
     };
     let mut order: Vec<u32> = Vec::new();
+    let mut listed: HashSet<u32> = HashSet::new();
     let mut tasks: HashMap<u32, usize> = HashMap::new();
     for id in own {
         let row = row_of(id);
-        if !order.contains(&row) {
+        if listed.insert(row) {
             order.push(row);
         }
         if row != id {
             *tasks.entry(row).or_default() += 1;
         }
     }
-    let items = order
+    Ok(order
         .into_iter()
         .filter_map(|id| all.remove(&id))
         .map(|raw| WorkItem {
@@ -787,8 +791,7 @@ pub fn read_items(
             state: raw.state,
             assignee: raw.assignee,
         })
-        .collect();
-    Ok(Reading { items, cut })
+        .collect())
 }
 
 /// The items with these ids, in no order; one that is gone, or that the user may not see, is left out.
@@ -832,7 +835,7 @@ fn fetch(
     for ids in ids.chunks(BATCH) {
         let request = Request::Items { ids: ids.to_vec() };
         let list: List<Option<Item>> =
-            serde_json::from_str(&endpoint.send(at, &request, token)?).map_err(|_| unexpected())?;
+            serde_json::from_str(&ask(endpoint, at, &request, token)?).map_err(|_| unexpected())?;
         out.extend(list.value.into_iter().flatten().map(|item| {
             Raw {
                 id: item.id,
@@ -1112,9 +1115,7 @@ mod tests {
         assert_eq!(read(503, Some("0"), ""), Err(Refused::Busy { seconds: 1 }));
         assert_eq!(
             read(429, Some("999999"), ""),
-            Err(Refused::Busy {
-                seconds: MAX_WAIT_S
-            })
+            Err(Refused::Busy { seconds: 999_999 })
         );
         assert!(
             matches!(read(500, None, "secret"), Err(Refused::Failed(why)) if !why.contains("secret"))
@@ -1158,6 +1159,8 @@ mod tests {
         ever: Vec<u32>,
         mine: Vec<u32>,
         sent: Mutex<Vec<Request>>,
+        /// The wait asked for in the first answer.
+        wait_s: AtomicU64,
     }
 
     fn item(
@@ -1233,9 +1236,17 @@ mod tests {
             }
             .to_string())
         }
+
+        fn asked_to_wait(&self) -> u64 {
+            if self.sent.lock().expect("sent").is_empty() {
+                0
+            } else {
+                self.wait_s.swap(0, Ordering::Relaxed)
+            }
+        }
     }
 
-    fn read(fake: &Fake) -> Reading {
+    fn read(fake: &Fake) -> Vec<WorkItem> {
         let token = Secret::from("t".to_owned());
         let types = read_types(fake, &at(), &token).expect("types");
         read_items(fake, &at(), &token, &types).expect("items")
@@ -1259,10 +1270,10 @@ mod tests {
             ever: vec![6, 7, 1, 2, 3, 4, 8, 10],
             mine: vec![2, 3, 4, 6, 7, 8],
             sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
         };
-        let reading = read(&fake);
-        let rows: Vec<_> = reading
-            .items
+        let items = read(&fake);
+        let rows: Vec<_> = items
             .iter()
             .map(|i| (i.id, i.mine, i.tasks, i.assignee.as_deref()))
             .collect();
@@ -1277,8 +1288,7 @@ mod tests {
                 (5, false, 1, None),
             ]
         );
-        assert!(!reading.cut);
-        let first = &reading.items[0];
+        let first = &items[0];
         assert_eq!(first.title, "Item 1");
         assert_eq!((first.kind, first.stage), (ItemKind::Bug, Stage::Test));
         assert_eq!(first.since, parse_rfc3339_ms("2026-12-20T10:00:00.5Z"));
@@ -1306,8 +1316,9 @@ mod tests {
             ever: vec![2, 4, 6],
             mine: vec![2, 4, 6],
             sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
         };
-        let items = read(&fake).items;
+        let items = read(&fake);
         assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 4, 6]);
         // Not known, rather than when it last changed.
         assert_eq!(items[2].since, None);
@@ -1321,8 +1332,9 @@ mod tests {
             ever: vec![],
             mine: vec![],
             sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
         };
-        assert!(read(&fake).items.is_empty());
+        assert!(read(&fake).is_empty());
         let sent = fake.sent.lock().expect("sent");
         let Request::Query { wiql } = &sent[2] else {
             panic!("{sent:?}");
@@ -1338,21 +1350,58 @@ mod tests {
     }
 
     #[test]
-    fn many_items_are_read_in_batches_up_to_the_limit() {
-        let ids: Vec<u32> = (1..=MAX_ITEMS as u32 + 1).collect();
+    fn every_open_item_is_read_in_batches() {
+        // The task changed longest ago, so it comes last; it still counts on the item changed last.
+        let ids: Vec<u32> = (1..=2_501).collect();
+        let mut items: Vec<_> = ids
+            .iter()
+            .map(|id| item(*id, "Bug", "New", None, None))
+            .collect();
+        items[2_500] = item(2_501, "Task", "Active", Some("Ann"), Some(1));
         let fake = Fake {
-            items: ids
-                .iter()
-                .map(|id| item(*id, "Bug", "New", None, None))
-                .collect(),
+            items,
             ever: ids,
+            mine: vec![2_501],
+            sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
+        };
+        let items = read(&fake);
+        assert_eq!(items.len(), 2_500);
+        assert_eq!((items[0].id, items[0].tasks), (1, 1));
+        let sent = fake.sent.lock().expect("sent");
+        let batches: Vec<usize> = sent
+            .iter()
+            .filter_map(|r| match r {
+                Request::Items { ids } => Some(ids.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(batches.len(), 13);
+        assert!(batches.iter().all(|n| *n <= BATCH));
+    }
+
+    #[test]
+    fn a_wait_asked_for_in_an_answer_holds_before_the_next_request() {
+        let fake = |wait_s| Fake {
+            items: vec![],
+            ever: vec![],
             mine: vec![],
             sent: Mutex::default(),
+            wait_s: AtomicU64::new(wait_s),
         };
-        let reading = read(&fake);
-        assert_eq!((reading.items.len(), reading.cut), (MAX_ITEMS, true));
-        let batches = fake.sent.lock().expect("sent").len() - 4;
-        assert_eq!(batches, MAX_ITEMS / BATCH);
+        let token = Secret::from("t".to_owned());
+        // A long one ends the reading there and then.
+        let long = fake(600);
+        assert!(matches!(
+            read_types(&long, &at(), &token),
+            Err(Refused::Busy { seconds: 600 })
+        ));
+        assert_eq!(long.sent.lock().expect("sent").len(), 1);
+        // A short one is waited out.
+        let short = fake(1);
+        let started = std::time::Instant::now();
+        assert!(read_types(&short, &at(), &token).is_ok());
+        assert!(started.elapsed() >= Duration::from_secs(1));
     }
 
     #[test]

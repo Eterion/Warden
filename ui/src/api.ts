@@ -262,8 +262,6 @@ export interface WorkItem {
 export interface DevOps {
   readAt: number | null;
   problem: DevOpsProblem | null;
-  /** There are more items than a reading takes; those changed last are here. */
-  cut: boolean;
   items: WorkItem[];
 }
 

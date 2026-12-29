@@ -9,6 +9,11 @@ import { store } from './store';
 
 const EVERY_MS = 2 * 60_000;
 
+/** How many connections were made in Settings: another token for the same project can be another person's. */
+const connections = ref(0);
+/** Settings connected Warden to DevOps: an open page forgets the items it shows and reads again. */
+export const connectionMade = (): void => void connections.value++;
+
 export interface DevOpsFeed {
   /** The items as last read; null until there are any, and while DevOps is not connected. */
   data: Ref<DevOps | null>;
@@ -43,18 +48,16 @@ export function useDevOps(): DevOpsFeed {
 
   const every = useIntervalFn(() => void read(api.devops), EVERY_MS, { immediate: false });
   watch(
-    // A problem that comes or goes too: another token was given in Settings. Where the page's own reading brought it, the
-    // server answers from that reading.
     [
       () => store.away,
       () => store.connected,
       () => store.state?.devops?.organization,
       () => store.state?.devops?.project,
-      () => store.state?.devops?.problem?.message,
+      connections,
     ],
-    ([away, , organization, project], [, , before, projectBefore]) => {
+    ([away, , organization, project, count], [, , before, projectBefore, countBefore]) => {
       every.pause();
-      if (organization !== before || project !== projectBefore) data.value = null;
+      if (organization !== before || project !== projectBefore || count !== countBefore) data.value = null;
       if (away || !organization) return;
       every.resume();
       void read(api.devops);

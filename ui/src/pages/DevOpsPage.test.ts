@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DevOps, DevOpsSummary, State } from '../api';
+import { connectionMade } from '../devops';
 import { go } from '../route';
 import { apply, store } from '../store';
 import { NOW, state } from '../test/state';
@@ -17,7 +18,7 @@ const items = [
   workItem({ id: 13, title: 'The tip', stage: 'release', state: 'Tested' }),
   workItem({ id: 14, title: 'Old menu', changedAt: NOW - 40 * DAY }),
 ];
-const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, cut: false, items, ...over });
+const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, ...over });
 
 /** A server with these items; any other request answers the state. */
 function server(answer: () => DevOps | { status: number; error: string }) {
@@ -180,13 +181,16 @@ describe('DevOpsPage', () => {
     expect(location.hash).toBe('#/settings/devops');
   });
 
-  it('shows the items again as soon as another token works', async () => {
+  it('reads again at once when another token is given for the same project', async () => {
     let answer = view({ problem: REFUSED, items: [items[0]!] });
     server(() => answer);
     start({ problem: REFUSED });
     const p = await page();
     answer = view();
     start();
+    connectionMade();
+    await p.vm.$nextTick();
+    expect(shown(p)).toEqual([]);
     await flushPromises();
     expect(p.find('[data-devops-problem]').exists()).toBe(false);
     expect(shown(p)).toEqual(['10', '11']);
@@ -231,15 +235,10 @@ describe('DevOpsPage', () => {
     expect(location.hash).toBe('#/settings/devops');
   });
 
-  it('says when a list is empty, and when there are more items than it reads', async () => {
-    let answer = view({ items: [] });
-    server(() => answer);
+  it('says when a list is empty', async () => {
+    server(() => view({ items: [] }));
     start();
     const p = await page();
     expect(p.get('[data-devops-none]').text()).toBe('Nothing under way right now.');
-    answer = view({ cut: true });
-    await p.get('[data-devops-read]').trigger('click');
-    await flushPromises();
-    expect(p.text()).toContain('Only the 5 items changed last are here.');
   });
 });

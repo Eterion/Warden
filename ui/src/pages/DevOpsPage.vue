@@ -16,7 +16,7 @@ import WhoMark from '../components/WhoMark.vue';
 import WIconButton from '../components/WIconButton.vue';
 import WTextField from '../components/WTextField.vue';
 import { useDevOps } from '../devops';
-import { count, resetTime } from '../format';
+import { resetTime } from '../format';
 import { openSettings, route, WORK_TABS, type WorkTab } from '../route';
 import { act, store } from '../store';
 import { groupsOf, matches, sorted, tabOf, type GroupBy } from '../work';
@@ -257,10 +257,6 @@ async function open(item: number): Promise<void> {
       <ul v-else class="divide-y divide-divider">
         <WorkRow v-for="i in sorted(listed, tab)" :key="i.id" :item="i" @open="open(i.id)" />
       </ul>
-
-      <p v-if="data?.cut" class="border-t border-divider px-4 py-3 text-12 text-tertiary">
-        Only the {{ count(data.items.length) }} items changed last are here.
-      </p>
     </section>
   </div>
 </template>

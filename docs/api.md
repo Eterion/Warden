@@ -253,8 +253,6 @@ interface DevOpsView {
   /** When they were last read; the items are from then, whatever has failed since. */
   readAt: number | null;
   problem: DevOpsProblem | null;
-  /** There are more than the 1,000 a reading takes; those changed last are here. */
-  cut: boolean;
   items: WorkItem[];
 }
 
@@ -516,11 +514,11 @@ An entry's address is built from its id, never taken from a changelog or an answ
 
 The user's open work items, read with a personal access token the user makes and pastes into Settings › DevOps (Work Items: Read and Code: Read, one organisation). Warden only reads: every request it can send is one variant of `warden_core::devops::Request`, over HTTPS to `dev.azure.com` with the token as Basic auth, following no redirect. The two that are a `POST` (a query, and a batch of items by id) change nothing.
 
-A reading is asked for by the open DevOps page (every two minutes while the window is visible), never in the background; one runs at a time. It asks for the project's types with their states and which types are tasks (kept for 12 hours, read again when the user asks), then for the open items that are or once were assigned to the user (so one handed to a tester still shows, with who has it; the 1,000 changed last at most), which of them are assigned to the user now, their fields 200 at a time, and the parents of their tasks. An item is open while its state's category is neither Completed nor Removed. A task shows as the open item it belongs to, counted there; one without such an item is a row of its own, and so is one whose item is in another project or in a state Warden does not know, so nothing hides under a closed item.
+A reading is asked for by the open DevOps page (every two minutes while the window is visible), never in the background; one runs at a time. It asks for the project's types with their states and which types are tasks (kept for 12 hours, read again when the user asks), then for the open items that are or once were assigned to the user (so one handed to a tester still shows, with who has it), which of them are assigned to the user now, their fields 200 at a time, and the parents of their tasks. An item is open while its state's category is neither Completed nor Removed. A task shows as the open item it belongs to, counted there; one without such an item is a row of its own, and so is one whose item is in another project or in a state Warden does not know, so nothing hides under a closed item.
 
 The stage comes from the state's name by general words (tested, release: `release`; test, verify: `test`; discovery, analysis, design, ready for development: `plan`), else from its category (Proposed: `notStarted`; any other: `build`).
 
-A refused token (`401`, `203`, a redirect or a sign-in page), one without the right to read work items (`403`), an unknown organisation or project (`404`) and a busy service (`429`, `503`) are said as a `DevOpsProblem`; the last items stay. A `Retry-After`, in a refusal or in an answer, is kept to whoever asks next, another connection included, for a day at most. The log says when Warden connected, with how many requests the first reading took and for how long, when it disconnected, and once why a reading failed: never a name, title or token.
+A refused token (`401`, `203`, a redirect or a sign-in page), one without the right to read work items (`403`), an unknown organisation or project (`404`) and a busy service (`429`, `503`) are said as a `DevOpsProblem`; the last items stay. A `Retry-After`, in a refusal or in an answer, is kept to before the next request, whoever asks for it, another connection included: up to five seconds are waited out within a reading, a longer wait ends it. The log says when Warden connected, with how many requests the first reading took and for how long, when it disconnected, and once why a reading failed: never a name, title or token.
 
 The token is kept in Windows Credential Manager (a generic credential named `Warden: Azure DevOps token`, with the data folder in brackets for any other than the default, the same however the folder is written), taken out only for a reading, and removed by disconnecting and by uninstalling. Titles, states and people stay in memory.
 

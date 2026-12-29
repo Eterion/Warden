@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 use warden_core::devops::{
-    self, Connection, DevOpsEndpoint, Reading, Refused, Request, TokenStore, Types, WorkItem,
+    self, Connection, DevOpsEndpoint, Refused, Request, TokenStore, Types, WorkItem,
 };
 use warden_core::secret::Secret;
 use warden_core::time::now_ms;
@@ -22,7 +22,7 @@ const TYPES_FRESH_MS: i64 = 12 * 60 * 60 * 1000;
 struct State {
     types: Option<(i64, Types)>,
     /// The last reading that worked, and when.
-    reading: Option<(i64, Reading)>,
+    reading: Option<(i64, Vec<WorkItem>)>,
     /// When DevOps was last asked, whatever came of it.
     tried_at: Option<i64>,
     /// DevOps asked to be left alone until then.
@@ -73,8 +73,6 @@ pub struct DevOpsSummary {
 pub struct DevOpsView {
     read_at: Option<i64>,
     problem: Option<ProblemView>,
-    /// There were more items than a reading takes.
-    cut: bool,
     items: Vec<WorkItem>,
 }
 
@@ -175,19 +173,21 @@ impl Desk {
             Some(Refused::Busy { seconds }) => *seconds,
             _ => 0,
         };
-        let seconds = i64::try_from(seconds.max(endpoint.asked_to_wait())).unwrap_or(0);
+        let seconds = seconds.max(endpoint.asked_to_wait());
+        let ms = i64::try_from(seconds)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(1000);
         let mut s = self.lock();
-        s.not_before = s.not_before.max(now_ms() + seconds * 1000);
+        s.not_before = s.not_before.max(now_ms().saturating_add(ms));
     }
 
     fn view(&self) -> DevOpsView {
         let s = self.lock();
-        let (read_at, reading) = s.reading.as_ref().map(|(at, r)| (*at, r)).unzip();
+        let (read_at, items) = s.reading.clone().unzip();
         DevOpsView {
             read_at,
             problem: s.problem.clone(),
-            cut: reading.is_some_and(|r| r.cut),
-            items: reading.map(|r| r.items.clone()).unwrap_or_default(),
+            items: items.unwrap_or_default(),
         }
     }
 }
@@ -382,7 +382,7 @@ impl App {
             let s = self.devops.lock();
             s.reading
                 .as_ref()
-                .is_some_and(|(_, r)| r.items.iter().any(|i| i.id == id))
+                .is_some_and(|(_, items)| items.iter().any(|i| i.id == id))
         };
         let url = self
             .devops_connection()
@@ -417,7 +417,7 @@ fn read(
     at: &Connection,
     token: &Secret,
     types: Option<(i64, Types)>,
-) -> Result<((i64, Types), Reading), Refused> {
+) -> Result<((i64, Types), Vec<WorkItem>), Refused> {
     let types = match types {
         Some(types) => types,
         None => (now_ms(), devops::read_types(endpoint, at, token)?),

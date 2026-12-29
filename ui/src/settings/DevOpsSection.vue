@@ -10,6 +10,7 @@ import SettingGroup from '../components/SettingGroup.vue';
 import SettingRow from '../components/SettingRow.vue';
 import WButton from '../components/WButton.vue';
 import WTextField from '../components/WTextField.vue';
+import { connectionMade } from '../devops';
 import { go } from '../route';
 import { act, store } from '../store';
 
@@ -54,6 +55,7 @@ async function connect(): Promise<void> {
   error.value = await act(() => api.connectDevOps(organization.value, project.value, pasted || undefined));
   busy.value = false;
   if (error.value) return;
+  connectionMade();
   token.value = '';
   changing.value = false;
   void focus('[data-devops-open]');

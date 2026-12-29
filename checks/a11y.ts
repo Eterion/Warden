@@ -491,7 +491,7 @@ export const PAGES: {
   {
     // On the Overview each session's line says its work item, and how far that is; one line in full from the keyboard.
     name: 'overview-items',
-    path: '/?desktop#/overview',
+    path: '/?desktop',
     fixture: 'devopsOverview',
     ready: '[data-session-item]',
     steps: [{ focus: '[data-now-row=d4] a' }, { waitFor: '[role=tooltip]' }],
@@ -499,7 +499,7 @@ export const PAGES: {
   },
   {
     name: 'overview-items-narrow',
-    path: '/?desktop#/overview',
+    path: '/?desktop',
     fixture: 'devopsOverview',
     ready: '[data-session-item]',
     steps: [{ hover: '[data-now-row=d5]' }],

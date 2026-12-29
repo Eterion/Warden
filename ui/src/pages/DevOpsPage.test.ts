@@ -220,6 +220,26 @@ describe('DevOpsPage', () => {
     expect(p.find('[data-panel]').exists()).toBe(false);
   });
 
+  it("gives an item in the list's place the focus, and brings the list back to search or group it", async () => {
+    server(() => view());
+    start();
+    const p = await page();
+    (p.get('.work-list').element as HTMLElement).style.display = 'none';
+    go('devops/10');
+    await flushPromises();
+    expect(document.activeElement).toBe(p.get('[data-panel-body]').element);
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    expect(location.hash).toBe('#/devops');
+    expect(document.activeElement).toBe(p.get('input[type=search]').element);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    go('devops/10');
+    await flushPromises();
+    await p.findAll('[role=radio]')[1]!.trigger('click');
+    await flushPromises();
+    expect(location.hash).toBe('#/devops');
+  });
+
   it('shows what the list knows until the item is read, and drops an answer for another item', async () => {
     const waiting: Record<string, (r: Response) => void> = {};
     vi.stubGlobal('fetch', (path: string) =>

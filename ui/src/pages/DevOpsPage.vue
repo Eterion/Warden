@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // DevOps: the user's open work items from Azure DevOps, one quiet list. The tabs are links (#/devops, #/devops/release…),
 // so back and forward work, and so are the rows: an item opens beside the list, or in its place in a narrow window
-// (#/devops/57595). What is under way is grouped by stage, kind or who has it. Amber only says what the user must do: give Warden another token, or other names.
+// (#/devops/57595). What is under way is grouped by stage, kind or who has it. Amber only says what the user must do:
+// give Warden another token, or other names.
 import { RefreshCw, Search, X } from '@lucide/vue';
 import { useEventListener, useLocalStorage } from '@vueuse/core';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
@@ -53,6 +54,7 @@ const page = useTemplateRef<HTMLElement>('page');
 const q = computed(() => query.value.trim());
 
 async function search(on: boolean): Promise<void> {
+  if (on) uncover();
   searching.value = on;
   query.value = '';
   await nextTick();
@@ -85,12 +87,18 @@ const row = computed(() => data.value?.items.find((i) => i.id === opened.value) 
 const list = useTemplateRef<HTMLElement>('list');
 const panel = useTemplateRef<InstanceType<typeof WorkPanel>>('panel');
 
-/** In the list's place it takes focus: its row is not there to keep it. */
+/** The item is in the list's place, in a narrow window. */
+const covers = (): boolean => !!list.value && getComputedStyle(list.value).display === 'none';
+/** It takes focus there: its row is not there to keep it. */
 watch(opened, async (id) => {
   if (id === null) return;
   await nextTick();
-  if (list.value && getComputedStyle(list.value).display === 'none') panel.value?.focus();
+  if (covers()) panel.value?.focus();
 });
+/** Searching or grouping the list brings it back. */
+function uncover(): void {
+  if (covers()) go(workPath(tab.value));
+}
 async function close(): Promise<void> {
   const id = opened.value;
   go(workPath(tab.value));
@@ -110,7 +118,10 @@ const GROUPS: { value: GroupBy; label: string }[] = [
 const kept = useLocalStorage<string>('warden.devops.group', 'stage');
 const groupBy = computed<GroupBy>({
   get: () => GROUPS.find((g) => g.value === kept.value)?.value ?? 'stage',
-  set: (v) => (kept.value = v),
+  set: (v) => {
+    kept.value = v;
+    uncover();
+  },
 });
 const listed = computed(() => lists.value[tab.value].filter((i) => !q.value || matches(q.value, i)));
 const groups = computed(() => groupsOf(listed.value, groupBy.value));

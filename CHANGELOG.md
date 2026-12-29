@@ -2,6 +2,16 @@
 
 What changed in each Warden release, newest first.
 
+## 0.8.0
+
+### New
+
+- DevOps, a new page in the sidebar: your open Azure DevOps work items by stage, kind or who has them, with how long each has been so. What was handed to somebody else still shows, and so does a closed item while your pull request waits. Connect it in Settings › DevOps with a read-only token you make. Warden only ever reads from DevOps, and keeps the token in Windows Credential Manager.
+- Open an item to see its steps, pull requests and activity beside the list.
+- Each item shows the Claude and Codex sessions that work on it, found by the item's number in their name or branch. The items with a session that waits for you come first, and the sidebar counts them.
+- An item's estimate stands next to the time Claude and Codex worked on it, for each step and in all, without the time they waited for you. Warden counts from the day you connect it.
+- The Overview says under each session's name which work item it is for and how far that is, and a click opens it.
+
 ## 0.7.0
 
 ### New

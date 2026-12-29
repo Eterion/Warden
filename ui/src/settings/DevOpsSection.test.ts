@@ -112,7 +112,10 @@ describe('DevOpsSection', () => {
     };
     expect(await said(' Example ')).toBe('');
     expect(await said('')).toBe('');
+    expect(page.text()).toContain('Leave it empty');
     expect(await said('other')).toBe('Changing it starts the time counted on your items over.');
+    // The token Warden has is the other one's.
+    expect(page.text()).not.toContain('Leave it empty');
   });
 
   it('forgets a refusal once the change is cancelled', async () => {

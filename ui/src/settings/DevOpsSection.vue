@@ -156,14 +156,16 @@ async function disconnect(): Promise<void> {
         </SettingRow>
         <SettingRow title="Token" for="devops-token">
           <template #help>{{
-            now ? 'Leave it empty to keep the one Warden has.' : 'A personal access token that can only read.'
+            now && !another
+              ? 'Leave it empty to keep the one Warden has.'
+              : 'A personal access token that can only read.'
           }}</template>
           <WTextField
             id="devops-token"
             v-model="token"
             type="password"
             autocomplete="off"
-            :required="!now"
+            :required="!now || another"
             aria-describedby="devops-token-how"
             class="w-64"
           />

@@ -42,6 +42,9 @@ export const ALLOWED_LINKS = [
   'http://www.w3.org/2000/svg', // the SVG namespace, which every SVG file names (never fetched)
 ];
 
+/** Azure DevOps, which Warden reads: its address names an organisation, so only a made-up one or a placeholder. */
+const DEVOPS_URL = /^https:\/\/dev\.azure\.com(?:\/(?:example(?![\w.-])|[{$%].*|$)|$)/;
+
 /** Reserved for examples (RFC 2606, RFC 6761) or this computer. */
 function isExampleOrLocalHost(host: string): boolean {
   const h = host.toLowerCase().replace(/\.$/, '');
@@ -148,6 +151,7 @@ export function personalPathsRule(names: RegExp | null): Rule {
         if (isExampleOrLocalHost(host) || ALLOWED_HOSTS.includes(host.toLowerCase())) continue;
         // A link that ends a sentence keeps its full stop or comma out of the comparison.
         const bare = m.match.replace(/[.,;:!?*_]+$/, '');
+        if (DEVOPS_URL.test(bare)) continue;
         const link = ALLOWED_LINKS.find((l) => bare.startsWith(l) && endsAtABoundary(l, bare.slice(l.length)));
         if (link) {
           listed.push({ line: m.line, from: m.index, to: m.index + link.length });

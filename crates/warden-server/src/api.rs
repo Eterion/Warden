@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::path::{Component, Path, PathBuf};
 use warden_core::model::Provider;
+use warden_core::secret::Secret;
 
 /// How long a UI request waits for a change before answering anyway.
 const LONG_POLL: std::time::Duration = std::time::Duration::from_secs(50);
@@ -115,6 +116,23 @@ struct UseResetBody {
 #[serde(deny_unknown_fields)]
 struct OpenNewsBody {
     entry: String,
+}
+
+/// `token` left out keeps the one Warden has.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectBody {
+    organization: String,
+    project: String,
+    token: Option<Secret>,
+}
+
+/// One of the two: an item on the page, or the page where an organisation's tokens are made.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OpenDevOpsBody {
+    item: Option<u32>,
+    tokens_of: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -232,6 +250,29 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
             ("POST", ["news", "open"]) => {
                 let b: OpenNewsBody = self::body(body)?;
                 app.open_news(&b.entry)?;
+            }
+            ("GET", ["devops"]) => {
+                return Ok(Some(
+                    serde_json::to_value(app.devops(false)?).unwrap_or_default(),
+                ));
+            }
+            ("POST", ["devops", "read"]) => {
+                return Ok(Some(
+                    serde_json::to_value(app.devops(true)?).unwrap_or_default(),
+                ));
+            }
+            ("PUT", ["devops"]) => {
+                let b: ConnectBody = self::body(body)?;
+                app.connect_devops(&b.organization, &b.project, b.token)?;
+            }
+            ("DELETE", ["devops"]) => app.disconnect_devops()?,
+            ("POST", ["devops", "open"]) => {
+                let b: OpenDevOpsBody = self::body(body)?;
+                match (b.item, b.tokens_of) {
+                    (Some(id), None) => app.open_work_item(id)?,
+                    (None, Some(organization)) => app.open_token_page(&organization)?,
+                    _ => return Err(ApiError::bad("Name one item, or one organisation.")),
+                }
             }
             ("POST", ["logs", "open"]) => app.open_log_folder()?,
             ("POST", ["update", "install"]) => app.install_update()?,

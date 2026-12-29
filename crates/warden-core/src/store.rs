@@ -196,6 +196,10 @@ pub struct Settings {
     /// The Memory page's filter. An absent or malformed object uses the default without failing the settings file.
     #[serde(deserialize_with = "lenient_memory_filter")]
     pub memory_filter: MemoryFilter,
+    /// The Azure DevOps project the DevOps page reads; `None` while it is not connected. Its token is in Windows
+    /// Credential Manager, never here. A value of the wrong shape loads as `None`, never failing the file.
+    #[serde(deserialize_with = "lenient_default")]
+    pub devops: Option<crate::devops::Connection>,
 }
 
 fn lenient_memory_filter<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MemoryFilter, D::Error> {
@@ -328,6 +332,7 @@ impl Default for Settings {
             soonest_reset_only: false,
             memory_scale: MemoryScale::default(),
             memory_filter: MemoryFilter::default(),
+            devops: None,
         }
     }
 }

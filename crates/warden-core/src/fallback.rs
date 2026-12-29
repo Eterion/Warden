@@ -83,12 +83,12 @@ pub fn open_folder(folder: &Path) -> io::Result<()> {
         .map(drop)
 }
 
-/// Opens a page of one of the changelogs News reads in the user's own browser, without waiting for it: only an
+/// Opens a page Warden built the address of (a changelog entry, a work item) in the user's own browser, without waiting for it: only an
 /// `https://` address on one of the hosts Warden may call. Passed as one argument, never through a shell.
 pub fn open_link(url: &str) -> io::Result<()> {
     use crate::policy::{ALLOWED_OUTBOUND_HOSTS, https_host};
     if !https_host(url).is_some_and(|h| ALLOWED_OUTBOUND_HOSTS.contains(&h)) {
-        return Err(io::Error::other("not a changelog's address"));
+        return Err(io::Error::other("not an address Warden opens"));
     }
     let root = std::env::var_os("SystemRoot")
         .ok_or_else(|| io::Error::other("Windows' own folder is not known"))?;
@@ -701,7 +701,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_changelogs_address_is_opened() {
+    fn only_an_address_on_an_allowed_host_is_opened() {
         for bad in [
             "https://example.com/",
             "http://claude.com/changelog",

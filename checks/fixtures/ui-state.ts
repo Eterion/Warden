@@ -1,7 +1,7 @@
 // Made-up states for the rendered accessibility check and its screenshots: the UI is served by `vite preview`
 // with this standing in for the local server's API (docs/api.md). No real account is read.
 
-import type { Account, Bin, Candidate, News, NewsItem, Session, State } from '../../ui/src/api.ts';
+import type { DevOps, WorkItem, Account, Bin, Candidate, News, NewsItem, Session, State } from '../../ui/src/api.ts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -147,6 +147,7 @@ export function normalState(now: number): State {
       },
     ],
     news: { unseen: 3, checking: false, checkedAt: now - 2 * HOUR, pickedAt: now - 2 * HOUR },
+    devops: null,
   };
 }
 
@@ -815,5 +816,102 @@ export function memoryDay(
       peakShare: null,
       series: [],
     },
+  };
+}
+
+/**
+ * The DevOps page's items: 'read' as on a normal day; 'refused' once DevOps no longer takes the token, the last items
+ * still there; 'none' while nothing is open.
+ */
+export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): DevOps {
+  const DAY = 24 * HOUR;
+  const item = (
+    id: number,
+    kind: WorkItem['kind'],
+    stage: WorkItem['stage'],
+    state: string,
+    title: string,
+    assignee: string | null,
+    /** Hours ago: since when in this state, and last changed. */
+    since: number,
+    changed = since,
+    tasks = 0,
+  ): WorkItem => ({
+    id,
+    kind,
+    typeName: { bug: 'Bug', feature: 'Feature', story: 'User Story', task: 'Task', other: 'Support' }[kind],
+    title,
+    state,
+    stage,
+    assignee,
+    mine: assignee === 'Ada Berg',
+    since: now - since * HOUR,
+    changedAt: now - changed * HOUR,
+    tasks,
+  });
+  const items = [
+    item(4101, 'feature', 'plan', 'In Discovery', 'Let guests pay a deposit when they book a table', 'Ada Berg', 50, 3),
+    item(
+      4102,
+      'feature',
+      'plan',
+      'Ready for Development',
+      'Show the kitchen how long each order has waited',
+      'Milan Ode',
+      130,
+      20,
+      1,
+    ),
+    item(
+      4110,
+      'bug',
+      'build',
+      'Active',
+      'The bill is wrong when two people split a bottle of wine',
+      'Ada Berg',
+      5,
+      1,
+      2,
+    ),
+    item(
+      4115,
+      'story',
+      'build',
+      'Development in Progress',
+      'Waiters see allergies on the order before they send it to the kitchen, also for guests who only sit at the bar',
+      'Ada Berg',
+      250,
+      7,
+    ),
+    item(4116, 'bug', 'build', 'Implemented', 'The menu forgets its language after a restart', 'Ada Berg', 22),
+    item(4117, 'task', 'build', 'Active', 'Update the packages of the booking page', 'Ada Berg', 30),
+    item(4120, 'bug', 'test', 'Ready for test', 'Opening hours on holidays show the day before', 'Tess Lund', 270, 100),
+    item(
+      4121,
+      'bug',
+      'test',
+      'Testing in progress',
+      'A table booked twice within a second shows only once',
+      'Tess Lund',
+      0.3,
+    ),
+    item(4122, 'story', 'test', 'Ready for test', "Print the day's bookings on one page", null, 60),
+    item(4130, 'bug', 'notStarted', 'New', 'Search does not find dishes with an accent in their name', 'Ada Berg', 40),
+    item(4131, 'story', 'notStarted', 'New', "Remember a guest's favourite table", 'Ada Berg', 200),
+    item(4132, 'other', 'notStarted', 'New', "Export last year's bookings for the accountant", 'Ada Berg', 18),
+    item(4140, 'bug', 'release', 'Ready for Release', 'The tip is missing from the printed bill', 'Ada Berg', 28, 10),
+    item(4143, 'bug', 'release', 'Tested', 'Cancelling a booking sends the email twice', 'Ada Berg', 70),
+  ];
+  return {
+    readAt: now - (kind === 'refused' ? 3 * DAY : 0),
+    problem:
+      kind === 'refused'
+        ? {
+            kind: 'token',
+            message: 'DevOps does not take the token. It may be wrong, expired or made for another organisation.',
+          }
+        : null,
+    cut: false,
+    items: kind === 'none' ? [] : items,
   };
 }

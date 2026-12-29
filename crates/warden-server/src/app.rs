@@ -1,5 +1,6 @@
 //! The server's state and everything it does with accounts: reading usage, checking identity, changing settings.
 
+use crate::devops::{self, DevOpsSummary};
 use crate::news::{self, NewsSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,7 @@ use warden_core::claude::{self, UsageEndpoint};
 use warden_core::codex::{self, LogTail};
 use warden_core::codex_resets::{self, Reset, ResetsEndpoint};
 use warden_core::detect::{self, Env, Tool};
+use warden_core::devops::Connection;
 use warden_core::fallback;
 use warden_core::hooks::{self, HookTool, Setup, Setups, Want};
 use warden_core::in_step;
@@ -62,7 +64,7 @@ pub trait Desktop: Send + Sync {
     fn set_start_with_windows(&self, on: bool) -> io::Result<()>;
     /// Opens a folder in Explorer ("Open log folder").
     fn open_folder(&self, folder: &Path) -> io::Result<()>;
-    /// Opens a changelog's page in the user's browser (News).
+    /// Opens a page in the user's browser: a changelog's (News) or Azure DevOps' (the DevOps page).
     fn open_link(&self, url: &str) -> io::Result<()>;
     /// Installs the downloaded update and starts Warden again ("Install and restart"); Warden closes for it.
     fn install_update(&self) -> io::Result<()>;
@@ -284,6 +286,8 @@ pub struct App {
     memory_changed: Condvar,
     /// News, with a lock of its own: never held while the state's is taken.
     pub(crate) news: news::Desk,
+    /// The DevOps page, with locks of its own: never held while the state's is taken.
+    pub(crate) devops: devops::Desk,
 }
 
 type CodexSender = std::sync::mpsc::Sender<notify::Result<notify::Event>>;
@@ -440,6 +444,8 @@ pub struct StateView {
     /// Main's own skills, by name.
     skills: Vec<Skill>,
     news: NewsSummary,
+    /// The connection to Azure DevOps; `null` while there is none.
+    devops: Option<DevOpsSummary>,
     desktop: Option<DesktopView>,
     /// A newer Warden, found by the desktop app; `null` when there is nothing newer and in the demo server.
     update: Option<UpdateView>,
@@ -653,6 +659,7 @@ impl App {
             memory_sample: Mutex::new((0, false)),
             memory_changed: Condvar::new(),
             news,
+            devops: devops::Desk::default(),
         };
         // The sessions the CLIs' own lists hold, before the hooks' pipe opens and before the first usage reading: the
         // first answer already has every session Warden can know about at start, each under its main session again
@@ -788,6 +795,7 @@ impl App {
                 .collect(),
             skills: inner.skills.clone(),
             news: self.news.summary(),
+            devops: s.devops.as_ref().map(|at| self.devops.summary(at)),
             desktop: inner.start_with_windows.map(|on| DesktopView {
                 start_with_windows: on,
             }),
@@ -2181,9 +2189,32 @@ impl App {
         self.lock().settings.setup_done
     }
 
-    /// News changed: the window reads its count, and an open News page itself, again.
-    pub(crate) fn news_changed(&self) {
+    /// News or the DevOps connection changed: the window reads the state, and an open page of theirs itself, again.
+    pub(crate) fn desk_changed(&self) {
         self.touch_sessions(&mut self.lock());
+    }
+
+    /// Where the DevOps page reads and where its token is kept; without it (some tests) the page cannot connect.
+    #[must_use]
+    pub fn with_devops(mut self, desk: devops::Desk) -> App {
+        self.devops = desk;
+        self
+    }
+
+    /// The Azure DevOps project the user connected.
+    pub(crate) fn devops_connection(&self) -> Option<Connection> {
+        self.lock().settings.devops.clone()
+    }
+
+    /// Saves the connection, or that there is none. One that cannot be saved is not kept either.
+    pub(crate) fn keep_devops(&self, at: Option<Connection>) -> ApiResult<()> {
+        let mut inner = self.lock();
+        let before = std::mem::replace(&mut inner.settings.devops, at);
+        let saved = self.save_settings(&mut inner);
+        if saved.is_err() {
+            inner.settings.devops = before;
+        }
+        saved
     }
 
     /// Main's own skills, as last read.

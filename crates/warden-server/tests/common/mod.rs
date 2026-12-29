@@ -48,6 +48,121 @@ pub const CLAUDE_ANSWER: &str = r#"{
     "extra_usage": {"is_enabled": false, "monthly_limit": null, "used_credits": null, "utilization": null}
 }"#;
 
+/// The desktop app's own parts, stood in for: only the addresses it was asked to open.
+#[derive(Default)]
+pub struct FakeDesktop {
+    pub opened: Mutex<Vec<String>>,
+}
+
+impl Desktop for FakeDesktop {
+    fn start_with_windows(&self) -> bool {
+        false
+    }
+    fn set_start_with_windows(&self, _on: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn open_folder(&self, _folder: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn open_link(&self, url: &str) -> std::io::Result<()> {
+        self.opened.lock().expect("lock").push(url.to_owned());
+        Ok(())
+    }
+    fn install_update(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One made-up work item: id, type, state, title, assignee, parent (0: none).
+pub type FakeItem = (
+    u32,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    u32,
+);
+
+/// Stands in for Azure DevOps: made-up items in its own form, every request sent and the token it came with. `refuse`
+/// answers every request that way until it is taken back.
+#[derive(Default)]
+pub struct FakeDevOps {
+    pub items: Mutex<Vec<FakeItem>>,
+    pub sent: Mutex<
+        Vec<(
+            warden_core::devops::Connection,
+            warden_core::devops::Request,
+            String,
+        )>,
+    >,
+    pub refuse: Mutex<Option<warden_core::devops::Refused>>,
+}
+
+impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
+    fn send(
+        &self,
+        at: &warden_core::devops::Connection,
+        request: &warden_core::devops::Request,
+        token: &Secret,
+    ) -> Result<String, warden_core::devops::Refused> {
+        use warden_core::devops::Request;
+        self.sent.lock().expect("lock").push((
+            at.clone(),
+            request.clone(),
+            token.expose().to_owned(),
+        ));
+        if let Some(refused) = self.refuse.lock().expect("lock").clone() {
+            return Err(refused);
+        }
+        let items = self.items.lock().expect("lock").clone();
+        let states = serde_json::json!([
+            { "name": "New", "category": "Proposed" },
+            { "name": "Active", "category": "InProgress" },
+            { "name": "Ready for test", "category": "Proposed" },
+            { "name": "Closed", "category": "Completed" },
+        ]);
+        let answer = match request {
+            Request::Types => serde_json::json!({ "value": [
+                { "name": "Bug", "states": states },
+                { "name": "Task", "states": states },
+            ]}),
+            Request::Categories => serde_json::json!({ "value": [
+                { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
+            ]}),
+            Request::Query { wiql } => {
+                let ids: Vec<_> = items
+                    .iter()
+                    .filter(|i| i.4 == "Ann" || wiql.contains("EVER"))
+                    .map(|i| serde_json::json!({ "id": i.0 }))
+                    .collect();
+                serde_json::json!({ "workItems": ids })
+            }
+            Request::Items { ids } => {
+                let found: Vec<_> = items
+                    .iter()
+                    .filter(|i| ids.contains(&i.0))
+                    .map(|&(id, kind, state, title, who, parent)| {
+                        let mut fields = serde_json::json!({
+                            "System.WorkItemType": kind,
+                            "System.State": state,
+                            "System.Title": title,
+                            "System.AssignedTo": { "displayName": who },
+                            "System.ChangedDate": "2026-12-28T10:00:00Z",
+                            "Microsoft.VSTS.Common.StateChangeDate": "2026-12-20T10:00:00Z",
+                        });
+                        if parent != 0 {
+                            fields["System.Parent"] = parent.into();
+                        }
+                        serde_json::json!({ "id": id, "fields": fields })
+                    })
+                    .collect();
+                serde_json::json!({ "value": found })
+            }
+        };
+        Ok(answer.to_string())
+    }
+}
+
 /// Stands in for Anthropic's usage endpoint and remembers the tokens it was sent and whether each request asked for the
 /// limit resets. As the endpoint, it answers the `cedar_ember` block only when asked.
 #[derive(Default)]
@@ -295,6 +410,9 @@ pub struct Fixture {
     pub sign_in_server: Arc<FakeSignInServer>,
     pub resets: Arc<FakeResetsEndpoint>,
     pub news: Arc<FakeNews>,
+    pub devops: Arc<FakeDevOps>,
+    /// Where the DevOps token is kept, apart from Windows' own store.
+    pub devops_token: Arc<warden_core::devops::InMemory>,
     pub log: Arc<Mutex<String>>,
     pub sign_ins: Arc<Mutex<Vec<(Provider, PathBuf, PathBuf)>>>,
     /// The `warden` binary the routing hook is written to run; it need not exist unless a test runs the hook.
@@ -323,6 +441,8 @@ impl Fixture {
             endpoint: Arc::new(FakeEndpoint::default()),
             resets: Arc::new(FakeResetsEndpoint::default()),
             news: Arc::new(FakeNews::default()),
+            devops: Arc::default(),
+            devops_token: Arc::default(),
             sign_in_server,
             log: Arc::new(Mutex::new(String::new())),
             sign_ins: Arc::new(Mutex::new(Vec::new())),
@@ -404,6 +524,7 @@ impl Fixture {
                         })
                     }),
                 ),
+                devops: (self.devops.clone(), self.devops_token.clone()),
             },
             0,
         )

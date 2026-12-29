@@ -1840,5 +1840,167 @@
     "bg": ["panel", "row-off", "row-press"],
     "min": 4.5,
     "use": "a stage's line of the steps"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "stage-plan-fill"],
+    "min": 4.5,
+    "use": "a work item's state on the filled part of its pill"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "stage-build-fill"],
+    "min": 4.5,
+    "use": "a work item's state on the filled part of its pill"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "stage-test-fill"],
+    "min": 4.5,
+    "use": "a work item's state on the filled part of its pill"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "stage-release-fill"],
+    "min": 4.5,
+    "use": "a work item's state on the filled part of its pill"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "a stage's dot beside its group's name"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "row-hover", "row-press"],
+    "min": 4.5,
+    "use": "a work item's state on the rest of its pill"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "row-press", "row-press"],
+    "min": 4.5,
+    "use": "a work item's state on the rest of its pill"
   }
 ]

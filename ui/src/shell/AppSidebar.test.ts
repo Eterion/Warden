@@ -378,8 +378,21 @@ describe('AppSidebar', () => {
       ['Memory', '#/memory'],
       ['News', '#/news'],
     ]);
-    // How many items are new, while some are.
+    // DevOps right after the Overview, while Warden is connected to it.
     store.state = state([]);
+    store.state.devops = { organization: 'example', project: 'Example', problem: null };
+    await flushPromises();
+    expect(bar.findAll('nav a').map((a) => a.attributes('href'))).toEqual([
+      '#/overview',
+      '#/devops',
+      '#/memory',
+      '#/news',
+    ]);
+    go('devops/release');
+    await flushPromises();
+    expect(current()).toEqual(['DevOps']);
+    store.state.devops = null;
+    // How many items are new, while some are.
     store.state.news.unseen = 2;
     await flushPromises();
     expect(bar.get('a[href="#/news"]').text()).toBe('News 2 new');

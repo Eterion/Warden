@@ -111,6 +111,13 @@ describe('personal-paths', () => {
     assert.ok(caught(personalPaths, 'docs/x.md', 'see http://buildbox:8080/job').length > 0, 'internal URL not caught');
     assert.ok(caught(personalPaths, 'checks/x.ts', "const h = 'build01.corp';").length > 0, 'internal host not caught');
     assert.ok(caught(personalPaths, 'docs/x.md', 'on nas.local').length > 0, 'internal host not caught');
+    for (const link of [
+      'https://dev.azure.com/contoso/Payroll/_workitems/edit/1',
+      'https://dev.azure.com/example-real/_git/x',
+      'http://dev.azure.com/example',
+    ]) {
+      assert.ok(caught(personalPaths, 'docs/x.md', `see ${link}`).length > 0, `${link} not caught`);
+    }
   });
 
   it('allows placeholders, example and loopback addresses, the usage endpoint and the listed links', () => {
@@ -128,6 +135,14 @@ describe('personal-paths', () => {
       caught(personalPaths, 'crates/x/src/lib.rs', '"https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"'),
       [],
     );
+    for (const link of [
+      'https://dev.azure.com',
+      'https://dev.azure.com/',
+      'https://dev.azure.com/example/Example/_workitems/edit/1',
+      'https://dev.azure.com/{organization}/_usersSettings/tokens',
+    ]) {
+      assert.deepEqual(caught(personalPaths, 'crates/x/src/lib.rs', `"${link}"`), [], link);
+    }
     assert.ok(
       caught(personalPaths, 'crates/x/src/lib.rs', '"https://api.openai.com/v1"').length > 0,
       'other OpenAI host allowed',

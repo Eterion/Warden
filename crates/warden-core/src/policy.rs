@@ -8,7 +8,8 @@ pub const BIND_IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 /// The only hosts Warden may call over the network: Anthropic's usage endpoint and sign-in server, ChatGPT's backend
 /// for Codex accounts' banked resets, the GitHub hosts the installed app's updates come from (the release manifest
 /// and installer on `github.com`, which sends the download on to GitHub's release asset hosts), and the sites of the
-/// official changelogs News reads (Claude's and Codex's; Claude Code's releases are on `github.com`).
+/// official changelogs News reads (Claude's and Codex's; Claude Code's releases are on `github.com`), and Azure DevOps, only read
+/// and only once the user connected it.
 pub const ALLOWED_OUTBOUND_HOSTS: &[&str] = &[
     "api.anthropic.com",
     "platform.claude.com",
@@ -18,6 +19,7 @@ pub const ALLOWED_OUTBOUND_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
     "claude.com",
     "learn.chatgpt.com",
+    "dev.azure.com",
 ];
 
 /// The host of a plain `https://` address: `None` for any other scheme, or one with a user, a port or any character

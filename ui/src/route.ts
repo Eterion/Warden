@@ -1,15 +1,19 @@
 // Which page shows and which modal is open, kept in the address: # or #/overview for the Overview (what Warden opens
-// on), #/memory (today's; #/memory/2026-11-20 a past day's), #/news; #/settings/app, #/settings/appearance,
-// #/settings/accounts, #/settings/accounts/add, or #/add-account for Add account on its own, from the sidebar. So each
+// on), #/memory (today's; #/memory/2026-11-20 a past day's), #/devops (its list of what is under way; #/devops/release
+// and so on another), #/news; #/settings/app, #/settings/appearance, #/settings/accounts, #/settings/accounts/add,
+// #/settings/devops, or #/add-account for Add account on its own, from the sidebar. So each
 // state has its own link and the back button goes back to it. A modal opens over the page it was opened on, which stays
 // underneath.
 
 import { useEventListener } from '@vueuse/core';
 import { computed, ref, shallowRef, watch } from 'vue';
 
-export const SECTIONS = ['app', 'appearance', 'accounts'] as const;
+export const SECTIONS = ['app', 'appearance', 'accounts', 'devops'] as const;
 export type Section = (typeof SECTIONS)[number];
-export type Page = 'overview' | 'memory' | 'news';
+export type Page = 'overview' | 'devops' | 'memory' | 'news';
+/** The DevOps page's lists. */
+export const WORK_TABS = ['active', 'not-started', 'release', 'quiet'] as const;
+export type WorkTab = (typeof WORK_TABS)[number];
 
 const hash = ref(typeof location === 'undefined' ? '' : location.hash);
 if (typeof window !== 'undefined') useEventListener(window, 'hashchange', () => (hash.value = location.hash));
@@ -28,6 +32,8 @@ interface PageAt {
   page: Page;
   /** The Memory page's day (yyyy-MM-dd); null: today. */
   day: string | null;
+  /** The DevOps page's list. */
+  tab: WorkTab;
   /** Its address, to go back to from a modal. */
   hash: string;
 }
@@ -35,12 +41,13 @@ interface PageAt {
 /** The addresses that open a modal over the page. */
 const MODALS = ['settings', 'add-account'];
 /** The page under a modal: the one shown when it opened. */
-const lastPage = shallowRef<PageAt>({ page: 'overview', day: null, hash: '' });
+const lastPage = shallowRef<PageAt>({ page: 'overview', day: null, tab: 'active', hash: '' });
 const pageNow = computed<PageAt>(() => {
   const [first, second = ''] = parts.value;
   if (MODALS.includes(first ?? '')) return lastPage.value;
-  const at: PageAt = { page: 'overview', day: null, hash: hash.value };
+  const at: PageAt = { page: 'overview', day: null, tab: 'active', hash: hash.value };
   if (first === 'memory') return { ...at, page: 'memory', day: realDay(second) ? second : null };
+  if (first === 'devops') return { ...at, page: 'devops', tab: WORK_TABS.find((t) => t === second) ?? 'active' };
   if (first === 'news') return { ...at, page: 'news' };
   return at;
 });
@@ -65,6 +72,8 @@ export const route = {
   page: computed(() => pageNow.value.page),
   /** The day the Memory page shows (yyyy-MM-dd); null: today. */
   day: computed(() => pageNow.value.day),
+  /** The list the DevOps page shows. */
+  tab: computed(() => pageNow.value.tab),
 };
 
 export function go(path: string): void {

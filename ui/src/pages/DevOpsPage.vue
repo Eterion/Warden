@@ -1,0 +1,256 @@
+<script setup lang="ts">
+// DevOps: the user's open work items from Azure DevOps, one quiet list. The tabs are links (#/devops, #/devops/release…),
+// so back and forward work. What is under way is grouped by stage, kind or who has it. A row is a button that opens
+// the item in DevOps (desktop app only). Amber only says what the user must do: give Warden another token, or other names.
+import { RefreshCw, Search, X } from '@lucide/vue';
+import { useEventListener, useLocalStorage } from '@vueuse/core';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { api } from '../api';
+import KindMark from '../components/KindMark.vue';
+import ListBand from '../components/ListBand.vue';
+import PageHeader from '../components/PageHeader.vue';
+import SegmentedControl from '../components/SegmentedControl.vue';
+import StageDot from '../components/StageDot.vue';
+import WButton from '../components/WButton.vue';
+import WhoMark from '../components/WhoMark.vue';
+import WIconButton from '../components/WIconButton.vue';
+import WTextField from '../components/WTextField.vue';
+import { useDevOps } from '../devops';
+import { count, resetTime } from '../format';
+import { openSettings, route, WORK_TABS, type WorkTab } from '../route';
+import { act, store } from '../store';
+import { groupsOf, matches, sorted, tabOf, type GroupBy } from '../work';
+import WorkRow from './WorkRow.vue';
+
+const { data, error, reading, readNow } = useDevOps();
+
+const connected = computed(() => !!store.state?.devops);
+const tab = computed(() => route.tab.value);
+
+const NAME: Record<WorkTab, string> = {
+  active: 'Active',
+  'not-started': 'Not started',
+  release: 'Waiting for release',
+  quiet: 'Gone quiet',
+};
+const lists = computed(() => {
+  const all: Record<WorkTab, NonNullable<typeof data.value>['items']> = {
+    active: [],
+    'not-started': [],
+    release: [],
+    quiet: [],
+  };
+  for (const item of data.value?.items ?? []) all[tabOf(item, store.now)].push(item);
+  return all;
+});
+
+// ---- Search ----
+
+const query = ref('');
+const searching = ref(false);
+const page = useTemplateRef<HTMLElement>('page');
+const q = computed(() => query.value.trim());
+
+async function search(on: boolean): Promise<void> {
+  searching.value = on;
+  query.value = '';
+  await nextTick();
+  page.value?.querySelector<HTMLElement>(on ? 'input[type=search]' : '[data-find]')?.focus();
+}
+watch(tab, () => {
+  searching.value = false;
+  query.value = '';
+});
+useEventListener(window, 'keydown', (e: KeyboardEvent) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[role=dialog]')) return;
+  if (e.key === '/' && connected.value && !(e.target instanceof HTMLInputElement)) void search(true);
+  else if (e.key === 'Escape' && searching.value) void search(false);
+  else return;
+  e.preventDefault();
+});
+
+// ---- The list ----
+
+const GROUPS: { value: GroupBy; label: string }[] = [
+  { value: 'stage', label: 'Stage' },
+  { value: 'kind', label: 'Kind' },
+  { value: 'who', label: 'Who' },
+];
+/** Remembered in the window's own storage. */
+const kept = useLocalStorage<string>('warden.devops.group', 'stage');
+const groupBy = computed<GroupBy>({
+  get: () => GROUPS.find((g) => g.value === kept.value)?.value ?? 'stage',
+  set: (v) => (kept.value = v),
+});
+const listed = computed(() => lists.value[tab.value].filter((i) => !q.value || matches(q.value, i)));
+const groups = computed(() => groupsOf(listed.value, groupBy.value));
+
+const folded = ref(new Set<string>());
+function fold(key: string, on: boolean): void {
+  if (on) folded.value.add(key);
+  else folded.value.delete(key);
+}
+
+const EMPTY: Record<WorkTab, string> = {
+  active: 'Nothing under way right now.',
+  'not-started': 'Nothing waits to be started.',
+  release: 'Nothing waits for a release.',
+  quiet: 'Nothing has gone quiet: everything under way changed in the last 30 days.',
+};
+const none = computed(() => {
+  if (!data.value?.readAt) return reading.value ? 'Reading your work items…' : 'Your work items could not be read.';
+  return q.value ? `Nothing here matches “${q.value}”.` : EMPTY[tab.value];
+});
+
+// ---- What the user can do ----
+
+const problem = computed(() => data.value?.problem ?? null);
+const readText = computed(() => {
+  if (reading.value) return 'Reading…';
+  const at = data.value?.readAt;
+  if (!at) return 'Not read yet';
+  const today = new Date(at).toDateString() === new Date(store.now).toDateString();
+  return `Read ${today ? 'at' : 'on'} ${resetTime(at, store.now)}`;
+});
+const openError = ref<string | null>(null);
+async function open(item: number): Promise<void> {
+  if (!store.state?.desktop) return;
+  openError.value = await act(() => api.openDevOps({ item }));
+}
+</script>
+
+<template>
+  <div ref="page" class="work-page flex flex-col">
+    <PageHeader class="flex-wrap gap-y-2">
+      <h1 class="text-20 font-semibold">DevOps</h1>
+      <template v-if="connected">
+        <WTextField
+          v-if="searching"
+          v-model="query"
+          kind="search"
+          :label="`Search ${NAME[tab]}`"
+          :placeholder="`Search ${NAME[tab].toLowerCase()}`"
+          autocomplete="off"
+          spellcheck="false"
+          class="work-tabs min-w-0 flex-auto"
+        />
+        <nav v-else aria-label="Lists" class="work-tabs flex min-w-0 flex-auto gap-0.5">
+          <a
+            v-for="t in WORK_TABS"
+            :key="t"
+            :href="t === 'active' ? '#/devops' : `#/devops/${t}`"
+            :aria-current="tab === t ? 'page' : undefined"
+            :class="[
+              'flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-13 font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-indicator',
+              tab === t
+                ? 'bg-active text-text shadow-active hov:bg-active-hover press:bg-press'
+                : 'text-secondary hov:bg-chip-off hov:text-text press:bg-press press:text-text',
+            ]"
+            >{{ NAME[t]
+            }}<span
+              v-if="data?.readAt"
+              :class="['font-normal tabular-nums', tab === t ? 'text-secondary' : 'text-tertiary']"
+              >{{ lists[t].length }}</span
+            ></a
+          >
+        </nav>
+        <div class="flex shrink-0 items-center gap-2">
+          <WButton
+            variant="quiet"
+            size="sm"
+            :icon="RefreshCw"
+            :busy="reading"
+            :aria-label="reading ? undefined : `${readText}. Read now`"
+            data-devops-read
+            @click="!reading && readNow()"
+            >{{ readText }}</WButton
+          >
+          <SegmentedControl
+            v-if="tab === 'active'"
+            v-model="groupBy"
+            label="Group by"
+            class="-my-px"
+            :options="GROUPS"
+          />
+          <WIconButton
+            v-if="searching"
+            size="sm"
+            :icon="X"
+            label="Close search"
+            tip="Close search (Esc)"
+            @click="search(false)"
+          />
+          <WIconButton
+            v-else
+            size="sm"
+            :icon="Search"
+            label="Search"
+            tip="Search (/)"
+            aria-keyshortcuts="/"
+            data-find
+            @click="search(true)"
+          />
+        </div>
+      </template>
+    </PageHeader>
+
+    <section v-if="!connected" class="card flex flex-col items-start gap-3 p-4" aria-label="Not connected">
+      <p class="text-13 text-secondary">Connect Warden to Azure DevOps to see your work items here.</p>
+      <WButton variant="primary" @click="openSettings('devops')">Connect</WButton>
+    </section>
+
+    <section v-else aria-labelledby="devops-list" class="work-list card overflow-hidden">
+      <h2 id="devops-list" class="sr-only">{{ NAME[tab] }}</h2>
+      <div
+        v-if="problem && problem.kind !== 'waiting'"
+        role="alert"
+        class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-2.5"
+        data-devops-problem
+      >
+        <span class="min-w-0 flex-1 basis-80 text-13 font-medium text-attn">{{ problem.message }}</span>
+        <WButton size="sm" @click="openSettings('devops')">{{
+          problem.kind === 'token' ? 'Use another token' : 'Change it in Settings'
+        }}</WButton>
+      </div>
+      <!-- Nothing here needs the user: Warden reads again on its own. -->
+      <p
+        v-else-if="problem || error"
+        role="status"
+        class="border-b border-divider px-4 py-2.5 text-13 text-secondary"
+        data-devops-problem
+      >
+        {{ error ?? problem?.message }}
+      </p>
+      <p v-if="openError" role="alert" class="border-b border-divider px-4 py-2.5 text-13 font-medium text-attn">
+        {{ openError }}
+      </p>
+
+      <p v-if="!listed.length" role="status" class="px-4 py-6 text-13 text-tertiary" data-devops-none>{{ none }}</p>
+      <template v-else-if="tab === 'active'">
+        <ListBand
+          v-for="g in groups"
+          :key="`${groupBy}:${g.key}`"
+          :name="g.name"
+          :count="g.items.length"
+          :folded="folded.has(`${groupBy}:${g.key}`)"
+          :data-group="g.key"
+          @update:folded="fold(`${groupBy}:${g.key}`, $event)"
+        >
+          <template v-if="g.items[0]" #mark>
+            <StageDot v-if="groupBy === 'stage'" :stage="g.items[0].stage" />
+            <KindMark v-else-if="groupBy === 'kind'" :kind="g.items[0].kind" />
+            <WhoMark v-else :name="g.items[0].assignee" :you="g.items[0].mine" />
+          </template>
+          <WorkRow v-for="i in g.items" :key="i.id" :item="i" @open="open(i.id)" />
+        </ListBand>
+      </template>
+      <ul v-else class="divide-y divide-divider">
+        <WorkRow v-for="i in sorted(listed, tab)" :key="i.id" :item="i" @open="open(i.id)" />
+      </ul>
+
+      <p v-if="data?.cut" class="border-t border-divider px-4 py-3 text-12 text-tertiary">
+        Only the {{ count(data.items.length) }} items changed last are here.
+      </p>
+    </section>
+  </div>
+</template>

@@ -21,6 +21,7 @@ import { build, preview, type Plugin } from 'vite';
 import {
   candidates,
   desktopState,
+  devopsState,
   fiveCandidates,
   healthyState,
   localDay,
@@ -89,6 +90,10 @@ type Fixture =
   | 'newsPlain'
   | 'newsNone'
   | 'newsChecking'
+  | 'devops'
+  | 'devopsRefused'
+  | 'devopsNone'
+  | 'devopsNotConnected'
   | 'accentOrange';
 
 /** What to do on a page once it is ready, to reach a state such as a menu's modal (Playwright selectors). */
@@ -467,6 +472,120 @@ export const PAGES: {
     path: '/?desktop#/news',
     fixture: 'newsChecking',
     ready: '[data-news-check][aria-busy=true]',
+  },
+  {
+    name: 'devops',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    // By who has it, at the window's smallest, with an item in full from the keyboard.
+    name: 'devops-who-narrow',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: 'role=radio[name="Who"]' },
+      { waitFor: '[data-group=no-one]' },
+      { focus: '[data-item="4115"]' },
+      { waitFor: '[role=tooltip]' },
+    ],
+    viewport: { width: 800, height: 900 },
+  },
+  {
+    // By kind, a row under the pointer and a group folded.
+    name: 'devops-kind',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: 'role=radio[name="Kind"]' },
+      { click: '[data-group=feature] [data-band]' },
+      { hover: '[data-item="4116"]' },
+    ],
+  },
+  {
+    name: 'devops-not-started',
+    path: '/?desktop#/devops/not-started',
+    fixture: 'devops',
+    ready: '[data-item]',
+  },
+  {
+    name: 'devops-release',
+    path: '/?desktop#/devops/release',
+    fixture: 'devops',
+    ready: '[data-item]',
+  },
+  {
+    name: 'devops-search-none',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: '[data-find]' },
+      { fill: 'input[type=search]', text: 'invoice' },
+      { waitFor: '[data-devops-none]' },
+    ],
+  },
+  {
+    name: 'devops-none',
+    path: '/?desktop#/devops/quiet',
+    fixture: 'devopsNone',
+    ready: '[data-devops-none] >> text=Nothing has gone quiet',
+  },
+  {
+    // The token has expired: the last items stay, and what to do is in amber.
+    name: 'devops-token-refused',
+    path: '/?desktop#/devops',
+    fixture: 'devopsRefused',
+    ready: '[data-devops-problem]',
+  },
+  {
+    name: 'devops-not-connected',
+    path: '/?desktop#/devops',
+    fixture: 'devopsNotConnected',
+    ready: 'main section >> text=Connect Warden to Azure DevOps',
+  },
+  {
+    name: 'settings-devops',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devopsNotConnected',
+    ready: '#devops-token',
+  },
+  {
+    // A token DevOps refuses while connecting.
+    name: 'settings-devops-refused',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devopsNotConnected',
+    ready: '#devops-token',
+    steps: [
+      { fill: '#devops-organization', text: 'example' },
+      { fill: '#devops-project', text: 'Example' },
+      { fill: '#devops-token', text: 'made-up-token-made-up-token' },
+      { click: '[data-devops-connect]' },
+      { waitFor: '[data-devops-error]' },
+    ],
+  },
+  {
+    name: 'settings-devops-connected',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devops',
+    ready: '[data-devops-change]',
+  },
+  {
+    name: 'settings-devops-expired',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devopsRefused',
+    ready: '[data-devops-problem]',
+  },
+  {
+    name: 'settings-devops-disconnect',
+    path: '/?desktop#/settings/devops',
+    fixture: 'devops',
+    ready: '[data-devops-change]',
+    steps: [{ click: '[data-devops-leave]' }, { waitFor: 'h2:text-is("Disconnect from DevOps?")' }],
   },
   {
     // A skill's whole description, from the keyboard.
@@ -1277,7 +1396,14 @@ function fakeApi(current: () => Fixture): Plugin {
                         : normalState(now);
         if (fixture === 'hooksOff') state.hooksOff = true;
         if (fixture === 'accentOrange') state.settings.accent = 'orange';
-        if (fixture.startsWith('news')) state.desktop = { startWithWindows: true };
+        if (fixture.startsWith('news') || fixture.startsWith('devops')) state.desktop = { startWithWindows: true };
+        if (fixture.startsWith('devops') && fixture !== 'devopsNotConnected') {
+          state.devops = {
+            organization: 'example',
+            project: 'Example',
+            problem: devopsState(now, fixture === 'devopsRefused' ? 'refused' : 'read').problem,
+          };
+        }
         if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
         if (fixture === 'newsChecking') state.news.checking = true;
         if (fixture === 'memoryComputer') state.settings.memoryScale = 'computer';
@@ -1389,6 +1515,18 @@ function fakeApi(current: () => Fixture): Plugin {
         if (url.startsWith('/state/wait') || url.startsWith('/memory/today/wait')) return;
         if (url === '/news') {
           send(res, newsState(now, fixture === 'newsPlain' ? 'plain' : fixture === 'newsNone' ? 'none' : 'picked'));
+          return;
+        }
+        if (url === '/devops' && req.method === 'PUT') {
+          res.statusCode = 409;
+          send(res, {
+            error: 'DevOps does not take the token. It may be wrong, expired or made for another organisation.',
+          });
+          return;
+        }
+        if (url === '/devops') {
+          const kind = fixture === 'devopsRefused' ? 'refused' : fixture === 'devopsNone' ? 'none' : 'read';
+          send(res, devopsState(now, kind));
           return;
         }
         if (url.startsWith('/memory/day')) {

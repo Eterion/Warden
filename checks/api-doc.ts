@@ -29,6 +29,8 @@ const APP = 'crates/warden-server/src/app.rs';
 const MODEL = 'crates/warden-core/src/model.rs';
 const SESSIONS = 'crates/warden-core/src/sessions.rs';
 const NEWS = 'crates/warden-server/src/news.rs';
+const DEVOPS = 'crates/warden-core/src/devops.rs';
+const DEVOPS_DESK = 'crates/warden-server/src/devops.rs';
 const MEMORY = 'crates/warden-core/src/memory.rs';
 const ROUTING = 'crates/warden-core/src/routing.rs';
 const STORE = 'crates/warden-core/src/store.rs';
@@ -87,6 +89,15 @@ export const API_TYPES: ApiType[] = [
   s(NEWS, 'VersionView', 'VersionView'),
   s('crates/warden-core/src/news.rs', 'Item', 'Item'),
   s(ROUTES_FILE, 'OpenNewsBody', 'POST /api/news/open'),
+  s(DEVOPS_DESK, 'DevOpsSummary', 'DevOpsSummary'),
+  s(DEVOPS_DESK, 'ProblemView', 'DevOpsProblem'),
+  e(DEVOPS_DESK, 'ProblemKind', 'DevOpsProblem'),
+  s(DEVOPS_DESK, 'DevOpsView', 'DevOpsView'),
+  s(DEVOPS, 'WorkItem', 'WorkItem'),
+  e(DEVOPS, 'Stage', 'WorkItem'),
+  e(DEVOPS, 'ItemKind', 'WorkItem'),
+  s(ROUTES_FILE, 'ConnectBody', 'PUT /api/devops'),
+  s(ROUTES_FILE, 'OpenDevOpsBody', 'POST /api/devops/open'),
   s(MEMORY, 'Summary', 'MemoryDay'),
   s(MEMORY, 'SeriesSummary', 'MemoryDay'),
   s(MEMORY, 'Gap', 'MemoryDay'),

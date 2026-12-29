@@ -64,5 +64,6 @@ export function state(accounts: Account[]): State {
     update: null,
     skills: [],
     news: { unseen: 0, checking: false, checkedAt: null, pickedAt: null },
+    devops: null,
   };
 }

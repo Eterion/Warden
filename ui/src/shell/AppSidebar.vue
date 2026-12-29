@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// The full-height sidebar: Warden, Overview, Memory and News (with how many items are new), the accounts in use with
+// The full-height sidebar: Warden, Overview, DevOps (while it is connected), Memory and News (with how many items are
+// new), the accounts in use with
 // their weekly bars (and Add account beside their heading), a newer Warden's download or "Install and restart", and
 // Settings and the theme button at the bottom. In the desktop app the row around Warden's name moves the window.
 // Collapsed (sidebar.ts), it keeps each icon and each account's mark exactly where it was, with a small weekly bar
@@ -9,6 +10,7 @@
 import { CircleAlert, LayoutDashboard, MemoryStick, Moon, Newspaper, Plus, Settings, Sun } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import AccountIcon from '../components/AccountIcon.vue';
+import DevOpsIcon from '../components/DevOpsIcon.vue';
 import NavItem from '../components/NavItem.vue';
 import StateIcon from '../components/StateIcon.vue';
 import UsageBar from '../components/UsageBar.vue';
@@ -88,6 +90,15 @@ async function toggleTheme(): Promise<void> {
         :collapsed="collapsed"
         tip="Overview"
         >Overview</NavItem
+      >
+      <NavItem
+        v-if="store.state?.devops"
+        href="#/devops"
+        :icon="DevOpsIcon"
+        :current="route.page.value === 'devops'"
+        :collapsed="collapsed"
+        tip="DevOps"
+        >DevOps</NavItem
       >
       <NavItem
         href="#/memory"

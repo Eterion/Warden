@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The shell: a full-height sidebar, and beside it the top strip over the page (the Overview, Memory or News; route.ts),
+// The shell: a full-height sidebar, and beside it the top strip over the page (the Overview, DevOps, Memory or News; route.ts),
 // all on one canvas. The page runs to the window's right and bottom edges and scrolls on
 // its own. Settings and first-run setup open as modals on top.
 // The sidebar collapses to its icons (shell/sidebar.ts). Its place in the layout changes at once, so the page is laid
@@ -11,6 +11,7 @@
 // Vue replaces the page within the box, clear of those portals, and the old page fades over the new one's layout.
 import { usePreferredReducedMotion } from '@vueuse/core';
 import { useTemplateRef, watch } from 'vue';
+import DevOpsPage from './pages/DevOpsPage.vue';
 import MemoryPage from './pages/MemoryPage.vue';
 import NewsPage from './pages/NewsPage.vue';
 import OverviewPage from './pages/OverviewPage.vue';
@@ -63,6 +64,7 @@ function leavePage(page: Element): void {
             @before-leave="leavePage"
           >
             <MemoryPage v-if="route.page.value === 'memory'" />
+            <DevOpsPage v-else-if="route.page.value === 'devops'" />
             <NewsPage v-else-if="route.page.value === 'news'" />
             <OverviewPage v-else />
           </Transition>

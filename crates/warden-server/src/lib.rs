@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod app;
+pub mod devops;
 pub mod http;
 pub mod news;
 pub mod procs;
@@ -45,6 +46,11 @@ pub struct Config {
     pub memory: Arc<dyn procs::MemorySource>,
     /// The changelogs News reads, and what runs its daily pick.
     pub news: (Arc<dyn warden_core::news::NewsSource>, news::Picker),
+    /// Azure DevOps, which the DevOps page reads, and where its token is kept.
+    pub devops: (
+        Arc<dyn warden_core::devops::DevOpsEndpoint>,
+        Arc<dyn warden_core::devops::TokenStore>,
+    ),
 }
 
 /// The running core: the app and its background threads, without a listener.
@@ -94,6 +100,7 @@ pub fn start_core(config: Config) -> io::Result<Core> {
         config.route_exe,
         config.desktop,
     )?
+    .with_devops(devops::Desk::new(config.devops.0, config.devops.1))
     .shared();
     app.repair_hooks();
     // The hooks' pipe, for the current user alone. Without it the status hooks report nothing, but the rest works.

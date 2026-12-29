@@ -17,6 +17,7 @@ import AccountsSection from './AccountsSection.vue';
 import AddAccountModal from './AddAccountModal.vue';
 import AppearanceSection from './AppearanceSection.vue';
 import AppSection from './AppSection.vue';
+import DevOpsSection from './DevOpsSection.vue';
 import { sections } from './sections';
 
 const open = computed({
@@ -160,6 +161,12 @@ const INDEX: {
     keys: 'close exit stop',
     desktop: true,
   },
+  {
+    s: 'devops',
+    label: 'Azure DevOps',
+    help: 'The organisation, project and token the DevOps page reads with.',
+    keys: 'connect disconnect work items personal access token pat bugs stories tasks',
+  },
 ];
 
 const results = computed(() => {
@@ -247,6 +254,7 @@ function goTo(r: (typeof INDEX)[number]): void {
           <AppSection v-else-if="section === 'app'" />
           <AppearanceSection v-else-if="section === 'appearance'" />
           <AccountsSection v-else-if="section === 'accounts'" />
+          <DevOpsSection v-else-if="section === 'devops'" />
         </div>
       </div>
     </div>

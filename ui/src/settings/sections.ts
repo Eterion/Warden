@@ -1,5 +1,7 @@
 // The labels, icons and subtitles for the sections in Settings.
 import { AppWindow, CircleUserRound, Palette } from '@lucide/vue';
+import type { Component } from 'vue';
+import DevOpsIcon from '../components/DevOpsIcon.vue';
 import type { Section } from '../route';
 
 export const sections = {
@@ -18,4 +20,9 @@ export const sections = {
     icon: CircleUserRound,
     subtitle: 'Main and the accounts that take delegated work.',
   },
-} satisfies Record<Section, { label: string; icon: typeof AppWindow; subtitle: string }>;
+  devops: {
+    label: 'DevOps',
+    icon: DevOpsIcon,
+    subtitle: 'Your work items from Azure DevOps, on a page of their own. Warden only reads them.',
+  },
+} satisfies Record<Section, { label: string; icon: Component; subtitle: string }>;

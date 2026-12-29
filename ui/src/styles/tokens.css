@@ -24,7 +24,8 @@
 
 @theme {
   /* Colours: pure greys and three meanings. The accent (blue unless the user picks another) is what you can act on, and
-     green, amber and red are status. Only the providers' marks and the Memory chart have colours of their own. */
+     green, amber and red are status. Only the providers' marks, the Memory chart, and the kinds and
+     stages of work items have colours of their own. */
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
@@ -123,6 +124,22 @@
   --color-attn-icon: light-dark(#c06207, #f0a13a);
 
   --color-claude: #d97757; /* Claude's own mark, a logo; Codex's takes the text colour */
+
+  /* A work item's stages, cooler to greener as it goes: planned grey, being built blue, tested cyan, released green. No
+     yellow: dark, it turns olive, and light, it looks like the amber of what needs you. The dot beside the name, and
+     the fill of a pill. */
+  --color-stage-plan: light-dark(#7d7d7d, #8d8d8d);
+  --color-stage-build: light-dark(#2f6fdc, #6ea2ff);
+  --color-stage-test: light-dark(#0a7f95, #45bcd3);
+  --color-stage-release: light-dark(#2f8f57, #62bf8a);
+  --color-stage-plan-fill: light-dark(#d9d9d9, #474747);
+  --color-stage-build-fill: light-dark(#c3d9fb, #24457c);
+  --color-stage-test-fill: light-dark(#b4e3ea, #0f5263);
+  --color-stage-release-fill: light-dark(#bfe5cd, #22513a);
+  /* The kinds of work items: an icon in Azure DevOps' own colours. */
+  --color-kind-bug: light-dark(#cc293d, #ff7b88);
+  --color-kind-feature: light-dark(#71338d, #d3a0ec);
+  --color-kind-story: light-dark(#007acc, #6cc0fa);
 
   /* The Memory chart's bands: Claude accounts in shades of its orange, Codex accounts in slate, in settings order; Other
      sign-in, Left running and Warden itself are greys. The band of the table row under the pointer takes chart-hover.
@@ -502,6 +519,46 @@ body {
 
 @utility grid-cols-work-hours {
   grid-template-columns: max-content minmax(0, 1fr);
+}
+
+/* The DevOps page. What a row shows depends on its card's own width, as in the Now list. */
+@utility work-page {
+  container: work-page / inline-size;
+}
+@utility work-list {
+  container: work-list / inline-size;
+}
+@utility grid-cols-work {
+  /* What it is, its state, who has it, for how long. In a narrow list the mark stands alone for who. */
+  grid-template-columns: minmax(0, 1fr) 132px 20px 52px;
+  @container work-list (min-width: 700px) {
+    grid-template-columns: minmax(0, 1fr) 172px 132px 56px;
+  }
+  @container work-list (min-width: 1100px) {
+    grid-template-columns: minmax(0, 1fr) 196px 184px 64px;
+  }
+}
+@utility work-who {
+  /* The name stays for screen readers and in the row's tooltip. */
+  @container work-list (max-width: 699.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+@utility work-tasks {
+  @container work-list (max-width: 699.9px) {
+    display: none;
+  }
+}
+@utility work-tabs {
+  /* A line of their own under the title where they do not fit beside it. */
+  @container work-page (max-width: 959.9px) {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 @utility grid-cols-setup {

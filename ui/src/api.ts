@@ -140,7 +140,7 @@ export interface Settings {
   resetWarningDays: number;
   /** Whether the Overview's sessions table shows ended and not-known sessions. Set only by its switch there. */
   showQuietSessions: boolean;
-  /** Whether switching between Overview, Memory and News animates. Defaults to true. */
+  /** Whether switching between pages animates. Defaults to true. */
   pageTransitions: boolean;
   /** Accounts whose limit resets the Overview leaves out (its filter). */
   hiddenResetAccounts: string[];
@@ -221,6 +221,52 @@ export interface News {
   versions: NewsVersion[];
 }
 
+/** Why the DevOps page has nothing new: another token, other names, or nothing to do but wait. */
+export interface DevOpsProblem {
+  kind: 'token' | 'names' | 'waiting';
+  message: string;
+}
+
+/** The connection to Azure DevOps, never its token. */
+export interface DevOpsSummary {
+  organization: string;
+  project: string;
+  problem: DevOpsProblem | null;
+}
+
+/** Where a work item stands, from its state in DevOps. */
+export type WorkStage = 'notStarted' | 'plan' | 'build' | 'test' | 'release';
+export type WorkKind = 'bug' | 'feature' | 'story' | 'task' | 'other';
+
+/** One of the user's open work items. */
+export interface WorkItem {
+  id: number;
+  kind: WorkKind;
+  /** The type's and the state's own names in DevOps. */
+  typeName: string;
+  title: string;
+  state: string;
+  stage: WorkStage;
+  assignee: string | null;
+  /** Assigned to the user. */
+  mine: boolean;
+  /** Since when it has been in this state. */
+  since: number | null;
+  /** When anything in it last changed. */
+  changedAt: number | null;
+  /** How many of the user's own open tasks it holds. */
+  tasks: number;
+}
+
+/** `GET /api/devops`. */
+export interface DevOps {
+  readAt: number | null;
+  problem: DevOpsProblem | null;
+  /** There are more items than a reading takes; those changed last are here. */
+  cut: boolean;
+  items: WorkItem[];
+}
+
 export interface State {
   hooksOff: boolean;
   version: string;
@@ -247,6 +293,8 @@ export interface State {
   /** Main's own skills, by name. */
   skills: Skill[];
   news: NewsSummary;
+  /** Null while DevOps is not connected. */
+  devops: DevOpsSummary | null;
 }
 
 /** A newer Warden: downloading (`downloaded` the percent done, null before it starts) or ready to install. */
@@ -330,6 +378,15 @@ export const api = {
   newsSeen: () => request<State>('POST', '/api/news/seen'),
   /** Opens a changelog entry in the user's browser (desktop app only). */
   openNews: (entry: string) => request<State>('POST', '/api/news/open', { entry }),
+  devops: () => request<DevOps>('GET', '/api/devops'),
+  /** Reads DevOps now, however fresh the last reading is. */
+  readDevOps: () => request<DevOps>('POST', '/api/devops/read'),
+  /** Tries the connection and keeps it if it works; without a token, with the one Warden has. */
+  connectDevOps: (organization: string, project: string, token?: string) =>
+    request<State>('PUT', '/api/devops', { organization, project, token }),
+  disconnectDevOps: () => request<State>('DELETE', '/api/devops'),
+  /** Opens a shown item, or the page where an organisation's tokens are made, in the browser (desktop app only). */
+  openDevOps: (what: { item: number } | { tokensOf: string }) => request<State>('POST', '/api/devops/open', what),
   installUpdate: () => request<State>('POST', '/api/update/install'),
   memoryDay: (date: string, signal?: AbortSignal) =>
     request<MemoryDay>('GET', `/api/memory/day?date=${encodeURIComponent(date)}`, undefined, signal),

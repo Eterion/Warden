@@ -112,7 +112,7 @@ fn the_codex_apps_folder_is_left_alone() {
 }
 
 #[test]
-fn only_the_usage_endpoint_the_sign_in_server_codex_resets_github_releases_and_the_changelogs_are_allowed()
+fn only_the_usage_endpoint_the_sign_in_server_codex_resets_github_releases_the_changelogs_and_devops_are_allowed()
  {
     hosts::assert_only_known_hosts(ALLOWED_OUTBOUND_HOSTS);
     hosts::assert_request_allowed(
@@ -338,6 +338,120 @@ fn server_sends_a_strict_csp() {
     let token = server.token.value().to_owned();
     server.stop();
     assert!(!f.log_text().contains(&token), "the log shows the token");
+}
+
+/// The token the user pastes goes to Azure DevOps and the store, and nowhere else: no answer, log line or file of
+/// Warden's data folder has it, whether DevOps takes it or not.
+#[test]
+fn the_devops_token_stays_in_the_credential_store() {
+    use warden_core::devops::{Refused, TokenStore};
+    let f = Fixture::new();
+    f.devops
+        .items
+        .lock()
+        .expect("lock")
+        .push((1, "Bug", "New", "One", "Ann", 0));
+    let (refused, kept) = (canary_token("devops-refused"), canary_token("devops-kept"));
+    let server = f.start_with(Some(std::sync::Arc::new(common::FakeDesktop::default())));
+    let addr = server.addr;
+    let connect = |token: &str| {
+        let body =
+            serde_json::json!({ "organization": "example", "project": "Example", "token": token });
+        call(addr, "PUT", "/api/devops", Some(&body.to_string()))
+    };
+    let mut answers = Vec::new();
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Token);
+    answers.push(("a refused token", connect(&refused)));
+    assert_eq!(answers[0].1.status, 409, "{}", answers[0].1.body);
+    assert!(f.devops_token.get().expect("store").is_none());
+    *f.devops.refuse.lock().expect("lock") = None;
+    answers.push(("a token DevOps takes", connect(&kept)));
+    assert_eq!(answers[1].1.status, 200, "{}", answers[1].1.body);
+    for (what, method, path, body) in [
+        ("the items", "GET", "/api/devops", None),
+        ("a reading", "POST", "/api/devops/read", None),
+        ("the state", "GET", "/api/state", None),
+        (
+            "an opened item",
+            "POST",
+            "/api/devops/open",
+            Some(r#"{"item": 1}"#),
+        ),
+        // Not in the expected shape: the answer never repeats what it was given.
+        (
+            "a broken request",
+            "PUT",
+            "/api/devops",
+            Some(r#"{"token": ["#),
+        ),
+    ] {
+        answers.push((what, call(addr, method, path, body)));
+    }
+    server.stop();
+    // The rolling log is a file of the data folder too.
+    for (path, bytes) in common::folder_bytes(f.data.path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        for token in [&refused, &kept] {
+            assert_no_token(&path.to_string_lossy(), &text, token);
+        }
+    }
+    for token in [&refused, &kept] {
+        for (what, reply) in &answers {
+            assert_no_token(what, &reply.head, token);
+            assert_no_token(what, &reply.body, token);
+        }
+        assert_no_token("the log", &f.log_text(), token);
+    }
+    // It did reach DevOps, and the store has it until the user disconnects.
+    let sent = f.devops.sent.lock().expect("lock").clone();
+    assert!(sent.iter().any(|(_, _, token)| *token == kept));
+    let stored = f.devops_token.get().expect("store").expect("kept");
+    assert_eq!(stored.expose(), kept);
+    let server = f.start();
+    assert_eq!(call(server.addr, "DELETE", "/api/devops", None).status, 200);
+    assert!(f.devops_token.get().expect("store").is_none());
+    server.stop();
+}
+
+/// Whatever the page is asked for, every request that leaves for Azure DevOps only reads.
+#[test]
+fn warden_never_changes_anything_in_devops() {
+    let check = |at: &warden_core::devops::Connection, request: &warden_core::devops::Request| {
+        let url = request.url(at);
+        hosts::assert_request_allowed(&url, ALLOWED_OUTBOUND_HOSTS);
+        hosts::assert_only_reads_devops(request.method(), &url, request.body().is_some());
+    };
+    let f = Fixture::new();
+    *f.devops.items.lock().expect("lock") = vec![
+        (1, "Bug", "Ready for test", "One", "Tess", 0),
+        (2, "Task", "Active", "Two", "Ann", 1),
+        (3, "Task", "Active", "Three", "Ann", 9),
+    ];
+    let server = f.start_with(Some(std::sync::Arc::new(common::FakeDesktop::default())));
+    let addr = server.addr;
+    let connect = r#"{"organization": "example", "project": "Example Project", "token": "made-up-token-made-up-token"}"#;
+    for (method, path, body) in [
+        ("PUT", "/api/devops", Some(connect)),
+        ("GET", "/api/devops", None),
+        ("POST", "/api/devops/read", None),
+        ("POST", "/api/devops/open", Some(r#"{"item": 1}"#)),
+        ("DELETE", "/api/devops", None),
+    ] {
+        let reply = call(addr, method, path, body);
+        assert_eq!(reply.status, 200, "{method} {path}: {}", reply.body);
+    }
+    server.stop();
+    let sent = f.devops.sent.lock().expect("lock").clone();
+    // Types, categories, two queries, the items and a parent; twice, for the connection and the asked reading.
+    assert_eq!(sent.len(), 12, "{sent:?}");
+    for (at, request, _) in &sent {
+        check(at, request);
+    }
+    // And everything else the reader could ever send.
+    let at = warden_core::devops::Connection::new("example", "Example Project").expect("names");
+    for request in warden_core::devops::Request::one_of_each() {
+        check(&at, &request);
+    }
 }
 
 #[test]

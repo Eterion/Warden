@@ -470,6 +470,13 @@ fn unhook(data_dir: &Path, home: Option<&Path>) -> std::io::Result<()> {
             failure.get_or_insert(std::io::Error::other(why));
         }
     }
+    // The DevOps page's token, the one thing Warden keeps outside its data folder.
+    #[cfg(windows)]
+    if let Err(why) = warden_core::devops::TokenStore::remove(
+        &warden_core::devops::CredentialManager::new(data_dir),
+    ) {
+        failure.get_or_insert(std::io::Error::other(why));
+    }
     failure.map_or(Ok(()), Err)
 }
 

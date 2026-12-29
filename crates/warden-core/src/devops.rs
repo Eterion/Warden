@@ -1,0 +1,1293 @@
+//! Azure DevOps, only ever read: the user's open work items, with a personal access token they make themself.
+//!
+//! Every request Warden can send is one variant of [`Request`], and none of them changes anything. The token is kept
+//! in Windows Credential Manager ([`CredentialManager`]), read for the length of a reading and sent only to
+//! [`DEVOPS_HOST`]. Titles, states and people are never written to disk.
+
+use crate::claude::{describe_transport_error, tls_config};
+use crate::policy::{ALLOWED_OUTBOUND_HOSTS, https_host};
+use crate::secret::Secret;
+use crate::time::parse_rfc3339_ms;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+pub const DEVOPS_HOST: &str = "dev.azure.com";
+
+/// The most items one request may ask for by id (Azure DevOps' own limit).
+const BATCH: usize = 200;
+/// The most of the user's open items a reading takes, the ones changed last first.
+pub const MAX_ITEMS: usize = 1000;
+/// The longest answer read. The work item types come with their forms, so they are by far the largest.
+const MAX_TYPES: u64 = 24 * 1024 * 1024;
+const MAX_ANSWER: u64 = 8 * 1024 * 1024;
+/// Titles, states and names longer than this are cut (Azure DevOps' own limit for a title is 255).
+const MAX_TEXT: usize = 255;
+/// How long to leave DevOps alone when it asks for it without saying how long, and the longest it can ask for.
+const WAIT_S: u64 = 60;
+const MAX_WAIT_S: u64 = 15 * 60;
+
+/// Which organisation's project the page shows. Only names: the token is never beside them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "Names")]
+pub struct Connection {
+    organization: String,
+    project: String,
+}
+
+#[derive(Deserialize)]
+struct Names {
+    organization: String,
+    project: String,
+}
+
+impl TryFrom<Names> for Connection {
+    type Error = &'static str;
+    fn try_from(n: Names) -> Result<Self, Self::Error> {
+        Connection::new(&n.organization, &n.project)
+    }
+}
+
+/// Whether `name` can be an organisation's: 1 to 50 letters, digits and hyphens, starting and ending with a letter or
+/// digit.
+fn valid_organization(name: &str) -> bool {
+    (1..=50).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
+
+/// Whether `name` can be a project's: 1 to 64 characters, none of those Azure DevOps refuses.
+fn valid_project(name: &str) -> bool {
+    (1..=64).contains(&name.chars().count())
+        && !name
+            .chars()
+            .any(|c| c.is_control() || "\\/:*?\"'<>;#$&{},+=[]|".contains(c))
+        && !name.starts_with(['_', '.'])
+        && !name.ends_with('.')
+}
+
+impl Connection {
+    /// The names as the user wrote them, checked, or what is wrong with them in plain words.
+    pub fn new(organization: &str, project: &str) -> Result<Connection, &'static str> {
+        let (organization, project) = (organization.trim(), project.trim());
+        if !valid_organization(organization) {
+            return Err(
+                "Write the organisation's name as it is in its address, after dev.azure.com/.",
+            );
+        }
+        if !valid_project(project) {
+            return Err("Write the project's name as Azure DevOps shows it.");
+        }
+        Ok(Connection {
+            organization: organization.to_owned(),
+            project: project.to_owned(),
+        })
+    }
+
+    pub fn organization(&self) -> &str {
+        &self.organization
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    /// A work item's own page.
+    pub fn item_url(&self, id: u32) -> String {
+        format!(
+            "https://{DEVOPS_HOST}/{}/{}/_workitems/edit/{id}",
+            self.organization,
+            in_a_path(&self.project)
+        )
+    }
+}
+
+/// The page where the user makes a token for an organisation; `None` for a name no organisation can have.
+pub fn tokens_url(organization: &str) -> Option<String> {
+    let organization = organization.trim();
+    valid_organization(organization)
+        .then(|| format!("https://{DEVOPS_HOST}/{organization}/_usersSettings/tokens"))
+}
+
+/// Percent-encodes one segment of a path.
+fn in_a_path(segment: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(segment.len());
+    for b in segment.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Everything Warden can ask Azure DevOps. Each only reads: the two sent as a `POST` carry a question too long for an
+/// address (`the_only_requests_read`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// The project's work item types, each with its states and their categories.
+    Types,
+    /// The project's categories of types, which say which types are tasks.
+    Categories,
+    /// The ids a query finds.
+    Query { wiql: String },
+    /// Items' fields, by id.
+    Items { ids: Vec<u32> },
+}
+
+/// The fields a reading asks for.
+const FIELDS: [&str; 7] = [
+    "System.WorkItemType",
+    "System.State",
+    "System.Title",
+    "System.AssignedTo",
+    "System.Parent",
+    "System.ChangedDate",
+    "Microsoft.VSTS.Common.StateChangeDate",
+];
+
+impl Request {
+    /// One of each, for the tests that go through everything Warden can send.
+    pub fn one_of_each() -> Vec<Request> {
+        // A new variant fails to compile here until it is in the list below too.
+        fn listed(r: &Request) {
+            match r {
+                Request::Types
+                | Request::Categories
+                | Request::Query { .. }
+                | Request::Items { .. } => {}
+            }
+        }
+        let all = vec![
+            Request::Types,
+            Request::Categories,
+            Request::Query {
+                wiql: "SELECT [System.Id] FROM WorkItems".into(),
+            },
+            Request::Items { ids: vec![1] },
+        ];
+        all.iter().for_each(listed);
+        all
+    }
+
+    pub fn method(&self) -> &'static str {
+        match self {
+            Request::Types | Request::Categories => "GET",
+            Request::Query { .. } | Request::Items { .. } => "POST",
+        }
+    }
+
+    pub fn url(&self, at: &Connection) -> String {
+        let organization = format!("https://{DEVOPS_HOST}/{}", at.organization);
+        let project = format!("{organization}/{}", in_a_path(&at.project));
+        match self {
+            Request::Types => format!("{project}/_apis/wit/workitemtypes?api-version=7.1"),
+            Request::Categories => {
+                format!("{project}/_apis/wit/workitemtypecategories?api-version=7.1")
+            }
+            Request::Query { .. } => format!("{project}/_apis/wit/wiql?api-version=7.1"),
+            // Of the organisation: an item's parent can be in another project.
+            Request::Items { .. } => {
+                format!("{organization}/_apis/wit/workitemsbatch?api-version=7.1")
+            }
+        }
+    }
+
+    pub fn body(&self) -> Option<Vec<u8>> {
+        let body = match self {
+            Request::Types | Request::Categories => return None,
+            Request::Query { wiql } => serde_json::json!({ "query": wiql }),
+            Request::Items { ids } => serde_json::json!({
+                "ids": ids,
+                "fields": FIELDS,
+                "errorPolicy": "omit",
+            }),
+        };
+        Some(serde_json::to_vec(&body).expect("serialising strings and numbers"))
+    }
+
+    fn max_answer(&self) -> u64 {
+        match self {
+            Request::Types => MAX_TYPES,
+            _ => MAX_ANSWER,
+        }
+    }
+}
+
+/// Why DevOps gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// It does not take the token: a wrong, expired or revoked one, or another organisation's.
+    Token,
+    /// The token may not read work items, or the organisation does not let it in from here.
+    Forbidden,
+    /// There is no such organisation or project, or this user does not see it.
+    NotFound,
+    /// It asks to be left alone for so many seconds.
+    Busy { seconds: u64 },
+    /// It could not be reached, or answered something unexpected: a short reason for the log.
+    Failed(String),
+}
+
+/// Sends one request. A trait so tests and the demo can stand in for Azure DevOps.
+pub trait DevOpsEndpoint: Send + Sync {
+    /// The answer's body, or why there is none.
+    fn send(&self, at: &Connection, request: &Request, token: &Secret) -> Result<String, Refused>;
+}
+
+/// Azure DevOps itself, over HTTPS with Windows' own TLS.
+pub struct AzureDevOps {
+    agent: ureq::Agent,
+}
+
+impl AzureDevOps {
+    pub fn new() -> Self {
+        let config = ureq::Agent::config_builder()
+            .tls_config(tls_config())
+            .timeout_global(Some(Duration::from_secs(20)))
+            // A redirect is DevOps sending a person to its sign-in page: never followed.
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build();
+        Self {
+            agent: config.into(),
+        }
+    }
+}
+
+impl Default for AzureDevOps {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The `Authorization` header a personal access token goes in: Basic, with no user name.
+fn authorization(token: &Secret) -> Zeroizing<String> {
+    let pair = Zeroizing::new(format!(":{}", token.expose()));
+    let mut out = Zeroizing::new(String::with_capacity(6 + pair.len().div_ceil(3) * 4));
+    out.push_str("Basic ");
+    base64_into(pair.as_bytes(), &mut out);
+    out
+}
+
+/// Standard base64 with padding, written into a string that is wiped.
+fn base64_into(bytes: &[u8], out: &mut String) {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[(n >> (18 - 6 * i)) as usize & 63])
+            } else {
+                '='
+            });
+        }
+    }
+}
+
+impl DevOpsEndpoint for AzureDevOps {
+    fn send(&self, at: &Connection, request: &Request, token: &Secret) -> Result<String, Refused> {
+        let url = request.url(at);
+        if https_host(&url) != Some(DEVOPS_HOST) || !ALLOWED_OUTBOUND_HOSTS.contains(&DEVOPS_HOST) {
+            return Err(Refused::Failed("not Azure DevOps' address".into()));
+        }
+        let auth = authorization(token);
+        // Without the last header a refused token gets a sign-in page instead of a plain 401.
+        let answer = match request.body() {
+            None => self
+                .agent
+                .get(&url)
+                .header("Authorization", auth.as_str())
+                .header("Accept", "application/json")
+                .header("X-TFS-FedAuthRedirect", "Suppress")
+                .call(),
+            Some(body) => self
+                .agent
+                .post(&url)
+                .header("Authorization", auth.as_str())
+                .header("Accept", "application/json")
+                .header("X-TFS-FedAuthRedirect", "Suppress")
+                .header("Content-Type", "application/json")
+                .send(body.as_slice()),
+        };
+        let mut answer = answer.map_err(|e| Refused::Failed(describe_transport_error(&e)))?;
+        let retry_after = answer
+            .headers()
+            .get("Retry-After")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        read_answer(
+            answer.status().as_u16(),
+            retry_after.as_deref(),
+            answer.body_mut().as_reader(),
+            request.max_answer(),
+        )
+    }
+}
+
+/// An answer's body, decided from its status before it is touched. A sign-in page counts as a refused token whatever
+/// its status.
+pub fn read_answer(
+    status: u16,
+    retry_after: Option<&str>,
+    reader: impl Read,
+    max: u64,
+) -> Result<String, Refused> {
+    match status {
+        200 => {}
+        203 | 300..=399 | 401 => return Err(Refused::Token),
+        403 => return Err(Refused::Forbidden),
+        404 => return Err(Refused::NotFound),
+        429 | 503 => {
+            let seconds = retry_after
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(WAIT_S);
+            return Err(Refused::Busy {
+                seconds: seconds.clamp(1, MAX_WAIT_S),
+            });
+        }
+        _ => return Err(Refused::Failed(format!("unexpected answer ({status})"))),
+    }
+    let mut bytes = Vec::new();
+    reader
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Refused::Failed("the answer could not be read".into()))?;
+    if bytes.len() as u64 > max {
+        return Err(Refused::Failed("answer too large".into()));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| Refused::Failed("unexpected answer (not text)".into()))?;
+    if text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('<')
+    {
+        return Err(Refused::Token);
+    }
+    Ok(text)
+}
+
+/// A state's category: Azure DevOps gives every state of every process one of these, whatever it is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Category {
+    Proposed,
+    InProgress,
+    Resolved,
+    Completed,
+    Removed,
+}
+
+/// What the project's process says of its types: their states' categories, and which types are tasks.
+#[derive(Debug, Default, Clone)]
+pub struct Types {
+    /// By type and state, both in lower case.
+    states: HashMap<(String, String), Category>,
+    tasks: HashSet<String>,
+}
+
+impl Types {
+    /// `None` for a state this process does not have (another project's item, or one added since).
+    fn category(&self, kind: &str, state: &str) -> Option<Category> {
+        self.states
+            .get(&(kind.to_lowercase(), state.to_lowercase()))
+            .copied()
+    }
+
+    /// Whether an item in this state is done with.
+    fn closed(&self, kind: &str, state: &str) -> bool {
+        matches!(
+            self.category(kind, state),
+            Some(Category::Completed | Category::Removed)
+        )
+    }
+
+    fn is_task(&self, kind: &str) -> bool {
+        self.tasks.contains(&kind.to_lowercase())
+    }
+
+    /// The states that mean closed in every type that has them, so a query can leave them out.
+    fn closed_everywhere(&self) -> Vec<&str> {
+        let mut closed: HashMap<&str, bool> = HashMap::new();
+        for ((_, state), category) in &self.states {
+            let done = matches!(category, Category::Completed | Category::Removed);
+            closed
+                .entry(state)
+                .and_modify(|all| *all &= done)
+                .or_insert(done);
+        }
+        let mut names: Vec<&str> = closed
+            .into_iter()
+            .filter_map(|(state, all)| all.then_some(state))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+}
+
+fn unexpected() -> Refused {
+    Refused::Failed("an answer was not in the expected form".into())
+}
+
+#[derive(Deserialize)]
+struct List<T> {
+    value: Vec<T>,
+}
+
+/// Reads the project's types: two requests, needed once in a while only.
+pub fn read_types(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+) -> Result<Types, Refused> {
+    #[derive(Deserialize)]
+    struct State {
+        name: String,
+        category: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Type {
+        name: String,
+        #[serde(default)]
+        states: Vec<State>,
+    }
+    #[derive(Deserialize)]
+    struct Named {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TypeCategory {
+        reference_name: String,
+        #[serde(default)]
+        work_item_types: Vec<Named>,
+    }
+    let types: List<Type> = serde_json::from_str(&endpoint.send(at, &Request::Types, token)?)
+        .map_err(|_| unexpected())?;
+    let categories: List<TypeCategory> =
+        serde_json::from_str(&endpoint.send(at, &Request::Categories, token)?)
+            .map_err(|_| unexpected())?;
+    let mut out = Types::default();
+    for t in types.value {
+        for s in t.states {
+            // A category this Warden does not know leaves the state open: nothing is hidden by mistake.
+            let category = match s.category.as_deref() {
+                Some("Proposed") => Category::Proposed,
+                Some("Resolved") => Category::Resolved,
+                Some("Completed") => Category::Completed,
+                Some("Removed") => Category::Removed,
+                _ => Category::InProgress,
+            };
+            out.states
+                .insert((t.name.to_lowercase(), s.name.to_lowercase()), category);
+        }
+    }
+    if out.states.is_empty() {
+        return Err(unexpected());
+    }
+    out.tasks = categories
+        .value
+        .into_iter()
+        .filter(|c| c.reference_name == "Microsoft.TaskCategory")
+        .flat_map(|c| c.work_item_types)
+        .map(|t| t.name.to_lowercase())
+        .collect();
+    Ok(out)
+}
+
+/// Where an item stands on its way to the users.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stage {
+    NotStarted,
+    Plan,
+    Build,
+    Test,
+    /// Tested, and waiting to be released.
+    Release,
+}
+
+/// The stage a state means, from the words teams use for it and, where they say nothing, its category.
+pub fn stage(state: &str, category: Option<Category>) -> Stage {
+    let state = state.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| state.contains(w));
+    if says(&[
+        "release",
+        "tested",
+        "testing completed",
+        "test completed",
+        "deploy",
+    ]) {
+        Stage::Release
+    } else if says(&["test", "verif"]) {
+        Stage::Test
+    } else if says(&["fix"]) {
+        Stage::Build
+    } else if says(&[
+        "discovery",
+        "analysis",
+        "design",
+        "planning",
+        "refine",
+        "ready for dev",
+    ]) {
+        Stage::Plan
+    } else if category == Some(Category::Proposed) {
+        Stage::NotStarted
+    } else {
+        Stage::Build
+    }
+}
+
+/// What kind of work an item is, for its icon and colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemKind {
+    Bug,
+    Feature,
+    Story,
+    Task,
+    Other,
+}
+
+fn kind_of(name: &str, types: &Types) -> ItemKind {
+    let lower = name.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    if says(&["bug", "glitch", "defect"]) || lower == "fix" {
+        ItemKind::Bug
+    } else if says(&["feature", "epic"]) {
+        ItemKind::Feature
+    } else if says(&["story", "backlog item", "requirement"]) {
+        ItemKind::Story
+    } else if types.is_task(name) || says(&["task"]) {
+        ItemKind::Task
+    } else {
+        ItemKind::Other
+    }
+}
+
+/// One row of the DevOps page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkItem {
+    pub id: u32,
+    pub kind: ItemKind,
+    /// The type's own name in DevOps ("Bug", "User Story").
+    pub type_name: String,
+    pub title: String,
+    /// The state's own name in DevOps.
+    pub state: String,
+    pub stage: Stage,
+    /// Who it is assigned to; `null` for no one.
+    pub assignee: Option<String>,
+    /// It is assigned to the user themself.
+    pub mine: bool,
+    /// Since when it has been in this state (ms).
+    pub since: Option<i64>,
+    /// When anything in it last changed (ms).
+    pub changed_at: Option<i64>,
+    /// How many of the user's own open tasks it holds; they have no row of their own.
+    pub tasks: usize,
+}
+
+/// The user's open items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub items: Vec<WorkItem>,
+    /// There were more than [`MAX_ITEMS`], so the ones untouched for longest are missing.
+    pub cut: bool,
+}
+
+/// One item as DevOps gives it.
+struct Raw {
+    id: u32,
+    type_name: String,
+    title: String,
+    state: String,
+    assignee: Option<String>,
+    parent: Option<u32>,
+    since: Option<i64>,
+    changed_at: Option<i64>,
+}
+
+/// The query for the user's items: `WHERE` is who they belong to. Open ones of this project only, changed last first.
+fn query(who: &str, types: &Types) -> Request {
+    let closed: Vec<String> = types
+        .closed_everywhere()
+        .iter()
+        .map(|s| format!("'{}'", s.replace('\'', "''")))
+        .collect();
+    let open = if closed.is_empty() {
+        String::new()
+    } else {
+        format!(" AND [System.State] NOT IN ({})", closed.join(", "))
+    };
+    Request::Query {
+        wiql: format!(
+            "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND {who}{open} ORDER BY [System.ChangedDate] DESC"
+        ),
+    }
+}
+
+/// Items that are or ever were assigned to the user: one handed to a tester stays theirs to follow.
+const EVER_MINE: &str = "EVER [System.AssignedTo] = @me";
+const MINE_NOW: &str = "[System.AssignedTo] = @me";
+
+/// Reads the user's open items: two queries, then the items' fields and those of the parents of their tasks.
+pub fn read_items(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    types: &Types,
+) -> Result<Reading, Refused> {
+    let ids = |who: &str| -> Result<Vec<u32>, Refused> {
+        #[derive(Deserialize)]
+        struct Id {
+            id: u32,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Found {
+            work_items: Vec<Id>,
+        }
+        let found: Found = serde_json::from_str(&endpoint.send(at, &query(who, types), token)?)
+            .map_err(|_| unexpected())?;
+        Ok(found.work_items.into_iter().map(|w| w.id).collect())
+    };
+    let mut ever = ids(EVER_MINE)?;
+    let mine: HashSet<u32> = ids(MINE_NOW)?.into_iter().collect();
+    let cut = ever.len() > MAX_ITEMS;
+    ever.truncate(MAX_ITEMS);
+    let open = |raw: &Raw| !types.closed(&raw.type_name, &raw.state);
+    let mut all: HashMap<u32, Raw> = HashMap::new();
+    for raw in fetch(endpoint, at, token, &ever)? {
+        if open(&raw) {
+            all.insert(raw.id, raw);
+        }
+    }
+    let own: Vec<u32> = ever.into_iter().filter(|id| all.contains_key(id)).collect();
+    let mut parents: Vec<u32> = own
+        .iter()
+        .filter_map(|id| all.get(id))
+        .filter(|raw| types.is_task(&raw.type_name))
+        .filter_map(|raw| raw.parent)
+        .filter(|p| !all.contains_key(p))
+        .collect();
+    parents.sort_unstable();
+    parents.dedup();
+    for raw in fetch(endpoint, at, token, &parents)? {
+        if open(&raw) {
+            all.insert(raw.id, raw);
+        }
+    }
+    // A task shows as the item it belongs to, if that one is open; a task inside a task goes all the way up.
+    let row_of = |id: u32| {
+        let mut at = id;
+        for _ in 0..8 {
+            let up = all
+                .get(&at)
+                .filter(|raw| types.is_task(&raw.type_name))
+                .and_then(|raw| raw.parent)
+                .filter(|p| all.contains_key(p));
+            match up {
+                Some(parent) if parent != id => at = parent,
+                _ => break,
+            }
+        }
+        at
+    };
+    let mut order: Vec<u32> = Vec::new();
+    let mut tasks: HashMap<u32, usize> = HashMap::new();
+    for id in own {
+        let row = row_of(id);
+        if !order.contains(&row) {
+            order.push(row);
+        }
+        if row != id {
+            *tasks.entry(row).or_default() += 1;
+        }
+    }
+    let items = order
+        .into_iter()
+        .filter_map(|id| all.remove(&id))
+        .map(|raw| WorkItem {
+            kind: kind_of(&raw.type_name, types),
+            stage: stage(&raw.state, types.category(&raw.type_name, &raw.state)),
+            mine: mine.contains(&raw.id),
+            tasks: tasks.get(&raw.id).copied().unwrap_or(0),
+            since: raw.since.or(raw.changed_at),
+            changed_at: raw.changed_at,
+            id: raw.id,
+            type_name: raw.type_name,
+            title: raw.title,
+            state: raw.state,
+            assignee: raw.assignee,
+        })
+        .collect();
+    Ok(Reading { items, cut })
+}
+
+/// The items with these ids, in no order; one that is gone, or that the user may not see, is left out.
+fn fetch(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    ids: &[u32],
+) -> Result<Vec<Raw>, Refused> {
+    #[derive(Deserialize)]
+    struct Person {
+        #[serde(rename = "displayName")]
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Fields {
+        #[serde(rename = "System.WorkItemType")]
+        type_name: String,
+        #[serde(rename = "System.State")]
+        state: String,
+        #[serde(rename = "System.Title", default)]
+        title: String,
+        #[serde(rename = "System.AssignedTo")]
+        assignee: Option<Person>,
+        #[serde(rename = "System.Parent")]
+        parent: Option<u32>,
+        #[serde(rename = "System.ChangedDate")]
+        changed: Option<String>,
+        #[serde(rename = "Microsoft.VSTS.Common.StateChangeDate")]
+        since: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        id: u32,
+        fields: Fields,
+    }
+    let when = |s: Option<String>| s.as_deref().and_then(parse_rfc3339_ms);
+    let mut out = Vec::with_capacity(ids.len());
+    for ids in ids.chunks(BATCH) {
+        let request = Request::Items { ids: ids.to_vec() };
+        let list: List<Option<Item>> =
+            serde_json::from_str(&endpoint.send(at, &request, token)?).map_err(|_| unexpected())?;
+        out.extend(list.value.into_iter().flatten().map(|item| {
+            Raw {
+                id: item.id,
+                type_name: short(&item.fields.type_name),
+                title: short(&item.fields.title),
+                state: short(&item.fields.state),
+                assignee: item
+                    .fields
+                    .assignee
+                    .map(|p| short(&p.name))
+                    .filter(|n| !n.is_empty()),
+                parent: item.fields.parent,
+                since: when(item.fields.since),
+                changed_at: when(item.fields.changed),
+            }
+        }));
+    }
+    Ok(out)
+}
+
+/// Text from DevOps as one line of at most [`MAX_TEXT`] characters.
+fn short(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TEXT)
+        .collect()
+}
+
+/// Whether `token` can be a personal access token: letters, digits and a few signs, as long as Azure DevOps makes
+/// them (52 or 84 characters). Checked before it is stored or sent.
+pub fn looks_like_a_token(token: &str) -> bool {
+    (20..=200).contains(&token.len())
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b))
+}
+
+/// Keeps the one token. A trait so tests and the demo never touch Windows Credential Manager.
+pub trait TokenStore: Send + Sync {
+    /// The token, `None` when none is kept, or a short, token-free reason.
+    fn get(&self) -> Result<Option<Secret>, String>;
+    fn set(&self, token: &Secret) -> Result<(), String>;
+    /// Forgets it; fine when none is kept.
+    fn remove(&self) -> Result<(), String>;
+}
+
+/// Windows Credential Manager, as the user's own entry "Warden: Azure DevOps token".
+#[cfg(windows)]
+pub struct CredentialManager {
+    target: String,
+}
+
+#[cfg(windows)]
+impl CredentialManager {
+    const TARGET: &str = "Warden: Azure DevOps token";
+
+    /// The entry of the Warden on this data folder: a run on another one (`--data-dir`) has its own, named after it.
+    pub fn new(data_dir: &std::path::Path) -> Self {
+        let usual = crate::store::default_data_dir();
+        Self {
+            target: if usual.is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(data_dir)) {
+                Self::TARGET.to_owned()
+            } else {
+                format!("{} ({})", Self::TARGET, data_dir.display())
+            },
+        }
+    }
+
+    fn entry(&self) -> Result<keyring::Entry, String> {
+        keyring::Entry::new_with_target(&self.target, "Warden", "Azure DevOps")
+            .map_err(|e| failure(&e))
+    }
+}
+
+/// Never the library's own text: one of its errors carries what was stored.
+#[cfg(windows)]
+fn failure(e: &keyring::Error) -> String {
+    match e {
+        keyring::Error::NoStorageAccess(_) => "Windows Credential Manager is locked",
+        keyring::Error::NoEntry => "there is no such entry",
+        _ => "Windows Credential Manager refused",
+    }
+    .to_owned()
+}
+
+#[cfg(windows)]
+impl TokenStore for CredentialManager {
+    fn get(&self) -> Result<Option<Secret>, String> {
+        match self.entry()?.get_password() {
+            Ok(token) => Ok(Some(Secret::from(token)).filter(|t| !t.is_empty())),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(failure(&e)),
+        }
+    }
+
+    fn set(&self, token: &Secret) -> Result<(), String> {
+        self.entry()?
+            .set_password(token.expose())
+            .map_err(|e| failure(&e))
+    }
+
+    fn remove(&self) -> Result<(), String> {
+        match self.entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(failure(&e)),
+        }
+    }
+}
+
+/// A store that forgets everything when Warden closes: the tests' and the demo's.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct InMemory(std::sync::Mutex<Option<Zeroizing<String>>>);
+
+impl TokenStore for InMemory {
+    fn get(&self) -> Result<Option<Secret>, String> {
+        let kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(kept.as_ref().map(|t| Secret::from(t.to_string())))
+    }
+
+    fn set(&self, token: &Secret) -> Result<(), String> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Zeroizing::new(token.expose().to_owned()));
+        Ok(())
+    }
+
+    fn remove(&self) -> Result<(), String> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn at() -> Connection {
+        Connection::new("example", "Example Project").expect("names")
+    }
+
+    #[test]
+    fn only_plain_names_make_a_connection() {
+        assert_eq!(
+            Connection::new(" example ", " Example ")
+                .expect("trimmed")
+                .organization(),
+            "example"
+        );
+        for (organization, project) in [
+            ("", "Example"),
+            ("example", ""),
+            ("example/other", "Example"),
+            ("https://dev.azure.com/example", "Example"),
+            ("example.com", "Example"),
+            ("-example", "Example"),
+            ("example", "a/b"),
+            ("example", "a?b"),
+            ("example", ".."),
+            ("example", "_apis"),
+            ("example", &"x".repeat(65)),
+            (&"x".repeat(51), "Example"),
+        ] {
+            assert!(
+                Connection::new(organization, project).is_err(),
+                "{organization} {project}"
+            );
+        }
+        // Saved settings go through the same check.
+        assert!(
+            serde_json::from_str::<Connection>(r#"{"organization":"a/b","project":"Example"}"#)
+                .is_err()
+        );
+        let saved = serde_json::to_string(&at()).expect("json");
+        assert_eq!(
+            saved,
+            r#"{"organization":"example","project":"Example Project"}"#
+        );
+        assert_eq!(serde_json::from_str::<Connection>(&saved).ok(), Some(at()));
+    }
+
+    #[test]
+    fn a_project_name_is_encoded_in_every_address() {
+        for request in Request::one_of_each() {
+            let url = request.url(&at());
+            assert_eq!(https_host(&url), Some(DEVOPS_HOST), "{url}");
+            assert!(!url.contains(' '), "{url}");
+        }
+        assert_eq!(
+            at().item_url(123),
+            "https://dev.azure.com/example/Example%20Project/_workitems/edit/123"
+        );
+        assert_eq!(https_host(&at().item_url(123)), Some(DEVOPS_HOST));
+        assert_eq!(
+            tokens_url("example").as_deref(),
+            Some("https://dev.azure.com/example/_usersSettings/tokens")
+        );
+        assert_eq!(tokens_url("a b"), None);
+        assert_eq!(in_a_path("Škoda 1"), "%C5%A0koda%201");
+    }
+
+    #[test]
+    fn the_only_requests_read() {
+        for request in Request::one_of_each() {
+            warden_rules::hosts::assert_only_reads_devops(
+                request.method(),
+                &request.url(&at()),
+                request.body().is_some(),
+            );
+        }
+    }
+
+    #[test]
+    fn the_token_goes_in_a_basic_header_without_a_user() {
+        for (token, header) in [
+            ("a", "Basic OmE="),
+            ("ab", "Basic OmFi"),
+            ("abc", "Basic OmFiYw=="),
+            ("Zz09-_~+/", "Basic Olp6MDktX34rLw=="),
+        ] {
+            assert_eq!(
+                authorization(&Secret::from(token.to_owned())).as_str(),
+                header
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_says_what_went_wrong() {
+        let read = |status, retry: Option<&str>, body: &str| {
+            read_answer(status, retry, body.as_bytes(), 1000)
+        };
+        assert_eq!(read(200, None, "{}"), Ok("{}".into()));
+        for status in [203, 302, 401] {
+            assert_eq!(read(status, None, "{}"), Err(Refused::Token), "{status}");
+        }
+        assert_eq!(
+            read(200, None, "\u{feff} <!DOCTYPE html><title>Sign in"),
+            Err(Refused::Token)
+        );
+        assert_eq!(read(403, None, ""), Err(Refused::Forbidden));
+        assert_eq!(read(404, None, "<html>"), Err(Refused::NotFound));
+        assert_eq!(
+            read(429, Some("30"), ""),
+            Err(Refused::Busy { seconds: 30 })
+        );
+        assert_eq!(read(503, None, ""), Err(Refused::Busy { seconds: WAIT_S }));
+        assert_eq!(
+            read(429, Some("999999"), ""),
+            Err(Refused::Busy {
+                seconds: MAX_WAIT_S
+            })
+        );
+        assert!(
+            matches!(read(500, None, "secret"), Err(Refused::Failed(why)) if !why.contains("secret"))
+        );
+        assert!(matches!(
+            read(200, None, &"x".repeat(1001)),
+            Err(Refused::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn stages_follow_the_state_s_words_then_its_category() {
+        use Category::*;
+        for (state, category, expected) in [
+            ("New", Proposed, Stage::NotStarted),
+            ("Postponed", Proposed, Stage::NotStarted),
+            ("To Do", Proposed, Stage::NotStarted),
+            ("Ready for Development", Proposed, Stage::Plan),
+            ("In Discovery", InProgress, Stage::Plan),
+            ("Analysis Completed", InProgress, Stage::Plan),
+            ("Active", InProgress, Stage::Build),
+            ("Doing", InProgress, Stage::Build),
+            ("Development Completed", Resolved, Stage::Build),
+            ("Implemented", Resolved, Stage::Build),
+            ("Waiting for fix", Proposed, Stage::Build),
+            ("Not Fixed", Resolved, Stage::Build),
+            ("Ready for test", Proposed, Stage::Test),
+            ("Testing in progress", InProgress, Stage::Test),
+            ("Tested", Resolved, Stage::Release),
+            ("Testing Completed", Resolved, Stage::Release),
+            ("Ready for Release", Resolved, Stage::Release),
+        ] {
+            assert_eq!(stage(state, Some(category)), expected, "{state}");
+        }
+        assert_eq!(stage("Something else", None), Stage::Build);
+    }
+
+    /// Stands in for DevOps: made-up items, answered as DevOps does, and every request kept.
+    struct Fake {
+        items: Vec<serde_json::Value>,
+        ever: Vec<u32>,
+        mine: Vec<u32>,
+        sent: Mutex<Vec<Request>>,
+    }
+
+    fn item(
+        id: u32,
+        kind: &str,
+        state: &str,
+        who: Option<&str>,
+        parent: Option<u32>,
+    ) -> serde_json::Value {
+        let mut fields = serde_json::json!({
+            "System.WorkItemType": kind,
+            "System.State": state,
+            "System.Title": format!("  Item\n {id} "),
+            "System.ChangedDate": "2026-12-28T10:00:00Z",
+            "Microsoft.VSTS.Common.StateChangeDate": "2026-12-20T10:00:00.5Z",
+        });
+        if let Some(who) = who {
+            fields["System.AssignedTo"] =
+                serde_json::json!({ "displayName": who, "uniqueName": "ann@example.com" });
+        }
+        if let Some(parent) = parent {
+            fields["System.Parent"] = parent.into();
+        }
+        serde_json::json!({ "id": id, "rev": 1, "fields": fields })
+    }
+
+    impl DevOpsEndpoint for Fake {
+        fn send(&self, _: &Connection, request: &Request, _: &Secret) -> Result<String, Refused> {
+            self.sent.lock().expect("sent").push(request.clone());
+            Ok(match request {
+                Request::Types => serde_json::json!({ "value": [
+                    { "name": "Bug", "states": [
+                        { "name": "New", "category": "Proposed" },
+                        { "name": "Ready for test", "category": "Proposed" },
+                        { "name": "Won't do", "category": "Removed" },
+                        { "name": "Done", "category": "Resolved" },
+                        { "name": "Closed", "category": "Completed" },
+                    ]},
+                    { "name": "Task", "states": [
+                        { "name": "Active", "category": "InProgress" },
+                        { "name": "Done", "category": "Completed" },
+                        { "name": "Closed", "category": "Completed" },
+                    ]},
+                    { "name": "Test Plan" },
+                ]}),
+                Request::Categories => serde_json::json!({ "value": [
+                    { "referenceName": "Microsoft.BugCategory", "workItemTypes": [{ "name": "Bug" }] },
+                    { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
+                ]}),
+                Request::Query { wiql } => {
+                    let ids = if wiql.contains(EVER_MINE) {
+                        &self.ever
+                    } else {
+                        &self.mine
+                    };
+                    let ids: Vec<_> = ids.iter().map(|id| serde_json::json!({ "id": id })).collect();
+                    serde_json::json!({ "workItems": ids })
+                }
+                Request::Items { ids } => {
+                    let found: Vec<serde_json::Value> = ids
+                        .iter()
+                        .map(|id| {
+                            self.items
+                                .iter()
+                                .find(|i| i["id"] == *id)
+                                .cloned()
+                                .unwrap_or(serde_json::Value::Null)
+                        })
+                        .collect();
+                    serde_json::json!({ "value": found })
+                }
+            }
+            .to_string())
+        }
+    }
+
+    fn read(fake: &Fake) -> Reading {
+        let token = Secret::from("t".to_owned());
+        let types = read_types(fake, &at(), &token).expect("types");
+        read_items(fake, &at(), &token, &types).expect("items")
+    }
+
+    #[test]
+    fn a_task_shows_as_the_open_item_it_belongs_to() {
+        let fake = Fake {
+            items: vec![
+                item(1, "Bug", "Ready for test", Some("Tess Tester"), None),
+                item(2, "Task", "Active", Some("Ann"), Some(1)),
+                item(3, "Task", "Active", Some("Ann"), Some(9)),
+                item(4, "Task", "Active", Some("Ann"), Some(5)),
+                // Somebody else's item, never the user's: there for their task alone.
+                item(5, "Bug", "New", None, None),
+                item(6, "Task", "Active", Some("Ann"), Some(2)),
+                item(7, "Bug", "Done", Some("Ann"), None),
+                item(8, "Task", "Done", Some("Ann"), Some(1)),
+                item(9, "Bug", "Closed", Some("Ann"), None),
+            ],
+            ever: vec![6, 7, 1, 2, 3, 4, 8, 10],
+            mine: vec![2, 3, 4, 6, 7, 8],
+            sent: Mutex::default(),
+        };
+        let reading = read(&fake);
+        let rows: Vec<_> = reading
+            .items
+            .iter()
+            .map(|i| (i.id, i.mine, i.tasks, i.assignee.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                // A task in a task in it, and the task itself.
+                (1, false, 2, Some("Tess Tester")),
+                (7, true, 0, Some("Ann")),
+                // Its parent is closed: a row of its own.
+                (3, true, 0, Some("Ann")),
+                (5, false, 1, None),
+            ]
+        );
+        assert!(!reading.cut);
+        let first = &reading.items[0];
+        assert_eq!(first.title, "Item 1");
+        assert_eq!((first.kind, first.stage), (ItemKind::Bug, Stage::Test));
+        assert_eq!(first.since, parse_rfc3339_ms("2026-12-20T10:00:00.5Z"));
+        assert_eq!(first.changed_at, parse_rfc3339_ms("2026-12-28T10:00:00Z"));
+    }
+
+    #[test]
+    fn a_query_leaves_out_only_states_that_are_closed_in_every_type() {
+        let fake = Fake {
+            items: vec![],
+            ever: vec![],
+            mine: vec![],
+            sent: Mutex::default(),
+        };
+        assert!(read(&fake).items.is_empty());
+        let sent = fake.sent.lock().expect("sent");
+        let Request::Query { wiql } = &sent[2] else {
+            panic!("{sent:?}");
+        };
+        assert!(
+            wiql.contains("NOT IN ('closed', 'won''t do')"),
+            "\"Done\" is open for a bug: {wiql}"
+        );
+        // Nothing found: no items are asked for.
+        assert_eq!(sent.len(), 4);
+    }
+
+    #[test]
+    fn many_items_are_read_in_batches_up_to_the_limit() {
+        let ids: Vec<u32> = (1..=MAX_ITEMS as u32 + 1).collect();
+        let fake = Fake {
+            items: ids
+                .iter()
+                .map(|id| item(*id, "Bug", "New", None, None))
+                .collect(),
+            ever: ids,
+            mine: vec![],
+            sent: Mutex::default(),
+        };
+        let reading = read(&fake);
+        assert_eq!((reading.items.len(), reading.cut), (MAX_ITEMS, true));
+        let batches = fake.sent.lock().expect("sent").len() - 4;
+        assert_eq!(batches, MAX_ITEMS / BATCH);
+    }
+
+    #[test]
+    fn a_broken_answer_fails_the_reading_not_warden() {
+        struct Broken;
+        impl DevOpsEndpoint for Broken {
+            fn send(&self, _: &Connection, _: &Request, _: &Secret) -> Result<String, Refused> {
+                Ok("{\"value\": 1}".into())
+            }
+        }
+        let token = Secret::from("t".to_owned());
+        assert!(matches!(
+            read_types(&Broken, &at(), &token),
+            Err(Refused::Failed(_))
+        ));
+        assert!(matches!(
+            read_items(&Broken, &at(), &token, &Types::default()),
+            Err(Refused::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn a_token_is_letters_digits_and_a_few_signs() {
+        assert!(looks_like_a_token(&"a1".repeat(26)));
+        assert!(looks_like_a_token(&"A9".repeat(42)));
+        for bad in [
+            "",
+            "short",
+            &"a".repeat(201),
+            &format!("{}\r\nHost: x", "a".repeat(52)),
+        ] {
+            assert!(!looks_like_a_token(bad));
+        }
+    }
+
+    /// The real store, on an entry of its own that the test removes again.
+    #[cfg(windows)]
+    #[test]
+    fn windows_credential_manager_keeps_a_token_per_data_folder() {
+        let dir = crate::testdir::Dir::new("devops-token");
+        let store = CredentialManager::new(dir.path());
+        let other = CredentialManager::new(&dir.path().join("other"));
+        assert!(store.target.contains("devops-token"), "{}", store.target);
+        assert!(store.get().expect("read").is_none());
+        store
+            .set(&Secret::from("made-up-token".to_owned()))
+            .expect("set");
+        let kept = store.get().expect("read").expect("kept");
+        let elsewhere = other.get().expect("read").is_none();
+        store.remove().expect("remove");
+        assert_eq!(kept.expose(), "made-up-token");
+        assert!(elsewhere);
+        assert!(store.get().expect("read").is_none());
+        store.remove().expect("removing twice is fine");
+    }
+}

@@ -187,7 +187,7 @@ impl Desk {
         if let Err(e) = &saved {
             (app.log)(&format!("could not save News: {}", e.kind()));
         }
-        app.news_changed();
+        app.desk_changed();
         saved.is_ok()
     }
 }
@@ -258,7 +258,7 @@ impl App {
     pub fn check_news(&self) {
         self.news.lock().wanted = true;
         self.news.wake.notify_all();
-        self.news_changed();
+        self.desk_changed();
     }
 
     /// Opens a changelog entry in the user's browser, by its id: only one News shows, at an address Warden builds.
@@ -300,7 +300,7 @@ pub fn run(app: &Arc<App>, source: &dyn NewsSource, pick: &Picker) {
             }
             (feeds, picks)
         };
-        app.news_changed();
+        app.desk_changed();
         let unread = if feeds { read_feeds(app, source) } else { None };
         // Another day's pick, or one the user's ask does not repeat, leaves what the last one gave as it is.
         let unpicked = (picks && !app.news.stopped()).then(|| pick_news(app, pick).err());

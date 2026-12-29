@@ -597,6 +597,311 @@ fn demo_pick(message: &str) -> String {
     .to_string()
 }
 
+/// Made-up work items: id, type, state, title, assignee ("Ada" is the demo's user), parent, and how many hours ago its
+/// state and anything in it last changed.
+type DemoItem = (
+    u32,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    u32,
+    i64,
+    i64,
+);
+const DEMO_ITEMS: &[DemoItem] = &[
+    (
+        4101,
+        "Feature",
+        "In Discovery",
+        "Let guests pay a deposit when they book a table",
+        "Ada Berg",
+        0,
+        50,
+        3,
+    ),
+    (
+        4102,
+        "Feature",
+        "Ready for Development",
+        "Show the kitchen how long each order has waited",
+        "Milan Ode",
+        0,
+        130,
+        20,
+    ),
+    (
+        4103,
+        "Task",
+        "Active",
+        "Agree the wording of the waiting times",
+        "Ada Berg",
+        4102,
+        30,
+        30,
+    ),
+    (
+        4110,
+        "Bug",
+        "Active",
+        "The bill is wrong when two people split a bottle of wine",
+        "Ada Berg",
+        0,
+        5,
+        1,
+    ),
+    (4111, "Task", "Active", "Fix", "Ada Berg", 4110, 5, 1),
+    (4112, "Task", "Closed", "Analysis", "Ada Berg", 4110, 26, 26),
+    (
+        4115,
+        "User Story",
+        "Development in Progress",
+        "Waiters see allergies on the order before they send it to the kitchen",
+        "Ada Berg",
+        0,
+        250,
+        7,
+    ),
+    (
+        4116,
+        "Bug",
+        "Implemented",
+        "The menu forgets its language after a restart",
+        "Ada Berg",
+        0,
+        22,
+        22,
+    ),
+    (
+        4120,
+        "Bug",
+        "Ready for test",
+        "Opening hours on holidays show the day before",
+        "Tess Lund",
+        0,
+        270,
+        100,
+    ),
+    (
+        4121,
+        "Bug",
+        "Testing in progress",
+        "A table booked twice within a second shows only once",
+        "Tess Lund",
+        0,
+        2,
+        2,
+    ),
+    (
+        4122,
+        "User Story",
+        "Ready for test",
+        "Print the day's bookings on one page",
+        "",
+        0,
+        60,
+        60,
+    ),
+    (
+        4130,
+        "Bug",
+        "New",
+        "Search does not find dishes with an accent in their name",
+        "Ada Berg",
+        0,
+        40,
+        40,
+    ),
+    (
+        4131,
+        "User Story",
+        "New",
+        "Remember a guest's favourite table",
+        "Ada Berg",
+        0,
+        200,
+        200,
+    ),
+    (
+        4132,
+        "Support",
+        "New",
+        "Export last year's bookings for the accountant",
+        "Ada Berg",
+        0,
+        18,
+        18,
+    ),
+    (
+        4140,
+        "Bug",
+        "Ready for Release",
+        "The tip is missing from the printed bill",
+        "Ada Berg",
+        0,
+        28,
+        10,
+    ),
+    (
+        4141,
+        "Feature",
+        "Ready for Release",
+        "Book a table from the restaurant's map",
+        "Milan Ode",
+        0,
+        400,
+        90,
+    ),
+    (
+        4142,
+        "Task",
+        "Implemented",
+        "Add the map to the booking page",
+        "Ada Berg",
+        4141,
+        400,
+        400,
+    ),
+    (
+        4143,
+        "Bug",
+        "Tested",
+        "Cancelling a booking sends the email twice",
+        "Ada Berg",
+        0,
+        70,
+        70,
+    ),
+    (
+        4150,
+        "User Story",
+        "Postponed",
+        "Let guests rate their visit",
+        "Ada Berg",
+        0,
+        3000,
+        1700,
+    ),
+    (
+        4151,
+        "Bug",
+        "Active",
+        "The clock in the kitchen drifts by a minute a day",
+        "Tess Lund",
+        0,
+        1500,
+        1400,
+    ),
+    (
+        4160,
+        "Bug",
+        "Closed",
+        "The login page flickers",
+        "Ada Berg",
+        0,
+        9,
+        9,
+    ),
+];
+
+/// A time as DevOps writes it.
+fn demo_time(ms: i64) -> String {
+    let (day, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
+    let (y, m, d) = warden_core::time::civil_from_days(day);
+    format!(
+        "{y}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+/// Stands in for Azure DevOps: [`DEMO_ITEMS`], answered in DevOps' own form.
+struct DemoDevOps {
+    started: i64,
+}
+
+impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
+    fn send(
+        &self,
+        _: &warden_core::devops::Connection,
+        request: &warden_core::devops::Request,
+        token: &Secret,
+    ) -> Result<String, warden_core::devops::Refused> {
+        use warden_core::devops::{Refused, Request};
+        // A moment, so the busy states show; a token that ends in "expired" is refused.
+        std::thread::sleep(Duration::from_millis(150));
+        if token.expose().ends_with("expired") {
+            return Err(Refused::Token);
+        }
+        let states = |all: &[(&str, &str)]| -> Vec<serde_json::Value> {
+            all.iter()
+                .map(|(name, category)| serde_json::json!({ "name": name, "category": category }))
+                .collect()
+        };
+        let types = ["Bug", "Feature", "User Story", "Support", "Task"].map(|name| {
+            serde_json::json!({ "name": name, "states": states(&[
+                ("New", "Proposed"),
+                ("Postponed", "Proposed"),
+                ("Ready for Development", "Proposed"),
+                ("Ready for test", "Proposed"),
+                ("In Discovery", "InProgress"),
+                ("Active", "InProgress"),
+                ("Development in Progress", "InProgress"),
+                ("Testing in progress", "InProgress"),
+                ("Implemented", "Resolved"),
+                ("Tested", "Resolved"),
+                ("Ready for Release", "Resolved"),
+                ("Closed", "Completed"),
+            ])})
+        });
+        let mine = |i: &&DemoItem| i.4 == "Ada Berg";
+        let open = |i: &&DemoItem| i.2 != "Closed";
+        let at = |hours: i64| demo_time(self.started - hours * 60 * 60 * 1000);
+        let answer = match request {
+            Request::Types => serde_json::json!({ "value": types }),
+            Request::Categories => serde_json::json!({ "value": [
+                { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
+            ]}),
+            // The user's own, and with `EVER` also those handed to somebody since.
+            Request::Query { wiql } => {
+                let ever = wiql.contains("EVER");
+                let ids: Vec<_> = DEMO_ITEMS
+                    .iter()
+                    .filter(open)
+                    .filter(|i| mine(i) || (ever && ![4102, 4141].contains(&i.0)))
+                    .map(|i| serde_json::json!({ "id": i.0 }))
+                    .collect();
+                serde_json::json!({ "workItems": ids })
+            }
+            Request::Items { ids } => {
+                let found: Vec<_> = DEMO_ITEMS
+                    .iter()
+                    .filter(|i| ids.contains(&i.0))
+                    .map(|&(id, kind, state, title, who, parent, since, changed)| {
+                        let mut fields = serde_json::json!({
+                            "System.WorkItemType": kind,
+                            "System.State": state,
+                            "System.Title": title,
+                            "System.ChangedDate": at(changed),
+                            "Microsoft.VSTS.Common.StateChangeDate": at(since),
+                        });
+                        if !who.is_empty() {
+                            fields["System.AssignedTo"] = serde_json::json!({ "displayName": who });
+                        }
+                        if parent != 0 {
+                            fields["System.Parent"] = parent.into();
+                        }
+                        serde_json::json!({ "id": id, "fields": fields })
+                    })
+                    .collect();
+                serde_json::json!({ "value": found })
+            }
+        };
+        Ok(answer.to_string())
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse(&args) {
@@ -663,12 +968,24 @@ fn main() -> ExitCode {
                 })
             }),
         ),
+        devops: (
+            Arc::new(DemoDevOps { started: now_ms() }),
+            Arc::new(warden_core::devops::InMemory::default()),
+        ),
     };
     match start(config, args.port) {
         Ok(running) => {
             // checks/demo.ts reads this line for the token.
             eprintln!("demo: open {}", running.url());
             running.app.check_news();
+            // Connected from the start; Disconnect in Settings shows Warden without it.
+            let token = Secret::from("made-up-token-for-the-demo".to_owned());
+            if let Err(e) = running
+                .app
+                .connect_devops("example", "Example", Some(token))
+            {
+                eprintln!("demo: DevOps is not connected: {}", e.1);
+            }
             running.wait();
             ExitCode::SUCCESS
         }

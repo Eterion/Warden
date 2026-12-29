@@ -577,6 +577,7 @@ fn start_app(
     let webview_dir = data_dir.join("webview");
     let update_dir = data_dir.join("update");
     let place_dir = data_dir.clone();
+    let devops_token = warden_core::devops::CredentialManager::new(&data_dir);
     let saved: Readings = store::load(&data_dir, READINGS_FILE).unwrap_or_default();
     let alerts = Alerts::from_saved(&saved);
     window_csp(handle).ok_or("the app has no Content-Security-Policy")?;
@@ -600,6 +601,10 @@ fn start_app(
         news: (
             Arc::new(warden_core::news::Changelogs::new()),
             Arc::new(fallback::pick_news),
+        ),
+        devops: (
+            Arc::new(warden_core::devops::AzureDevOps::new()),
+            Arc::new(devops_token),
         ),
     })
     .map_err(|e| format!("Warden could not start its core: {e}"))?;

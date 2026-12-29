@@ -29,14 +29,14 @@ describe('SettingsModal', () => {
     expect(dialog.querySelector('[aria-label="Read usage every"]')).not.toBeNull();
   });
 
-  it('lists App, Appearance and Accounts in order and shows their own rows', async () => {
+  it('lists App, Appearance, Accounts and DevOps in order and shows their own rows', async () => {
     const dialog = await open('settings/app', true);
     const items = [...dialog.querySelectorAll<HTMLButtonElement>('nav button')];
     const title = () => dialog.querySelector('h2:not(.sr-only)')?.textContent;
     const rows = () =>
       // Each row's title: the label of its control, or a plain line.
       [...dialog.querySelectorAll('.divide-y > *')].map((row) => row.querySelector('.font-medium')?.textContent);
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['App', 'Appearance', 'Accounts']);
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['App', 'Appearance', 'Accounts', 'DevOps']);
     expect(rows()).toEqual([
       'Read usage every',
       'Warn before a reset expires',
@@ -58,6 +58,12 @@ describe('SettingsModal', () => {
     expect(title()).toBe('Accounts');
     expect(dialog.querySelector('[aria-label=Accounts]')).not.toBeNull();
     expect(dialog.querySelector('#reserve-label')?.textContent).toBe('Keep for my own work');
+
+    items[3]!.click();
+    await flushPromises();
+    expect(location.hash).toBe('#/settings/devops');
+    expect(title()).toBe('DevOps');
+    expect(rows()).toEqual(['Organisation', 'Project', 'Token']);
   });
 
   it.each([false, true])('finds the moved rows under their new sections (desktop=%s)', async (desktop) => {
@@ -79,6 +85,7 @@ describe('SettingsModal', () => {
     for (const label of ['Theme', 'Accent colour', 'Page transitions']) {
       expect((await findResult(label))?.children[1]?.textContent?.trim()).toBe('Appearance');
     }
+    expect((await findResult('Azure DevOps'))?.children[1]?.textContent?.trim()).toBe('DevOps');
     expect((await findResult('Add account'))?.children[1]?.textContent?.trim()).toBe('Accounts');
     (await findResult('Theme'))!.click();
     await flushPromises();

@@ -1,0 +1,258 @@
+//! The DevOps page's API: connecting, reading and forgetting Azure DevOps, on made-up items.
+
+mod common;
+
+use common::{FakeDesktop, Fixture, Reply, call};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use warden_core::devops::{Refused, Request, TokenStore};
+
+const TOKEN: &str = "made-up-token-made-up-token";
+
+fn items(f: &Fixture) {
+    *f.devops.items.lock().expect("lock") = vec![
+        (11, "Bug", "Ready for test", "Handed over", "Tess", 0),
+        (12, "Task", "Active", "Its fix", "Ann", 11),
+        (13, "Bug", "New", "Mine", "Ann", 0),
+        (14, "Bug", "Closed", "Done", "Ann", 0),
+    ];
+}
+
+fn connect(addr: SocketAddr, organization: &str, project: &str, token: Option<&str>) -> Reply {
+    let mut body = serde_json::json!({ "organization": organization, "project": project });
+    if let Some(token) = token {
+        body["token"] = token.into();
+    }
+    call(addr, "PUT", "/api/devops", Some(&body.to_string()))
+}
+
+fn error(reply: &Reply) -> String {
+    reply.json()["error"].as_str().expect("error").to_owned()
+}
+
+fn requests(f: &Fixture) -> usize {
+    f.devops.sent.lock().expect("lock").len()
+}
+
+#[test]
+fn a_connection_is_tried_kept_and_forgotten() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    let state = || call(addr, "GET", "/api/state", None).json();
+    assert!(state()["devops"].is_null());
+    let refused = call(addr, "GET", "/api/devops", None);
+    assert_eq!(refused.status, 409);
+    assert!(error(&refused).contains("Settings"), "{}", refused.body);
+
+    // Refused before anything is sent.
+    for (organization, project, token) in [
+        ("a/b", "Example", Some(TOKEN)),
+        ("example", "a/b", Some(TOKEN)),
+        ("example", "Example", None),
+        ("example", "Example", Some("short")),
+    ] {
+        let reply = connect(addr, organization, project, token);
+        assert_eq!(
+            reply.status, 400,
+            "{organization} {project}: {}",
+            reply.body
+        );
+    }
+    assert_eq!(requests(&f), 0);
+
+    // Refused by DevOps: nothing is kept.
+    for (refusal, says) in [
+        (Refused::Token, "does not take the token"),
+        (Refused::Forbidden, "Work Items: Read"),
+        (Refused::NotFound, "no such organisation or project"),
+        (Refused::Failed("network timeout".into()), "just now"),
+    ] {
+        *f.devops.refuse.lock().expect("lock") = Some(refusal);
+        let reply = connect(addr, "example", "Example", Some(TOKEN));
+        assert_eq!(reply.status, 409);
+        assert!(error(&reply).contains(says), "{}", reply.body);
+    }
+    assert!(state()["devops"].is_null());
+    assert!(f.devops_token.get().expect("store").is_none());
+
+    *f.devops.refuse.lock().expect("lock") = None;
+    let reply = connect(addr, " example ", "Example", Some(&format!("  {TOKEN}\n")));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(
+        reply.json()["devops"],
+        serde_json::json!({ "organization": "example", "project": "Example", "problem": null })
+    );
+    assert_eq!(
+        f.devops_token.get().expect("store").expect("kept").expose(),
+        TOKEN
+    );
+    let view = call(addr, "GET", "/api/devops", None).json();
+    let shown: Vec<_> = view["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| (i["id"].as_u64(), i["mine"].as_bool(), i["tasks"].as_u64()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Some(11), Some(false), Some(1)),
+            (Some(13), Some(true), Some(0))
+        ]
+    );
+    let first = &view["items"][0];
+    assert_eq!(first["assignee"], "Tess");
+    assert_eq!(first["stage"], "test");
+    assert_eq!(first["kind"], "bug");
+    assert_eq!(first["typeName"], "Bug");
+
+    // Another project of the same organisation keeps the token; another organisation needs its own.
+    assert_eq!(connect(addr, "Example", "Other", None).status, 200);
+    let other = connect(addr, "another", "Example", None);
+    assert_eq!(other.status, 400);
+    assert!(error(&other).contains("token of its own"), "{}", other.body);
+    assert_eq!(state()["devops"]["project"], "Other");
+
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 200);
+    assert!(state()["devops"].is_null());
+    assert!(f.devops_token.get().expect("store").is_none());
+    assert_eq!(call(addr, "GET", "/api/devops", None).status, 409);
+    server.stop();
+}
+
+#[test]
+fn the_connection_outlives_a_restart_and_reads_only_when_asked() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    assert_eq!(
+        connect(server.addr, "example", "Example", Some(TOKEN)).status,
+        200
+    );
+    server.stop();
+    let saved = std::fs::read_to_string(f.data.path().join("settings.json")).expect("settings");
+    let saved: serde_json::Value = serde_json::from_str(&saved).expect("json");
+    assert_eq!(
+        saved["devops"],
+        serde_json::json!({ "organization": "example", "project": "Example" })
+    );
+
+    f.devops.sent.lock().expect("lock").clear();
+    let server = f.start();
+    let addr = server.addr;
+    assert_eq!(
+        call(addr, "GET", "/api/state", None).json()["devops"]["organization"],
+        "example"
+    );
+    assert_eq!(requests(&f), 0, "nothing is read until the page asks");
+    let view = call(addr, "GET", "/api/devops", None).json();
+    assert_eq!(view["items"].as_array().expect("items").len(), 2);
+    assert!(view["readAt"].is_i64());
+    let first = requests(&f);
+    // Types, categories, two queries and the items; asked again at once, the reading is still fresh.
+    assert_eq!(first, 5);
+    call(addr, "GET", "/api/devops", None);
+    assert_eq!(requests(&f), first);
+    call(addr, "POST", "/api/devops/read", None);
+    assert_eq!(requests(&f), first * 2);
+    server.stop();
+}
+
+#[test]
+fn a_failed_reading_keeps_the_items_and_says_why() {
+    let f = Fixture::new();
+    items(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let read = || call(addr, "POST", "/api/devops/read", None).json();
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Token);
+    let view = read();
+    assert_eq!(view["items"].as_array().expect("items").len(), 2);
+    assert_eq!(view["problem"]["kind"], "token");
+    assert_eq!(
+        call(addr, "GET", "/api/state", None).json()["devops"]["problem"]["kind"],
+        "token"
+    );
+    read();
+    let lines = f.log_text().matches("could not read Azure DevOps").count();
+    assert_eq!(lines, 1, "said once: {}", f.log_text());
+
+    // Working again, the problem goes.
+    *f.devops.refuse.lock().expect("lock") = None;
+    assert!(read()["problem"].is_null());
+    assert!(call(addr, "GET", "/api/state", None).json()["devops"]["problem"].is_null());
+
+    // The token gone from Windows' store.
+    f.devops_token.remove().expect("remove");
+    assert_eq!(read()["problem"]["kind"], "token");
+    f.devops_token.set(&TOKEN.to_owned().into()).expect("set");
+
+    // Asked to wait: not even the user's own ask goes out meanwhile.
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Busy { seconds: 60 });
+    assert_eq!(read()["problem"]["kind"], "waiting");
+    let sent = requests(&f);
+    *f.devops.refuse.lock().expect("lock") = None;
+    assert_eq!(read()["problem"]["kind"], "waiting");
+    assert_eq!(requests(&f), sent);
+    server.stop();
+}
+
+#[test]
+fn only_a_shown_item_and_an_organisations_token_page_open() {
+    let f = Fixture::new();
+    items(&f);
+    let desktop = Arc::new(FakeDesktop::default());
+    let server = f.start_with(Some(desktop.clone()));
+    let addr = server.addr;
+    let open = |body: &str| call(addr, "POST", "/api/devops/open", Some(body)).status;
+    // Before it is connected: the page where the token is made.
+    assert_eq!(open(r#"{"tokensOf": "example"}"#), 200);
+    assert_eq!(open(r#"{"tokensOf": "example.com/x?"}"#), 400);
+    assert_eq!(open(r#"{"item": 11}"#), 404);
+    connect(addr, "example", "Example Project", Some(TOKEN));
+    assert_eq!(open(r#"{"item": 11}"#), 200);
+    // Closed, so not on the page; both at once; neither; an address.
+    assert_eq!(open(r#"{"item": 14}"#), 404);
+    assert_eq!(open(r#"{"item": 11, "tokensOf": "example"}"#), 400);
+    assert_eq!(open("{}"), 400);
+    assert_eq!(open(r#"{"url": "https://example.com"}"#), 400);
+    assert_eq!(
+        *desktop.opened.lock().expect("lock"),
+        [
+            "https://dev.azure.com/example/_usersSettings/tokens",
+            "https://dev.azure.com/example/Example%20Project/_workitems/edit/11"
+        ]
+    );
+    server.stop();
+    // The demo in a browser opens nothing.
+    let server = f.start();
+    let body = r#"{"tokensOf": "example"}"#;
+    assert_eq!(
+        call(server.addr, "POST", "/api/devops/open", Some(body)).status,
+        400
+    );
+    server.stop();
+}
+
+#[test]
+fn the_items_of_the_users_tasks_are_asked_for_too() {
+    let f = Fixture::new();
+    items(&f);
+    // The parent was never the user's, so no query finds it.
+    f.devops.items.lock().expect("lock")[1].5 = 13;
+    let server = f.start();
+    connect(server.addr, "example", "Example", Some(TOKEN));
+    let sent = f.devops.sent.lock().expect("lock").clone();
+    let batches: Vec<_> = sent
+        .iter()
+        .filter_map(|(_, r, _)| match r {
+            Request::Items { ids } => Some(ids.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(batches, [vec![11, 12, 13, 14]]);
+    server.stop();
+}

@@ -122,6 +122,14 @@ const readText = computed(() => {
   const today = new Date(at).toDateString() === new Date(store.now).toDateString();
   return `Read ${today ? 'at' : 'on'} ${resetTime(at, store.now)}`;
 });
+/** Said below the list until the items the user handed on long ago are among the others. */
+const olderText = computed(() => {
+  if (!data.value?.readAt) return null;
+  if (data.value.older === 'wanted') return 'Still looking for older items you handed on…';
+  if (data.value.older === 'failed')
+    return 'DevOps did not find older items you handed on. Warden tries again in an hour.';
+  return null;
+});
 const openError = ref<string | null>(null);
 async function open(item: number): Promise<void> {
   if (!store.state?.desktop) return;
@@ -257,6 +265,14 @@ async function open(item: number): Promise<void> {
       <ul v-else class="divide-y divide-divider">
         <WorkRow v-for="i in sorted(listed, tab)" :key="i.id" :item="i" @open="open(i.id)" />
       </ul>
+      <p
+        v-if="olderText"
+        role="status"
+        class="border-t border-divider px-4 py-3 text-12 text-tertiary"
+        data-devops-older
+      >
+        {{ olderText }}
+      </p>
     </section>
   </div>
 </template>

@@ -26,6 +26,12 @@ const MAX_TYPES: u64 = 24 * 1024 * 1024;
 const MAX_ANSWER: u64 = 8 * 1024 * 1024;
 /// Titles, states and names longer than this are cut (Azure DevOps' own limit for a title is 255).
 const MAX_TEXT: usize = 255;
+/// How long one request may take, and the one search DevOps needs long for ([`Request::OldQuery`]).
+const PATIENCE: Duration = Duration::from_secs(30);
+const LONG_PATIENCE: Duration = Duration::from_secs(150);
+/// DevOps finds the user's former items in seconds among those changed within so many days. Among all it takes a
+/// minute in a large project, so the older ones have a search of their own.
+const RECENT_DAYS: u32 = 180;
 /// How long to leave DevOps alone when it asks for it without saying how long.
 const WAIT_S: u64 = 60;
 /// A wait this short is waited out in the middle of a reading; a longer one ends it.
@@ -138,6 +144,8 @@ pub enum Request {
     Categories,
     /// The ids a query finds.
     Query { wiql: String },
+    /// As `Query`, for the search that takes DevOps long.
+    OldQuery { wiql: String },
     /// Items' fields, by id.
     Items { ids: Vec<u32> },
 }
@@ -163,6 +171,7 @@ impl Request {
                 Request::Types
                 | Request::Categories
                 | Request::Query { .. }
+                | Request::OldQuery { .. }
                 | Request::Items { .. } => {}
             }
         }
@@ -170,6 +179,9 @@ impl Request {
             Request::Types,
             Request::Categories,
             Request::Query {
+                wiql: "SELECT [System.Id] FROM WorkItems".into(),
+            },
+            Request::OldQuery {
                 wiql: "SELECT [System.Id] FROM WorkItems".into(),
             },
             Request::Items { ids: vec![1] },
@@ -181,7 +193,25 @@ impl Request {
     pub fn method(&self) -> &'static str {
         match self {
             Request::Types | Request::Categories => "GET",
-            Request::Query { .. } | Request::Items { .. } => "POST",
+            Request::Query { .. } | Request::OldQuery { .. } | Request::Items { .. } => "POST",
+        }
+    }
+
+    /// What it asks for, for the log.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Request::Types => "the item types",
+            Request::Categories => "the type categories",
+            Request::Query { .. } => "the user's items",
+            Request::OldQuery { .. } => "the older items",
+            Request::Items { .. } => "the items' fields",
+        }
+    }
+
+    fn patience(&self) -> Duration {
+        match self {
+            Request::OldQuery { .. } => LONG_PATIENCE,
+            _ => PATIENCE,
         }
     }
 
@@ -193,7 +223,9 @@ impl Request {
             Request::Categories => {
                 format!("{project}/_apis/wit/workitemtypecategories?api-version=7.1")
             }
-            Request::Query { .. } => format!("{project}/_apis/wit/wiql?api-version=7.1"),
+            Request::Query { .. } | Request::OldQuery { .. } => {
+                format!("{project}/_apis/wit/wiql?api-version=7.1")
+            }
             // Of the organisation: an item's parent can be in another project.
             Request::Items { .. } => {
                 format!("{organization}/_apis/wit/workitemsbatch?api-version=7.1")
@@ -204,7 +236,9 @@ impl Request {
     pub fn body(&self) -> Option<Vec<u8>> {
         let body = match self {
             Request::Types | Request::Categories => return None,
-            Request::Query { wiql } => serde_json::json!({ "query": wiql }),
+            Request::Query { wiql } | Request::OldQuery { wiql } => {
+                serde_json::json!({ "query": wiql })
+            }
             Request::Items { ids } => serde_json::json!({
                 "ids": ids,
                 "fields": FIELDS,
@@ -233,6 +267,8 @@ pub enum Refused {
     NotFound,
     /// It asks to be left alone for so many seconds.
     Busy { seconds: u64 },
+    /// It did not answer in time.
+    Slow,
     /// It could not be reached, or answered something unexpected: a short reason for the log.
     Failed(String),
 }
@@ -259,7 +295,6 @@ impl AzureDevOps {
     pub fn new() -> Self {
         let config = ureq::Agent::config_builder()
             .tls_config(tls_config())
-            .timeout_global(Some(Duration::from_secs(20)))
             // A redirect is DevOps sending a person to its sign-in page: never followed.
             .max_redirects(0)
             .http_status_as_error(false)
@@ -315,6 +350,9 @@ impl DevOpsEndpoint for AzureDevOps {
             None => self
                 .agent
                 .get(&url)
+                .config()
+                .timeout_global(Some(request.patience()))
+                .build()
                 .header("Authorization", auth.as_str())
                 .header("Accept", "application/json")
                 .header("X-TFS-FedAuthRedirect", "Suppress")
@@ -322,13 +360,19 @@ impl DevOpsEndpoint for AzureDevOps {
             Some(body) => self
                 .agent
                 .post(&url)
+                .config()
+                .timeout_global(Some(request.patience()))
+                .build()
                 .header("Authorization", auth.as_str())
                 .header("Accept", "application/json")
                 .header("X-TFS-FedAuthRedirect", "Suppress")
                 .header("Content-Type", "application/json")
                 .send(body.as_slice()),
         };
-        let mut answer = answer.map_err(|e| Refused::Failed(describe_transport_error(&e)))?;
+        let mut answer = answer.map_err(|e| match e {
+            ureq::Error::Timeout(_) => Refused::Slow,
+            e => Refused::Failed(describe_transport_error(&e)),
+        })?;
         let retry_after = answer
             .headers()
             .get("Retry-After")
@@ -376,10 +420,13 @@ pub fn read_answer(
         _ => return Err(Refused::Failed(format!("unexpected answer ({status})"))),
     }
     let mut bytes = Vec::new();
-    reader
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Refused::Failed("the answer could not be read".into()))?;
+    reader.take(max + 1).read_to_end(&mut bytes).map_err(|e| {
+        if too_slow(&e) {
+            Refused::Slow
+        } else {
+            Refused::Failed("the answer could not be read".into())
+        }
+    })?;
     if bytes.len() as u64 > max {
         return Err(Refused::Failed("answer too large".into()));
     }
@@ -393,6 +440,14 @@ pub fn read_answer(
         return Err(Refused::Token);
     }
     Ok(text)
+}
+
+/// Whether reading an answer ran out of time.
+fn too_slow(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::TimedOut
+        || e.get_ref()
+            .and_then(|e| e.downcast_ref::<ureq::Error>())
+            .is_some_and(|e| matches!(e, ureq::Error::Timeout(_)))
 }
 
 /// A state's category: Azure DevOps gives every state of every process one of these, whatever it is called.
@@ -662,7 +717,7 @@ struct Raw {
 
 /// The query for the user's items: `who` is whom they belong to. Open ones of this project only, so no
 /// closed one is asked for by id, changed last first.
-fn query(who: &str, types: &Types) -> Request {
+fn query(who: &str, types: &Types) -> String {
     let quoted = |name: &str| format!("'{}'", name.replace('\'', "''"));
     let listed = |names: &[&str]| {
         let names: Vec<String> = names.iter().map(|n| quoted(n)).collect();
@@ -682,41 +737,77 @@ fn query(who: &str, types: &Types) -> Request {
             listed(&states)
         );
     }
-    Request::Query {
-        wiql: format!(
-            "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND {who}{open} ORDER BY [System.ChangedDate] DESC"
-        ),
-    }
+    format!(
+        "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND {who}{open} ORDER BY [System.ChangedDate] DESC"
+    )
 }
 
-/// Items that are or ever were assigned to the user: one handed to a tester stays theirs to follow.
-const EVER_MINE: &str = "EVER [System.AssignedTo] = @me";
 const MINE_NOW: &str = "[System.AssignedTo] = @me";
 
+/// Items that are or ever were assigned to the user: one handed to a tester stays theirs to follow. Those changed
+/// lately, or (`old`) the others; a day belongs to both, so an item is never between them.
+fn ever_mine(old: bool) -> String {
+    let changed = if old {
+        format!("< @today - {}", RECENT_DAYS - 1)
+    } else {
+        format!(">= @today - {RECENT_DAYS}")
+    };
+    format!("[System.ChangedDate] {changed} AND EVER [System.AssignedTo] = @me")
+}
+
+/// The ids a query finds.
+fn ids(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    request: &Request,
+) -> Result<Vec<u32>, Refused> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: u32,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Found {
+        work_items: Vec<Id>,
+    }
+    let found: Found =
+        serde_json::from_str(&ask(endpoint, at, request, token)?).map_err(|_| unexpected())?;
+    Ok(found.work_items.into_iter().map(|w| w.id).collect())
+}
+
+/// Looks for the open items that once were the user's and that nobody has changed for [`RECENT_DAYS`]: one request,
+/// which can take DevOps a minute. It is needed once in a while only: an item that changes is found among the recent
+/// ones, and one assigned to the user now is always found.
+pub fn read_older(
+    endpoint: &dyn DevOpsEndpoint,
+    at: &Connection,
+    token: &Secret,
+    types: &Types,
+) -> Result<Vec<u32>, Refused> {
+    let wiql = query(&ever_mine(true), types);
+    ids(endpoint, at, token, &Request::OldQuery { wiql })
+}
+
 /// Reads the user's open items, all of them, changed last first: two queries, then the items' fields and those of the
-/// parents of their tasks.
+/// parents of their tasks. `older` is what [`read_older`] found; the ones closed since are left out.
 pub fn read_items(
     endpoint: &dyn DevOpsEndpoint,
     at: &Connection,
     token: &Secret,
     types: &Types,
+    older: &[u32],
 ) -> Result<Vec<WorkItem>, Refused> {
-    let ids = |who: &str| -> Result<Vec<u32>, Refused> {
-        #[derive(Deserialize)]
-        struct Id {
-            id: u32,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Found {
-            work_items: Vec<Id>,
-        }
-        let found: Found = serde_json::from_str(&ask(endpoint, at, &query(who, types), token)?)
-            .map_err(|_| unexpected())?;
-        Ok(found.work_items.into_iter().map(|w| w.id).collect())
+    let find = |who: &str| {
+        let wiql = query(who, types);
+        ids(endpoint, at, token, &Request::Query { wiql })
     };
-    let ever = ids(EVER_MINE)?;
-    let mine: HashSet<u32> = ids(MINE_NOW)?.into_iter().collect();
+    let mut ever = find(&ever_mine(false))?;
+    let now = find(MINE_NOW)?;
+    ever.extend(now.iter().chain(older));
+    let mut seen: HashSet<u32> = HashSet::new();
+    ever.retain(|id| seen.insert(*id));
+    let mine: HashSet<u32> = now.into_iter().collect();
     let open = |raw: &Raw| !types.closed(&raw.type_name, &raw.state);
     let mut all: HashMap<u32, Raw> = HashMap::new();
     for raw in fetch(endpoint, at, token, &ever)? {
@@ -724,7 +815,8 @@ pub fn read_items(
             all.insert(raw.id, raw);
         }
     }
-    let own: Vec<u32> = ever.into_iter().filter(|id| all.contains_key(id)).collect();
+    let mut own: Vec<u32> = ever.into_iter().filter(|id| all.contains_key(id)).collect();
+    own.sort_by_key(|id| std::cmp::Reverse(all.get(id).and_then(|raw| raw.changed_at)));
     let project = own
         .iter()
         .find_map(|id| all.get(id))
@@ -1211,8 +1303,8 @@ mod tests {
                     { "referenceName": "Microsoft.BugCategory", "workItemTypes": [{ "name": "Bug" }] },
                     { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
                 ]}),
-                Request::Query { wiql } => {
-                    let ids = if wiql.contains(EVER_MINE) {
+                Request::Query { wiql } | Request::OldQuery { wiql } => {
+                    let ids = if wiql.contains("EVER") {
                         &self.ever
                     } else {
                         &self.mine
@@ -1249,7 +1341,7 @@ mod tests {
     fn read(fake: &Fake) -> Vec<WorkItem> {
         let token = Secret::from("t".to_owned());
         let types = read_types(fake, &at(), &token).expect("types");
-        read_items(fake, &at(), &token, &types).expect("items")
+        read_items(fake, &at(), &token, &types, &[]).expect("items")
     }
 
     #[test]
@@ -1293,6 +1385,50 @@ mod tests {
         assert_eq!((first.kind, first.stage), (ItemKind::Bug, Stage::Test));
         assert_eq!(first.since, parse_rfc3339_ms("2026-12-20T10:00:00.5Z"));
         assert_eq!(first.changed_at, parse_rfc3339_ms("2026-12-28T10:00:00Z"));
+    }
+
+    #[test]
+    fn former_items_are_looked_for_in_two_parts_with_nothing_between() {
+        let mut old = item(3, "Bug", "Ready for test", Some("Tess Tester"), None);
+        old["fields"]["System.ChangedDate"] = "2026-03-01T10:00:00Z".into();
+        let mut newest = item(2, "Bug", "New", Some("Ann"), None);
+        newest["fields"]["System.ChangedDate"] = "2026-12-29T10:00:00Z".into();
+        let fake = Fake {
+            items: vec![
+                item(1, "Bug", "New", Some("Tess Tester"), None),
+                newest,
+                old,
+                item(4, "Bug", "Closed", None, None),
+            ],
+            ever: vec![1],
+            // Untouched for long, but still the user's, so found without the slow search.
+            mine: vec![2],
+            sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
+        };
+        let token = Secret::from("t".to_owned());
+        let types = read_types(&fake, &at(), &token).expect("types");
+        let items = read_items(&fake, &at(), &token, &types, &[3, 4, 1]).expect("items");
+        // Changed last first; the one closed since is gone.
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 1, 3]);
+        read_older(&fake, &at(), &token, &types).expect("older");
+        let sent = fake.sent.lock().expect("sent");
+        let recent = sent.iter().find_map(|r| match r {
+            Request::Query { wiql } if wiql.contains("EVER") => Some(wiql.as_str()),
+            _ => None,
+        });
+        let old = sent.iter().find_map(|r| match r {
+            Request::OldQuery { wiql } => Some(wiql.as_str()),
+            _ => None,
+        });
+        let (recent, old) = (recent.expect("recent"), old.expect("old"));
+        assert!(recent.contains("[System.ChangedDate] >= @today - 180 AND EVER"));
+        assert!(old.contains("[System.ChangedDate] < @today - 179 AND EVER"));
+        // Only the search that needs it may take long.
+        for request in Request::one_of_each() {
+            let long = matches!(request, Request::OldQuery { .. });
+            assert_eq!(request.patience() == LONG_PATIENCE, long, "{request:?}");
+        }
     }
 
     #[test]
@@ -1418,7 +1554,7 @@ mod tests {
             Err(Refused::Failed(_))
         ));
         assert!(matches!(
-            read_items(&Broken, &at(), &token, &Types::default()),
+            read_items(&Broken, &at(), &token, &Types::default(), &[]),
             Err(Refused::Failed(_))
         ));
     }

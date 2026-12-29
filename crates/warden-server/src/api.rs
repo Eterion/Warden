@@ -261,6 +261,11 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
                     serde_json::to_value(app.devops(true)?).unwrap_or_default(),
                 ));
             }
+            ("POST", ["devops", "older"]) => {
+                return Ok(Some(
+                    serde_json::to_value(app.devops_older()?).unwrap_or_default(),
+                ));
+            }
             ("PUT", ["devops"]) => {
                 let b: ConnectBody = self::body(body)?;
                 app.connect_devops(&b.organization, &b.project, b.token)?;

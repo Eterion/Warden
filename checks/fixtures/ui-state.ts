@@ -911,6 +911,7 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
             message: 'DevOps does not take the token. It may be wrong, expired or made for another organisation.',
           }
         : null,
+    older: 'ready',
     items: kind === 'none' ? [] : items,
   };
 }

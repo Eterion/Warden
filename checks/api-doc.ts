@@ -93,6 +93,7 @@ export const API_TYPES: ApiType[] = [
   s(DEVOPS_DESK, 'ProblemView', 'DevOpsProblem'),
   e(DEVOPS_DESK, 'ProblemKind', 'DevOpsProblem'),
   s(DEVOPS_DESK, 'DevOpsView', 'DevOpsView'),
+  e(DEVOPS_DESK, 'Older', 'DevOpsView'),
   s(DEVOPS, 'WorkItem', 'WorkItem'),
   e(DEVOPS, 'Stage', 'WorkItem'),
   e(DEVOPS, 'ItemKind', 'WorkItem'),

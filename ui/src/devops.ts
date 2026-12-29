@@ -1,6 +1,7 @@
 // The work items from the server, as the DevOps page reads them: at once, then every two minutes, never while the window
 // is hidden or minimized (the server answers from its last reading while that is fresh). They are read again when the
-// connection changes, and at once when the user asks.
+// connection changes, and at once when the user asks. DevOps takes long to find old items the user handed on, so they are
+// asked for apart, once the others are here.
 
 import { useIntervalFn } from '@vueuse/core';
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
@@ -29,7 +30,13 @@ export function useDevOps(): DevOpsFeed {
   const error = ref<string | null>(null);
   const reading = ref(false);
   let latest = 0;
-  onScopeDispose(() => latest++);
+  /** Goes up when the items shown are dropped, so an answer for the ones before is too. */
+  let shown = 0;
+  let finding = false;
+  onScopeDispose(() => {
+    latest++;
+    shown++;
+  });
 
   async function read(from: () => Promise<DevOps>): Promise<void> {
     const mine = ++latest;
@@ -39,11 +46,26 @@ export function useDevOps(): DevOpsFeed {
       if (mine !== latest) return;
       data.value = view;
       error.value = null;
+      if (view.readAt && view.older === 'wanted') void findOlder();
     } catch (e) {
       if (mine !== latest) return;
       error.value = e instanceof ApiError ? e.message : 'Warden could not be reached.';
     }
     reading.value = false;
+  }
+
+  /** Asks for the older items. When that fails, the next reading says whether to ask again. */
+  async function findOlder(): Promise<void> {
+    if (finding || store.away) return;
+    finding = true;
+    const mine = shown;
+    try {
+      const view = await api.olderDevOps();
+      if (mine === shown) data.value = view;
+    } catch {
+      // The items on the page are still right.
+    }
+    finding = false;
   }
 
   const every = useIntervalFn(() => void read(api.devops), EVERY_MS, { immediate: false });
@@ -57,7 +79,10 @@ export function useDevOps(): DevOpsFeed {
     ],
     ([away, , organization, project, count], [, , before, projectBefore, countBefore]) => {
       every.pause();
-      if (organization !== before || project !== projectBefore || count !== countBefore) data.value = null;
+      if (organization !== before || project !== projectBefore || count !== countBefore) {
+        shown++;
+        data.value = null;
+      }
       if (away || !organization) return;
       every.resume();
       void read(api.devops);

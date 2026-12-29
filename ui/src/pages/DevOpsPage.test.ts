@@ -18,7 +18,7 @@ const items = [
   workItem({ id: 13, title: 'The tip', stage: 'release', state: 'Tested' }),
   workItem({ id: 14, title: 'Old menu', changedAt: NOW - 40 * DAY }),
 ];
-const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, ...over });
+const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, older: 'ready', ...over });
 
 /** A server with these items; any other request answers the state. */
 function server(answer: () => DevOps | { status: number; error: string }) {
@@ -194,6 +194,48 @@ describe('DevOpsPage', () => {
     await flushPromises();
     expect(p.find('[data-devops-problem]').exists()).toBe(false);
     expect(shown(p)).toEqual(['10', '11']);
+  });
+
+  it('shows the items at once and the older ones when they are found', async () => {
+    let found: (r: Response) => void = () => {};
+    const paths: string[] = [];
+    vi.stubGlobal('fetch', (path: string) => {
+      paths.push(path);
+      if (path === '/api/devops/older') return new Promise<Response>((r) => (found = r));
+      return Promise.resolve(new Response(JSON.stringify(view({ older: 'wanted' }))));
+    });
+    start();
+    const p = await page();
+    expect(shown(p)).toEqual(['10', '11']);
+    expect(p.get('[data-devops-older]').text()).toBe('Still looking for older items you handed on…');
+    // Read meanwhile: not asked for twice.
+    await p.get('[data-devops-read]').trigger('click');
+    await flushPromises();
+    expect(paths.filter((x) => x === '/api/devops/older')).toHaveLength(1);
+    const old = workItem({ id: 15, title: 'The clock', stage: 'test', mine: false });
+    found(new Response(JSON.stringify(view({ items: [...items, old] }))));
+    await flushPromises();
+    expect(shown(p)).toContain('15');
+    expect(p.find('[data-devops-older]').exists()).toBe(false);
+  });
+
+  it('says when the older items were not found, and drops an answer for another connection', async () => {
+    let found: (r: Response) => void = () => {};
+    let older: DevOps['older'] = 'wanted';
+    vi.stubGlobal('fetch', (path: string) =>
+      path === '/api/devops/older'
+        ? new Promise<Response>((r) => (found = r))
+        : Promise.resolve(new Response(JSON.stringify(view({ older })))),
+    );
+    start();
+    const p = await page();
+    older = 'failed';
+    connectionMade();
+    await flushPromises();
+    found(new Response(JSON.stringify(view({ items: [] }))));
+    await flushPromises();
+    expect(shown(p)).toEqual(['10', '11']);
+    expect(p.get('[data-devops-older]').text()).toContain('tries again in an hour');
   });
 
   it('says in grey what needs nothing from the user', async () => {

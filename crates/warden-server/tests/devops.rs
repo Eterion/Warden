@@ -68,7 +68,8 @@ fn a_connection_is_tried_kept_and_forgotten() {
         (Refused::Token, "does not take the token"),
         (Refused::Forbidden, "Work Items: Read"),
         (Refused::NotFound, "no such organisation or project"),
-        (Refused::Failed("network timeout".into()), "just now"),
+        (Refused::Failed("no network".into()), "just now"),
+        (Refused::Slow, "too long"),
     ] {
         *f.devops.refuse.lock().expect("lock") = Some(refusal);
         let reply = connect(addr, "example", "Example", Some(TOKEN));
@@ -308,6 +309,101 @@ fn only_a_shown_item_and_an_organisations_token_page_open() {
         call(server.addr, "POST", "/api/devops/open", Some(body)).status,
         400
     );
+    server.stop();
+}
+
+fn old_searches(f: &Fixture) -> usize {
+    let sent = f.devops.sent.lock().expect("lock");
+    sent.iter()
+        .filter(|(_, r, _)| matches!(r, Request::OldQuery { .. }))
+        .count()
+}
+
+fn with_an_older_item(f: &Fixture) {
+    items(f);
+    let old = (15, "Bug", "Ready for test", "Long ago", "Tess", 0);
+    f.devops.items.lock().expect("lock").push(old);
+    *f.devops.older.lock().expect("lock") = vec![14, 15];
+}
+
+fn ids(view: &serde_json::Value) -> Vec<u64> {
+    let items = view["items"].as_array().expect("items");
+    items.iter().filter_map(|i| i["id"].as_u64()).collect()
+}
+
+#[test]
+fn older_items_are_looked_for_apart_and_once() {
+    let f = Fixture::new();
+    with_an_older_item(&f);
+    let server = f.start();
+    let addr = server.addr;
+    let older = || call(addr, "POST", "/api/devops/older", None);
+    assert_eq!(older().status, 409, "not connected");
+    connect(addr, "example", "Example", Some(TOKEN));
+    let first = call(addr, "GET", "/api/devops", None).json();
+    assert_eq!(first["older"], "wanted");
+    assert_eq!(ids(&first), [11, 13]);
+    assert_eq!(old_searches(&f), 0, "only when the page asks");
+
+    let whole = older().json();
+    assert_eq!(whole["older"], "ready");
+    // 14 is closed since.
+    assert_eq!(ids(&whole), [11, 13, 15]);
+    let sent = requests(&f);
+    assert_eq!(ids(&older().json()), [11, 13, 15]);
+    assert_eq!(requests(&f), sent, "found already");
+    let again = call(addr, "POST", "/api/devops/read", None).json();
+    assert_eq!(ids(&again), [11, 13, 15], "every later reading has them");
+    assert_eq!(old_searches(&f), 1);
+
+    // Another connection starts over.
+    connect(addr, "example", "Other", None);
+    let other = call(addr, "GET", "/api/devops", None).json();
+    assert_eq!(other["older"], "wanted");
+    assert_eq!(ids(&other), [11, 13]);
+    server.stop();
+}
+
+#[test]
+fn a_search_for_older_items_that_fails_leaves_the_others() {
+    let f = Fixture::new();
+    with_an_older_item(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    *f.devops.refuse.lock().expect("lock") = Some(Refused::Slow);
+    let older = || call(addr, "POST", "/api/devops/older", None).json();
+    let view = older();
+    assert_eq!(view["older"], "failed");
+    assert!(view["problem"].is_null(), "{view}");
+    assert_eq!(ids(&view), [11, 13]);
+    *f.devops.refuse.lock().expect("lock") = None;
+    assert_eq!(older()["older"], "failed", "not again at once");
+    assert_eq!(old_searches(&f), 1);
+    assert!(f.log_text().contains("older items"), "{}", f.log_text());
+    server.stop();
+}
+
+/// The search can take a minute: the page reads on and the connection can go meanwhile, and what it finds then is
+/// nobody's.
+#[test]
+fn the_search_for_older_items_holds_nothing_up() {
+    let f = Fixture::new();
+    with_an_older_item(&f);
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let held = f.devops.hold.lock().expect("lock");
+    let search = std::thread::spawn(move || call(addr, "POST", "/api/devops/older", None));
+    common::eventually("the search to start", || old_searches(&f) == 1);
+    let read = call(addr, "POST", "/api/devops/read", None).json();
+    assert_eq!(ids(&read), [11, 13]);
+    assert_eq!(call(addr, "DELETE", "/api/devops", None).status, 200);
+    drop(held);
+    assert_eq!(search.join().expect("search").status, 409);
+    connect(addr, "example", "Example", Some(TOKEN));
+    let fresh = call(addr, "GET", "/api/devops", None).json();
+    assert_eq!(fresh["older"], "wanted");
     server.stop();
 }
 

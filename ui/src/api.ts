@@ -263,6 +263,8 @@ export interface DevOps {
   readAt: number | null;
   problem: DevOpsProblem | null;
   items: WorkItem[];
+  /** Items the user handed on and nobody has changed for half a year: here, still to be asked for, or not found. */
+  older: 'ready' | 'wanted' | 'failed';
 }
 
 export interface State {
@@ -379,6 +381,8 @@ export const api = {
   devops: () => request<DevOps>('GET', '/api/devops'),
   /** Reads DevOps now, however fresh the last reading is. */
   readDevOps: () => request<DevOps>('POST', '/api/devops/read'),
+  /** The items with the older ones among them; it can take a minute. */
+  olderDevOps: () => request<DevOps>('POST', '/api/devops/older'),
   /** Tries the connection and keeps it if it works; without a token, with the one Warden has. */
   connectDevOps: (organization: string, project: string, token?: string) =>
     request<State>('PUT', '/api/devops', { organization, project, token }),

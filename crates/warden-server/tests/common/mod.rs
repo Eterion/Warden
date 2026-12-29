@@ -96,6 +96,9 @@ pub struct FakeDevOps {
         )>,
     >,
     pub refuse: Mutex<Option<warden_core::devops::Refused>>,
+    /// The ids only the search for older items finds, and what holds that search up while a test has it locked.
+    pub older: Mutex<Vec<u32>>,
+    pub hold: Mutex<()>,
     /// How long it asks to be left alone in the answer with the items, once.
     pub wait_s: std::sync::atomic::AtomicU64,
 }
@@ -117,6 +120,7 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
             return Err(refused);
         }
         let items = self.items.lock().expect("lock").clone();
+        let older = self.older.lock().expect("lock").clone();
         let states = serde_json::json!([
             { "name": "New", "category": "Proposed" },
             { "name": "Active", "category": "InProgress" },
@@ -131,9 +135,18 @@ impl warden_core::devops::DevOpsEndpoint for FakeDevOps {
             Request::Categories => serde_json::json!({ "value": [
                 { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
             ]}),
+            Request::OldQuery { .. } => {
+                drop(self.hold.lock().expect("lock"));
+                let ids: Vec<_> = older
+                    .iter()
+                    .map(|id| serde_json::json!({ "id": id }))
+                    .collect();
+                serde_json::json!({ "workItems": ids })
+            }
             Request::Query { wiql } => {
                 let ids: Vec<_> = items
                     .iter()
+                    .filter(|i| !older.contains(&i.0))
                     .filter(|i| i.4 == "Ann" || wiql.contains("EVER"))
                     .map(|i| serde_json::json!({ "id": i.0 }))
                     .collect();

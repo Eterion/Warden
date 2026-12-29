@@ -93,6 +93,7 @@ type Fixture =
   | 'devops'
   | 'devopsRefused'
   | 'devopsNone'
+  | 'devopsOlder'
   | 'devopsNotConnected'
   | 'accentOrange';
 
@@ -534,6 +535,13 @@ export const PAGES: {
     path: '/?desktop#/devops/quiet',
     fixture: 'devopsNone',
     ready: '[data-devops-none] >> text=Nothing has gone quiet',
+  },
+  {
+    // The first reading is here, and DevOps still looks for the old items.
+    name: 'devops-older',
+    path: '/?desktop#/devops',
+    fixture: 'devopsOlder',
+    ready: '[data-devops-older]',
   },
   {
     // The token has expired: the last items stay, and what to do is in amber.
@@ -1526,9 +1534,11 @@ function fakeApi(current: () => Fixture): Plugin {
         }
         if (url === '/devops') {
           const kind = fixture === 'devopsRefused' ? 'refused' : fixture === 'devopsNone' ? 'none' : 'read';
-          send(res, devopsState(now, kind));
+          send(res, { ...devopsState(now, kind), older: fixture === 'devopsOlder' ? 'wanted' : 'ready' });
           return;
         }
+        // Never found while the page is checked.
+        if (url === '/devops/older') return;
         if (url.startsWith('/memory/day')) {
           const date = /date=([\d-]+)/.exec(url)?.[1] ?? localDay(now);
           const variant =

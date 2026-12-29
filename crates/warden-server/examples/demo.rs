@@ -597,6 +597,9 @@ fn demo_pick(message: &str) -> String {
     .to_string()
 }
 
+/// Handed on long ago, and not changed for more than half a year.
+const DEMO_OLDER: u32 = 4031;
+
 /// Made-up work items: id, type, state, title, assignee ("Ada" is the demo's user), parent, and how many hours ago its
 /// state and anything in it last changed.
 type DemoItem = (
@@ -610,6 +613,16 @@ type DemoItem = (
     i64,
 );
 const DEMO_ITEMS: &[DemoItem] = &[
+    (
+        DEMO_OLDER,
+        "Bug",
+        "Ready for test",
+        "The clock on the receipt is an hour off",
+        "Tess Lund",
+        0,
+        24 * 230,
+        24 * 215,
+    ),
     (
         4101,
         "Feature",
@@ -863,13 +876,18 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
             Request::Categories => serde_json::json!({ "value": [
                 { "referenceName": "Microsoft.TaskCategory", "workItemTypes": [{ "name": "Task" }] },
             ]}),
+            // Found only by the slow search, some seconds later.
+            Request::OldQuery { .. } => {
+                std::thread::sleep(Duration::from_secs(4));
+                serde_json::json!({ "workItems": [{ "id": DEMO_OLDER }] })
+            }
             // The user's own, and with `EVER` also those handed to somebody since.
             Request::Query { wiql } => {
                 let ever = wiql.contains("EVER");
                 let ids: Vec<_> = DEMO_ITEMS
                     .iter()
                     .filter(open)
-                    .filter(|i| mine(i) || (ever && ![4102, 4141].contains(&i.0)))
+                    .filter(|i| mine(i) || (ever && ![DEMO_OLDER, 4102, 4141].contains(&i.0)))
                     .map(|i| serde_json::json!({ "id": i.0 }))
                     .collect();
                 serde_json::json!({ "workItems": ids })

@@ -118,8 +118,8 @@ async function disconnect(): Promise<void> {
       </SettingRow>
       <SettingRow title="DevOps page">
         <template #help
-          >Read every two minutes while the page is open, never in the background. How long chats work on an item is
-          counted while Warden runs.</template
+          >Read every two minutes while the page or the Overview is open, never in the background. How long chats work
+          on an item is counted while Warden runs.</template
         >
         <WButton data-devops-open @click="go('devops')">Open the page</WButton>
       </SettingRow>

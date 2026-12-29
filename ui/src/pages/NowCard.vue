@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Now, on the Overview: the sessions in one list, what needs the user first, then what works, what is idle, and, folded
 // away (remembered), what has ended or is not known. Each line says the session's name and project, what it does, on
-// which account and for how long. A session started by another sits under it, in the same group.
+// which account and for how long. A session started by another sits under it, in the same group. While Warden is connected
+// to Azure DevOps, a line also says which work item its session is for and how far that is, and opens it.
 import { Hand } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import type { Account, Session } from '../api';
@@ -11,9 +12,12 @@ import RemovableChip from '../components/RemovableChip.vue';
 import SessionRow from '../components/SessionRow.vue';
 import WButton from '../components/WButton.vue';
 import WWidget from '../components/WWidget.vue';
-import { nowGroups, type NowKey } from '../now';
-import { sessionTree, stillShown } from '../sessions';
+import { useDevOps } from '../devops';
+import { itemsOf, nowGroups, type NowKey } from '../now';
+import { workPath } from '../route';
+import { isQuiet, sessionTree, stillShown, waitsSince, type TreeRow } from '../sessions';
 import { act, store } from '../store';
+import { listOf } from '../work';
 
 /** `chosen`: the accounts picked in the list above; with none, all show. */
 const props = defineProps<{ sessions: Session[]; accounts: Map<string, Account>; chosen: string[] }>();
@@ -24,6 +28,21 @@ const filtered = computed(() =>
   live.value.filter((s) => props.chosen.length === 0 || props.chosen.includes(s.accountId)),
 );
 const groups = computed(() => nowGroups(sessionTree(filtered.value, props.chosen.length ? live.value : undefined)));
+
+// Read only while there is a session to say it of; what goes wrong is said on the DevOps page.
+const { data } = useDevOps({ wanted: () => live.value.length > 0, older: false });
+const items = computed(() => new Map(data.value?.items.map((i) => [i.id, i])));
+const waiting = computed(() => new Set(live.value.filter((s) => waitsSince(s) !== null).flatMap((s) => s.workItems)));
+/** The items a line names, each with its address in its own list on the DevOps page. */
+const workOf = (r: TreeRow) =>
+  itemsOf(r, items.value).map((item) => ({
+    item,
+    href: `#/${workPath(listOf(item, waiting.value.has(item.id), store.now), item.id)}`,
+  }));
+/** Whether a line has a stage to say, so the list needs a column for it. */
+const stages = computed(() =>
+  groups.value.some((g) => g.rows.some((r) => !r.faded && !isQuiet(r.session) && workOf(r).length === 1)),
+);
 
 const showQuiet = computed(() => store.state?.settings.showQuietSessions ?? true);
 const folded = ref(new Set<NowKey>());
@@ -70,7 +89,13 @@ async function fold(k: NowKey, on: boolean): Promise<void> {
         <template v-if="g.key === 'you'" #mark>
           <Hand class="size-4 text-attn-icon" aria-hidden="true" />
         </template>
-        <SessionRow v-for="r in g.rows" :key="`${r.session.provider}:${r.session.id}`" :row="r" />
+        <SessionRow
+          v-for="r in g.rows"
+          :key="`${r.session.provider}:${r.session.id}`"
+          :row="r"
+          :work="workOf(r)"
+          :stages="stages"
+        />
       </ListBand>
       <p v-if="!groups.length" class="p-4 text-13 text-tertiary">
         {{ props.chosen.length ? 'No sessions for the chosen accounts' : 'No sessions right now' }}

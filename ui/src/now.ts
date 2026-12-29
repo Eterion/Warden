@@ -1,5 +1,6 @@
 // The Overview's Now list: the sessions, grouped by what is most urgent among them. Pure functions, so they are unit
 // tested; NowCard only draws them.
+import type { WorkItem } from './api';
 import { shownState, type TreeRow } from './sessions';
 
 export type NowKey = 'you' | 'working' | 'idle' | 'quiet';
@@ -19,6 +20,13 @@ const NAME: Record<NowKey, string> = {
   idle: 'Idle',
   quiet: 'Ended and not known',
 };
+
+/** The work items a session's line names: those it is for, unless the line of the one that started it says them. */
+export function itemsOf(row: TreeRow, items: Map<number, WorkItem>): WorkItem[] {
+  const { workItems } = row.session;
+  if (row.parent && workItems.every((id) => row.parent!.workItems.includes(id))) return [];
+  return workItems.flatMap((id) => items.get(id) ?? []);
+}
 
 /** The group a session and all under it belong to: whatever is most urgent among them. */
 function groupOf(tree: TreeRow[]): NowKey {

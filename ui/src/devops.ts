@@ -1,7 +1,7 @@
-// The work items from the server, as the DevOps page reads them: at once, then every two minutes, never while the window
-// is hidden or minimized (the server answers from its last reading while that is fresh). They are read again when the
-// connection changes, and at once when the user asks. DevOps takes long to find old items the user handed on, so they are
-// asked for apart, once the others are here.
+// The work items from the server, as the DevOps page and the Overview's Now list read them: at once, then every two
+// minutes, never while the window is hidden or minimized (the server answers from its last reading while that is fresh).
+// They are read again when the connection changes, and at once when the user asks. DevOps takes long to find old items the
+// user handed on, so the DevOps page asks for them apart, once the others are here.
 
 import { useIntervalFn } from '@vueuse/core';
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
@@ -15,6 +15,9 @@ const connections = ref(0);
 /** Settings connected Warden to DevOps: an open page forgets the items it shows and reads again. */
 export const connectionMade = (): void => void connections.value++;
 
+/** What was read last and for which connection: the page opened next starts with it instead of with nothing. */
+let last: { of: string; view: DevOps } | null = null;
+
 export interface DevOpsFeed {
   /** The items as last read; null until there are any, and while DevOps is not connected. */
   data: Ref<DevOps | null>;
@@ -25,7 +28,8 @@ export interface DevOpsFeed {
   readNow: () => Promise<void>;
 }
 
-export function useDevOps(): DevOpsFeed {
+/** `wanted`: read only while it says so. `older`: ask for the old items the user handed on too. */
+export function useDevOps({ wanted = (): boolean => true, older = true } = {}): DevOpsFeed {
   const data = shallowRef<DevOps | null>(null);
   const error = ref<string | null>(null);
   const reading = ref(false);
@@ -38,15 +42,22 @@ export function useDevOps(): DevOpsFeed {
     shown++;
   });
 
+  const connection = (): string =>
+    JSON.stringify([store.state?.devops?.organization, store.state?.devops?.project, connections.value]);
+  function show(view: DevOps): void {
+    data.value = view;
+    last = { of: connection(), view };
+  }
+
   async function read(from: () => Promise<DevOps>): Promise<void> {
     const mine = ++latest;
     reading.value = true;
     try {
       const view = await from();
       if (mine !== latest) return;
-      data.value = view;
+      show(view);
       error.value = null;
-      if (view.readAt && view.older === 'wanted') void findOlder();
+      if (older && view.readAt && view.older === 'wanted') void findOlder();
     } catch (e) {
       if (mine !== latest) return;
       error.value = e instanceof ApiError ? e.message : 'Warden could not be reached.';
@@ -64,7 +75,7 @@ export function useDevOps(): DevOpsFeed {
       finding = false;
       if (mine !== shown) return;
       // Found: the next reading has them, and only a page the user can see reads.
-      if (view.older !== 'ready') data.value = view;
+      if (view.older !== 'ready') show(view);
       else if (!store.away) await read(api.devops);
     } catch {
       // The items on the page are still right.
@@ -80,14 +91,19 @@ export function useDevOps(): DevOpsFeed {
       () => store.state?.devops?.organization,
       () => store.state?.devops?.project,
       connections,
+      wanted,
     ],
-    ([away, , organization, project, count], [, , before, projectBefore, countBefore]) => {
+    ([away, , organization, project, count, asked], [, , before, projectBefore, countBefore]) => {
       every.pause();
       if (organization !== before || project !== projectBefore || count !== countBefore) {
+        // What is still being asked for was for the connection before.
+        latest++;
         shown++;
-        data.value = null;
+        reading.value = false;
+        if (last?.of !== connection()) last = null;
+        data.value = last?.view ?? null;
       }
-      if (away || !organization) return;
+      if (away || !organization || !asked) return;
       every.resume();
       void read(api.devops);
     },

@@ -941,6 +941,49 @@ export function devopsChats(now: number): Session[] {
   ];
 }
 
+/** On the Overview, with those: one started by another on an item of its own, one for two items, one that has ended. */
+export function overviewChats(now: number): Session[] {
+  const MIN = 60_000;
+  const chat = (s: Partial<Session> & Pick<Session, 'id' | 'state' | 'doing' | 'name'>, minutes: number) =>
+    session({ accountId: 'main', project: 'shop-front', startedAt: now - minutes * MIN, lastEventAt: now, ...s });
+  return [
+    ...devopsChats(now),
+    chat(
+      {
+        id: 'd10',
+        parentId: 'd4',
+        accountId: 'a2',
+        state: 'working',
+        doing: 'Reading files',
+        name: '4116 look at the menu',
+        workItems: [4116],
+      },
+      6,
+    ),
+    chat(
+      {
+        id: 'd11',
+        state: 'idle',
+        doing: 'Waiting for your next message',
+        name: '4102 and 4140 printed texts',
+        workItems: [4102, 4140],
+      },
+      75,
+    ),
+    chat(
+      {
+        id: 'd12',
+        state: 'done',
+        doing: 'Ended',
+        name: 'fix the printed bill',
+        endedAt: now - 2 * MIN,
+        workItems: [4140],
+      },
+      48,
+    ),
+  ];
+}
+
 /**
  * The DevOps page's items: 'read' as on a normal day; 'refused' once DevOps no longer takes the token, the last items
  * still there; 'none' while nothing is open.

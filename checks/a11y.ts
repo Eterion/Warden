@@ -32,6 +32,7 @@ import {
   hooksState,
   newsState,
   normalState,
+  overviewChats,
   problemsState,
   quietHiddenState,
   resetsState,
@@ -93,6 +94,7 @@ type Fixture =
   | 'newsNone'
   | 'newsChecking'
   | 'devops'
+  | 'devopsOverview'
   | 'devopsRefused'
   | 'devopsNone'
   | 'devopsOlder'
@@ -485,6 +487,23 @@ export const PAGES: {
     fixture: 'devops',
     ready: '[data-item]',
     viewport: { width: 1600, height: 900 },
+  },
+  {
+    // On the Overview each session's line says its work item, and how far that is; one line in full from the keyboard.
+    name: 'overview-items',
+    path: '/?desktop#/overview',
+    fixture: 'devopsOverview',
+    ready: '[data-session-item]',
+    steps: [{ focus: '[data-now-row=d4] a' }, { waitFor: '[role=tooltip]' }],
+    viewport: { width: 1600, height: 1320 },
+  },
+  {
+    name: 'overview-items-narrow',
+    path: '/?desktop#/overview',
+    fixture: 'devopsOverview',
+    ready: '[data-session-item]',
+    steps: [{ hover: '[data-now-row=d5]' }],
+    viewport: { width: 800, height: 1500 },
   },
   {
     // By who has it, at the window's smallest, with an item in full from the keyboard.
@@ -1522,7 +1541,8 @@ function fakeApi(current: () => Fixture): Plugin {
             project: 'Example',
             problem: devopsState(now, fixture === 'devopsRefused' ? 'refused' : 'read').problem,
           };
-          state.sessions = fixture === 'devopsNone' ? [] : devopsChats(now);
+          state.sessions =
+            fixture === 'devopsNone' ? [] : fixture === 'devopsOverview' ? overviewChats(now) : devopsChats(now);
         }
         if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
         if (fixture === 'newsChecking') state.news.checking = true;

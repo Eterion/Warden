@@ -78,7 +78,11 @@ const page = async () => {
 };
 const shown = (p: Awaited<ReturnType<typeof page>>) => p.findAll('[data-item]').map((r) => r.attributes('data-item'));
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  // Another connection each time, so no test starts with what the one before read.
+  connectionMade();
+});
 afterEach(() => {
   store.state = null;
   store.away = false;
@@ -475,6 +479,19 @@ describe('DevOpsPage', () => {
     expect(p.get('[data-panel] h2').text()).toBe('Item 10');
     // Read again with the list.
     expect(calls.filter((c) => c.path === '/api/devops/items/10')).toHaveLength(2);
+  });
+
+  it("shows an item's row when it is opened from elsewhere", async () => {
+    server(() => view());
+    start();
+    const seen: string[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+      seen.push(this.dataset.item ?? '');
+    });
+    go('devops/11');
+    await page();
+    expect(seen).toEqual(['11']);
+    vi.restoreAllMocks();
   });
 
   it("keeps a closed item while the user's pull request waits", async () => {

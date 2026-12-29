@@ -26,11 +26,11 @@ import { accountLabel, store } from '../store';
 import {
   groupsOf,
   holderOf,
+  listOf,
   matches,
   NEEDS,
   saidOf,
   sorted,
-  tabOf,
   type GroupBy,
   type Holder,
   type WorkGroup,
@@ -58,8 +58,7 @@ const has = (i: WorkItem): Holder => holders.value.get(i.id) ?? holderOf(i, []);
 /** The items by list; what needs the user is always among those under way. */
 const lists = computed(() => {
   const all: Record<WorkTab, WorkItem[]> = { active: [], 'not-started': [], release: [], quiet: [], chats: [] };
-  for (const item of data.value?.items ?? [])
-    all[has(item).waits === null ? tabOf(item, store.now) : 'active'].push(item);
+  for (const item of data.value?.items ?? []) all[listOf(item, has(item).waits !== null, store.now)].push(item);
   return all;
 });
 /** The chats that belong to no item, each under the one that started it. */
@@ -120,12 +119,17 @@ const panel = useTemplateRef<InstanceType<typeof WorkPanel>>('panel');
 
 /** The item is in the list's place, in a narrow window. */
 const covers = (): boolean => !!list.value && getComputedStyle(list.value).display === 'none';
-/** It takes focus there: its row is not there to keep it. */
-watch(opened, async (id) => {
-  if (id === null) return;
-  await nextTick();
-  if (covers()) panel.value?.focus();
-});
+/** It takes focus there: its row is not there to keep it. Opened from elsewhere, its row may be far down the list. */
+watch(
+  opened,
+  async (id) => {
+    if (id === null) return;
+    await nextTick();
+    if (covers()) panel.value?.focus();
+    else page.value?.querySelector(`[data-item="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+  },
+  { immediate: true },
+);
 /** Searching or grouping the list brings it back. */
 function uncover(): void {
   if (covers()) go(workPath(tab.value));

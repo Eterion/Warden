@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // A session on one line: its name and project, what it does, on which account and for how long. In a narrow list what it
 // does goes under the name and the account is its mark alone. One started by another stands under it, on thin lines. The
-// list around it is the caller's, in a `now-list`.
+// work item it is for, when the caller gives one, stands under its name, and the whole line then opens it; of several
+// each is a link of its own. The list around it is the caller's, in a `now-list`.
 import { MessageSquare } from '@lucide/vue';
 import { computed } from 'vue';
+import type { WorkItem } from '../api';
 import {
   isQuiet,
   runningFor,
@@ -15,19 +17,36 @@ import {
   type TreeRow,
 } from '../sessions';
 import { accountLabel, store } from '../store';
+import { itemLine } from '../work';
 import AccountIcon from './AccountIcon.vue';
+import KindMark from './KindMark.vue';
 import SessionTreeLines from './SessionTreeLines.vue';
+import StagePill from './StagePill.vue';
 import StateIcon from './StateIcon.vue';
 import SubagentsBadge from './SubagentsBadge.vue';
 import WTooltip from './WTooltip.vue';
 
 /**
  * `bare`: without the inset of a card's rows. `waits`: while it waits for the user, for how long it has, in place of how
- * long it runs.
+ * long it runs. `work`: the work items it is for, with where each opens. `stages`: the list has a column for their stage.
  */
-const props = defineProps<{ row: TreeRow; bare?: boolean; waits?: boolean }>();
+const props = defineProps<{
+  row: TreeRow;
+  bare?: boolean;
+  waits?: boolean;
+  work?: { item: WorkItem; href: string }[];
+  stages?: boolean;
+}>();
 const s = computed(() => props.row.session);
 const waited = computed(() => (props.waits ? waitingFor(s.value, store.now) : null));
+
+const work = computed(() => props.work ?? []);
+/** So many of several items fit under a name; the line's tooltip has them all. */
+const LINKS = 3;
+/** The one item it is for, which its line opens. */
+const only = computed(() => (work.value.length === 1 ? work.value[0]! : null));
+/** Its name says the item's number already. */
+const numbered = computed(() => !!only.value && sessionName(s.value).includes(String(only.value.item.id)));
 
 /** Drawn faded: a parent shown only for the sessions under it, or a session that has ended or is not known. */
 const dim = computed(() => props.row.faded || isQuiet(s.value));
@@ -40,6 +59,7 @@ const signedIn = computed(() => (s.value.signedInAs ? `Signed in as ${s.value.si
 const whole = computed(() =>
   [
     sessionName(s.value),
+    ...work.value.map((w) => itemLine(w.item)),
     s.value.project && `In ${s.value.project}`,
     s.value.doing,
     signedIn.value ?? `On ${label.value}`,
@@ -53,7 +73,10 @@ const whole = computed(() =>
 <template>
   <li
     :class="[
-      'group relative grid min-h-11 grid-cols-now items-center gap-x-4 text-13',
+      'group relative grid items-center gap-x-4 text-13',
+      props.stages ? 'grid-cols-now-stages' : 'grid-cols-now',
+      work.length ? 'now-two-lines' : 'min-h-11',
+      only && 'hov:bg-row-hover press:bg-row-press',
       !props.bare && 'px-4',
       dim && 'icons-faded',
     ]"
@@ -62,24 +85,66 @@ const whole = computed(() =>
     <span class="now-tree flex min-w-0 items-center self-stretch">
       <SessionTreeLines :depth="props.row.depth" :rails="props.row.rails" :last="props.row.last" />
       <span class="now-first flex min-w-0 items-center gap-2.5">
-        <MessageSquare v-if="props.row.depth === 0" class="size-4 shrink-0 text-icon" aria-hidden="true" />
-        <WTooltip :text="whole" as-child>
-          <button
-            type="button"
-            :class="[
-              '-my-1 block min-w-6 shrink cursor-default truncate rounded-sm py-1 text-left font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indicator',
-              dim && 'text-tertiary',
-            ]"
-            data-session-name
+        <MessageSquare
+          v-if="props.row.depth === 0"
+          class="mt-0.5 size-4 shrink-0 self-start text-icon"
+          aria-hidden="true"
+        />
+        <span class="flex min-w-0 flex-col">
+          <span class="flex min-w-0 items-center gap-2.5">
+            <!-- The item can arrive later, and the button then becomes a link: a new tooltip for a new element. -->
+            <WTooltip :key="only ? 'link' : 'name'" :text="whole" as-child>
+              <component
+                :is="only ? 'a' : 'button'"
+                :type="only ? undefined : 'button'"
+                :href="only?.href"
+                :class="[
+                  '-my-1 block min-w-6 shrink truncate rounded-sm py-1 text-left font-medium focus-visible:outline-2 focus-visible:outline-indicator',
+                  only
+                    ? 'after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-indicator'
+                    : 'cursor-default focus-visible:outline-offset-2',
+                  dim && 'text-tertiary',
+                ]"
+                data-session-name
+              >
+                {{ sessionName(s)
+                }}<span v-if="props.row.parent" class="sr-only">. Started by {{ sessionName(props.row.parent) }}</span
+                ><span v-if="props.row.faded" class="sr-only">. Shown only for the sessions under it</span
+                ><span v-if="only" class="sr-only">. Opens {{ itemLine(only.item) }}</span>
+              </component>
+            </WTooltip>
+            <span v-if="s.project && props.row.depth === 0" class="now-project truncate text-tertiary">{{
+              s.project
+            }}</span>
+          </span>
+          <!-- The link above says it to screen readers. -->
+          <span
+            v-if="only"
+            aria-hidden="true"
+            :class="['flex h-5 min-w-0 items-center gap-1.5 text-12', dim ? 'text-tertiary' : 'text-secondary']"
+            :data-session-item="only.item.id"
           >
-            {{ sessionName(s)
-            }}<span v-if="props.row.parent" class="sr-only">. Started by {{ sessionName(props.row.parent) }}</span
-            ><span v-if="props.row.faded" class="sr-only">. Shown only for the sessions under it</span>
-          </button>
-        </WTooltip>
-        <span v-if="s.project && props.row.depth === 0" class="now-project truncate text-tertiary">{{
-          s.project
-        }}</span>
+            <KindMark :kind="only.item.kind" />
+            <span v-if="!numbered" class="shrink-0 tabular-nums">{{ only.item.id }}</span>
+            <span class="truncate">{{ only.item.title }}</span>
+          </span>
+          <span
+            v-else-if="work.length"
+            :class="['flex min-w-0 items-center gap-3 text-12', dim ? 'text-tertiary' : 'text-secondary']"
+          >
+            <WTooltip v-for="w in work.slice(0, LINKS)" :key="w.item.id" :text="itemLine(w.item)" as-child>
+              <a
+                :href="w.href"
+                class="-my-0.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm tabular-nums hov:text-text hov:underline press:text-text focus-visible:outline-2 focus-visible:outline-indicator"
+                :data-session-item="w.item.id"
+              >
+                <KindMark :kind="w.item.kind" :name="w.item.typeName" />{{ w.item.id
+                }}<span class="sr-only">, {{ w.item.state }}: {{ w.item.title }}</span>
+              </a>
+            </WTooltip>
+            <span v-if="work.length > LINKS">+{{ work.length - LINKS }}</span>
+          </span>
+        </span>
       </span>
     </span>
 
@@ -99,6 +164,10 @@ const whole = computed(() =>
         :label="subagentsLabel(s)"
         :count="s.subagents.length"
       />
+    </span>
+
+    <span v-if="props.stages" class="now-first min-w-0">
+      <StagePill v-if="only && !dim" short :stage="only.item.stage" :state="only.item.state" />
     </span>
 
     <span class="now-first flex min-w-0 items-center gap-2 text-secondary">

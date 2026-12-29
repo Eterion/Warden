@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from './api';
-import { nowGroups } from './now';
+import { itemsOf, nowGroups } from './now';
 import { sessionTree } from './sessions';
+import { workItem } from './test/work';
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
   parentId: null,
@@ -55,5 +56,35 @@ describe('nowGroups', () => {
 
   it('is empty with nothing to show', () => {
     expect(shape([])).toEqual([]);
+  });
+});
+
+describe('itemsOf', () => {
+  const known = new Map([1, 2].map((id) => [id, workItem({ id })]));
+  const said = (sessions: Session[]) =>
+    sessionTree(sessions).map((r) => [r.session.id, itemsOf(r, known).map((i) => i.id)]);
+
+  it('gives the items a session is for, as far as DevOps knows them', () => {
+    expect(said([session('a', { workItems: [1, 3, 2] }), session('b')])).toEqual([
+      ['a', [1, 2]],
+      ['b', []],
+    ]);
+  });
+
+  it('does not repeat under a line what it says already', () => {
+    expect(
+      said([
+        session('a', { workItems: [1] }),
+        session('b', { parentId: 'a', workItems: [1] }),
+        session('c', { parentId: 'a', workItems: [2] }),
+        // The one that started it is not here.
+        session('d', { parentId: 'gone', workItems: [1] }),
+      ]).sort(),
+    ).toEqual([
+      ['a', [1]],
+      ['b', []],
+      ['c', [2]],
+      ['d', [1]],
+    ]);
   });
 });

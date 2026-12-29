@@ -395,6 +395,23 @@ body {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 128px 56px;
   }
 }
+@utility grid-cols-now-stages {
+  /* The same with how far its work item is, after what it does. */
+  grid-template-columns: minmax(0, 1fr) 72px 20px 52px;
+  @container now-list (min-width: 760px) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 72px 112px 56px;
+  }
+  @container now-list (min-width: 960px) {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 72px 128px 56px;
+  }
+}
+@utility now-two-lines {
+  /* A line with the work item under the session's name. */
+  min-height: 56px;
+  @container now-list (max-width: 759.9px) {
+    grid-template-rows: 48px auto;
+  }
+}
 @utility now-doing {
   @container now-list (max-width: 759.9px) {
     grid-column: 1 / -1;

@@ -33,6 +33,9 @@ export function tabOf(item: WorkItem, now: number): WorkTab {
   return item.changedAt !== null && now - item.changedAt >= QUIET_DAYS * DAY ? 'quiet' : 'active';
 }
 
+/** The same while a chat of it waits for the user: it then stands among those under way, whatever its stage. */
+export const listOf = (item: WorkItem, waits: boolean, now: number): WorkTab => (waits ? 'active' : tabOf(item, now));
+
 /** Under way and waiting for a release: the user's own first, then the longest wait. The others: changed last first. */
 export function sorted(items: WorkItem[], tab: WorkTab): WorkItem[] {
   if (tab === 'not-started' || tab === 'quiet')
@@ -198,6 +201,9 @@ export function whole(item: WorkItem, now: number, has: Holder): string {
     .filter(Boolean)
     .join('\n');
 }
+
+/** An item in one line: "Bug 4120, Ready for Test: The bill is wrong". */
+export const itemLine = (item: WorkItem): string => `${item.typeName} ${item.id}, ${item.state}: ${item.title}`;
 
 /** "1 open task", "2 open tasks". */
 export const tasksText = (n: number): string => (n === 1 ? '1 open task' : `${n} open tasks`);

@@ -164,6 +164,7 @@ describe('OverviewPage', () => {
     expect(row.find('[data-limit] [data-grace-area-trigger]').exists()).toBe(false);
     expect(row.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
       'Show only the sessions of Second',
+      'Second, last 2 hours: nothing working',
     ]);
   });
 
@@ -680,10 +681,21 @@ describe('OverviewPage', () => {
     const [main, second] = cards(page);
     expect(main!.get('[aria-label^="Now:"]').attributes('aria-label')).toBe('Now: 1 working, 1 idle');
     expect(second!.get('[aria-label^="Now:"]').findAll('.text-attn')).toHaveLength(1);
-    expect(second!.get('svg[role=img]').attributes('aria-label')).toBe(
+    expect(second!.get('button[data-last-hours]').attributes('aria-label')).toBe(
       'Second, last 2 hours: up to 2 sessions working, waited for you once',
     );
     expect(second!.findAll('[data-waited]')).toHaveLength(1);
+  });
+
+  it("opens the last 2 hours' card from the keyboard, and leaves a mouse click to the row", async () => {
+    const page = withSessions();
+    const chosen = () => page.findAll('[data-account-card] button[aria-pressed=true]').length;
+    const chart = cards(page)[1]!.get<HTMLButtonElement>('button[data-last-hours]');
+    // Enter on a button is a click without a pointer (detail 0).
+    await chart.trigger('click', { detail: 0 });
+    expect(chosen()).toBe(0);
+    await chart.trigger('click', { detail: 1 });
+    expect(chosen()).toBe(1);
   });
 
   it('shows a session signed in as someone else in amber and counts it for no account', () => {

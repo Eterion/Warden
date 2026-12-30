@@ -419,17 +419,17 @@ const NOT_WATCHED = "Warden can't watch main's CLAUDE.md and skills for changes"
  * An account that could not be brought in step with main: what could not ("Couldn't sync main's instructions", its
  * skills, or both in one line; for one whose copies could not be taken out, switched off or removed, "Couldn't remove
  * Warden's copies of main's instructions"; else, while main's are not watched, "Warden can't watch main's CLAUDE.md and
- * skills for changes"), with the reasons in the tooltip, each said once on its own line, and Retry.
+ * skills for changes"), with the reasons in the tooltip, each said once, and Retry.
  */
 function syncProblem(account: Pick<Account, 'syncProblem'>): RowProblem | null {
   const p = account.syncProblem;
   if (!p) return null;
   const reasons = [...new Set([p.instructions, p.skills, p.watch].filter((r): r is string => !!r))];
   if (!p.instructions && !p.skills)
-    return p.watch ? { text: NOT_WATCHED, tooltip: reasons.join('\n'), fixes: ['retrySync'] } : null;
+    return p.watch ? { text: NOT_WATCHED, tooltip: reasons.join(' '), fixes: ['retrySync'] } : null;
   const what = p.instructions && p.skills ? 'instructions and skills' : p.instructions ? 'instructions' : 'skills';
   const text = p.removal ? `Couldn't remove Warden's copies of main's ${what}` : `Couldn't sync main's ${what}`;
-  return { text, tooltip: reasons.join('\n'), fixes: ['retrySync'] };
+  return { text, tooltip: reasons.join(' '), fixes: ['retrySync'] };
 }
 
 /** Whether Retry beside an account's warning repeats a Remove that failed while it was switched on. */

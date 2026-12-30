@@ -2728,5 +2728,35 @@
     "bg": ["tip-card"],
     "min": 3,
     "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["tip-card", "tip-track"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against its track"
+  },
+  {
+    "fg": "bar-mid",
+    "bg": ["tip-card", "tip-track"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against its track"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["tip-card", "tip-track"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against its track"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["tip-card", "tip-track"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against its track"
+  },
+  {
+    "fg": "bar-mark",
+    "bg": ["tip-card", "tip-track"],
+    "min": 3,
+    "use": "main's hand-off mark on the bar in a tooltip card"
   }
 ]

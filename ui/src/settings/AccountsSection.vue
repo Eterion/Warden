@@ -34,6 +34,7 @@ import {
   workHoursText,
 } from '../format';
 import { act, store } from '../store';
+import { syncTip } from '../tips';
 import AccountEditModal from './AccountEditModal.vue';
 
 const accounts = computed(() =>
@@ -294,6 +295,7 @@ function identityLine(a: Account): string | null {
                 <WTooltip
                   v-if="p.tooltip"
                   :text="p.tooltip"
+                  :card="a.syncProblem && p.fixes.includes('retrySync') ? () => syncTip(a.syncProblem!) : undefined"
                   class="min-w-0 text-left text-13 font-medium wrap-anywhere text-attn"
                   >{{ p.text }}</WTooltip
                 >

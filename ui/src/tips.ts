@@ -311,14 +311,31 @@ export function sparkTip(points: Point[]): Tip {
   };
 }
 
+/** Why an account is not in step with main, each reason by what it is about. */
+export function syncTip(p: NonNullable<Account['syncProblem']>): Tip {
+  const both = p.instructions !== null && p.instructions === p.skills;
+  const reasons = both
+    ? [['Both', p.skills]]
+    : [
+        ['Instructions', p.instructions],
+        ['Skills', p.skills],
+      ];
+  return {
+    rows: [...reasons, ['Watching', p.watch]].flatMap(([label, value]) => (label && value ? [{ label, value }] : [])),
+  };
+}
+
 const WHEN = /^(Use) (?:this skill |it )?(for|when(?:ever)?|if)\s+/i;
 const NOT = /^(?:Not|Don't use (?:this skill |it )?) ?(for|when|if)\s+/i;
 
 /** Two sentences of a skill's description up to this many characters, else only the first: about four lines. */
 const SKILL_TEXT = 200;
 
-/** A skill: what it does, then when to use it and when not, where its description says so in sentences of their own. */
-export function skillTip(name: string, line: string, description: string): Tip {
+/**
+ * A skill: what it does, then when to use it and when not, where its description says so in sentences of their own.
+ * `seen`: its name and line are in full where it opens, so a card with nothing more is not drawn.
+ */
+export function skillTip(name: string, line: string, description: string, seen: boolean): Tip | null {
   const sentences = description.split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean);
   const part = (at: RegExp, word: string): TipRow[] => {
     const said = sentences.find((s) => at.test(s));
@@ -328,9 +345,9 @@ export function skillTip(name: string, line: string, description: string): Tip {
   };
   const does = sentences.filter((s) => !WHEN.test(s) && !NOT.test(s));
   const two = does.slice(0, 2).join(' ');
-  return {
-    title: `/${name}`,
-    text: (two.length > SKILL_TEXT ? does[0] : two) || line || undefined,
-    rows: [...part(WHEN, 'Use'), ...part(NOT, 'Not')],
-  };
+  const text = (two.length > SKILL_TEXT ? does[0] : two) || line;
+  const rows = [...part(WHEN, 'Use'), ...part(NOT, 'Not')];
+  const plain = (t: string) => t.trim().replace(/\.$/, '');
+  if (seen && !rows.length && plain(text ?? '') === plain(line)) return null;
+  return { title: `/${name}`, text: text || undefined, rows };
 }

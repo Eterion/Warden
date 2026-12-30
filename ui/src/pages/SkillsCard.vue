@@ -1,19 +1,26 @@
 <script setup lang="ts">
 // The Overview's Skills widget: the user's own skills, each with its slash name and one line of what it is, and in the
 // tooltip what it does and when to use it. Nothing while there are none.
-import { computed } from 'vue';
+import { computed, useTemplateRef, type ComponentPublicInstance } from 'vue';
 import WList from '../components/WList.vue';
 import WListItem from '../components/WListItem.vue';
 import WTooltip from '../components/WTooltip.vue';
 import WWidget from '../components/WWidget.vue';
 import { store } from '../store';
-import { skillTip } from '../tips';
+import type { Skill } from '../api';
+import { inFull, skillTip } from '../tips';
 
 const skills = computed(() => store.state?.skills ?? []);
+
+const widget = useTemplateRef<ComponentPublicInstance>('widget');
+function card(s: Skill) {
+  const said = (widget.value?.$el as HTMLElement | undefined)?.querySelector(`[data-skill="${CSS.escape(s.name)}"]`);
+  return skillTip(s.name, s.line, s.description, !!said && [...said.children].every(inFull));
+}
 </script>
 
 <template>
-  <WWidget v-if="skills.length" title="Skills" heading-id="skills-heading">
+  <WWidget v-if="skills.length" ref="widget" title="Skills" heading-id="skills-heading">
     <template #title-after>
       <span class="ml-1 font-normal text-tertiary tabular-nums">{{ skills.length }}</span>
     </template>
@@ -21,7 +28,7 @@ const skills = computed(() => store.state?.skills ?? []);
       <WListItem v-for="s in skills" :key="s.name" plain>
         <WTooltip
           :text="s.description || s.line"
-          :card="() => skillTip(s.name, s.line, s.description)"
+          :card="() => card(s)"
           :disabled="!s.description && !s.line"
           side="left"
           as-child

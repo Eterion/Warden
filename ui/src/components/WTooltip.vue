@@ -16,12 +16,13 @@ import { usePortalTarget } from './portal';
 
 defineOptions({ inheritAttrs: false });
 /**
- * `keys`: its shortcut, such as "Ctrl+F". `card`: what its card says, asked each time it opens; null draws nothing.
+ * `short`: fewer words for the eye than `text` has for screen readers. `keys`: its shortcut, such as "Ctrl+F". `card`: what its card says, asked each time it opens; null draws nothing.
  * `disabled`: nothing shows (its trigger stays as it is, so a control that only sometimes explains itself keeps its focus).
  * `side`: where it is drawn while there is room (above, unless said). A line break in the text starts a new line.
  */
 const props = defineProps<{
   text: string;
+  short?: string;
   keys?: string;
   card?: () => Tip | null;
   asChild?: boolean;
@@ -58,7 +59,7 @@ const to = usePortalTarget(trigger);
             v-else
             class="flex max-w-80 items-center gap-2 rounded-lg bg-tip px-2.5 py-1.5 text-12 wrap-anywhere whitespace-pre-line text-on-tip shadow-tip"
           >
-            {{ props.text }}
+            {{ props.short ?? props.text }}
             <span v-if="props.keys" class="flex shrink-0 gap-1">
               <kbd
                 v-for="k in props.keys.split('+')"

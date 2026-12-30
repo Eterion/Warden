@@ -213,7 +213,10 @@ export const PAGES: {
     path: '/#/settings/accounts',
     fixture: 'syncProblem',
     ready: 'button:has-text("Retry")',
-    steps: [{ focus: 'button:text-is("Couldn\'t sync main\'s instructions")' }, { waitFor: '[role=tooltip]' }],
+    steps: [
+      { focus: 'button:text-is("Couldn\'t sync main\'s instructions and skills")' },
+      { waitFor: '[data-tip-card]' },
+    ],
   },
   {
     name: 'first-run-setup-app-signed-out',
@@ -893,6 +896,14 @@ export const PAGES: {
     fixture: 'normal',
     ready: '[data-hand-off-mark]',
     steps: [{ focus: '[data-hand-off-mark]' }, { waitFor: '[data-tip-card]' }],
+  },
+  {
+    // An account's last two hours in words, from the keyboard.
+    name: 'overview-last-hours',
+    path: '/',
+    fixture: 'normal',
+    ready: '[data-last-hours]',
+    steps: [{ focus: '[data-last-hours] >> nth=1' }, { waitFor: '[data-tip-card]' }],
   },
   {
     name: 'overview-login-idle',

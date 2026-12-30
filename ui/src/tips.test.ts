@@ -4,14 +4,18 @@ import { account, NOW, state } from './test/state';
 import { chat, pull, step, time, workItem as item } from './test/work';
 import {
   accountTip,
+  actualTip,
   chatTip,
+  idleTip,
   inFull,
   itemTip,
   pullCard,
+  shareTip,
   skillTip,
   sparkTip,
   stepTip,
   subagentsTip,
+  syncTip,
   weekTip,
   workTip,
   type ChatSeen,
@@ -204,16 +208,47 @@ describe('the other cards', () => {
       'take',
       'Take an item',
       'Take a work item, e.g. a bug, to its end. It stops twice. Then more. Use when the user types /take <id>. Not for a question.',
-    );
+      true,
+    )!;
     expect(tip.title).toBe('/take');
     expect(tip.text).toBe('Take a work item, e.g. a bug, to its end. It stops twice.');
     expect(rows(tip)).toEqual(['Use when The user types /take <id>', 'Not for A question']);
-    expect(rows(skillTip('log', '', 'Logs time. Use this skill for "log my time".'))).toEqual([
+    expect(rows(skillTip('log', '', 'Logs time. Use this skill for "log my time".', true))).toEqual([
       'Use for "log my time"',
     ]);
-    expect(skillTip('bare', 'Only a line', '').text).toBe('Only a line');
+    expect(skillTip('bare', 'Only a line', '', false)!.text).toBe('Only a line');
     const long = `Takes ${'a very long way '.repeat(12)}round.`;
-    expect(skillTip('long', '', `${long} Then stops.`).text).toBe(long);
+    expect(skillTip('long', '', `${long} Then stops.`, true)!.text).toBe(long);
+  });
+
+  it('has no card for a skill whose line says it all, unless that is cut short', () => {
+    expect(skillTip('log', 'Logs time', 'Logs time.', true)).toBeNull();
+    expect(skillTip('bare', 'Only a line', '', true)).toBeNull();
+    expect(skillTip('log', 'Logs time', 'Logs time.', false)!.text).toBe('Logs time.');
+    expect(skillTip('log', 'Logs time', 'Logs time. Asks first.', true)!.text).toBe('Logs time. Asks first.');
+  });
+
+  it('explains an idle login, the actual time and the share of the memory in a few words', () => {
+    expect(idleTip('Read 2 h ago')).toEqual({
+      title: 'Login is idle',
+      beside: 'Read 2 h ago',
+      text: 'The reading still counts. The login renews by itself when the account next works.',
+    });
+    expect(rows(actualTip())).toEqual([
+      'Counts Time Claude and Codex worked, each chat on its own',
+      'Leaves out Time they waited for you',
+    ]);
+    expect(shareTip()).toEqual({
+      title: 'Can read a little high',
+      text: 'When memory is short, Windows moves part of it to disk. Warden still counts that part.',
+    });
+  });
+
+  it('gives each reason an account is not in step with main by what it is about, a shared one once', () => {
+    const p = { removal: false, instructions: 'One.', skills: 'Two.', watch: 'Three.' };
+    expect(rows(syncTip(p))).toEqual(['Instructions One.', 'Skills Two.', 'Watching Three.']);
+    expect(rows(syncTip({ ...p, skills: 'One.', watch: null }))).toEqual(['Both One.']);
+    expect(rows(syncTip({ ...p, instructions: null, watch: null }))).toEqual(['Skills Two.']);
   });
 });
 

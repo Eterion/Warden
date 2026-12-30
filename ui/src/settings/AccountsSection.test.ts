@@ -268,6 +268,10 @@ describe('AccountsSection', () => {
     expect(page.findAllComponents({ name: 'WTooltip' }).map((w) => w.props('text'))).toContain(
       'CLAUDE.md is a link; Warden writes nothing through one.',
     );
+    const shown = page.findAllComponents({ name: 'WTooltip' }).find((w) => w.text().startsWith("Couldn't sync"))!;
+    expect((shown.props('card') as () => unknown)()).toEqual({
+      rows: [{ label: 'Instructions', value: 'CLAUDE.md is a link; Warden writes nothing through one.' }],
+    });
     expect(button(rows[1]!, 'Retry')!.attributes('aria-label')).toBe('Retry for Alt');
     for (const other of [rows[0]!, rows[2]!, rows[3]!]) expect(other.text()).not.toContain("Couldn't sync");
     await button(rows[1]!, 'Retry')!.trigger('click');

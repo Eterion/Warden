@@ -76,7 +76,7 @@ const closeControl = 'hov:bg-close-hover hov:text-on-close press:bg-close-press 
       </WTooltip>
     </div>
     <span v-if="store.state?.hooksOff" class="text-12 text-secondary">Hooks are off for this run</span>
-    <WTooltip text="Find or do anything" keys="Ctrl+K" as-child>
+    <WTooltip text="Find a work item, a chat, a page or an action" short="Find or do anything" keys="Ctrl+K" as-child>
       <WButton
         variant="quiet"
         size="sm"

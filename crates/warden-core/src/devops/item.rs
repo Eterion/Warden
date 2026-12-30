@@ -123,6 +123,10 @@ pub struct Event {
     pub by: Option<Who>,
     /// The state it, or the step, changed to.
     pub state: Option<String>,
+    /// The stage that state means; for a step, the one it is under.
+    pub stage: Option<Stage>,
+    /// How far the step is.
+    pub progress: Option<Progress>,
     /// Who it was handed to.
     pub handed_to: Option<Who>,
     /// The step's name.
@@ -311,6 +315,8 @@ pub fn read_item(
         if let (Some(at), true) = (child.raw.since, moved) {
             activity.push(Event {
                 state: Some(step.state.clone()),
+                stage: Some(step.stage),
+                progress: Some(step.progress),
                 step: Some(step.name.clone()),
                 ..Event::new(at, EventKind::Step, None)
             });
@@ -319,6 +325,11 @@ pub fn read_item(
     activity.sort_by_key(|e| std::cmp::Reverse(e.at));
     activity.truncate(MAX_EVENTS);
     let raw = item.raw;
+    for event in &mut activity {
+        if let (EventKind::Changed, Some(state)) = (event.kind, &event.state) {
+            event.stage = Some(stage_in(&raw.type_name, state, types));
+        }
+    }
     Ok(OpenedItem {
         id: raw.id,
         kind: kind_of(&raw.type_name, types),
@@ -499,6 +510,8 @@ impl Event {
             kind,
             by,
             state: None,
+            stage: None,
+            progress: None,
             handed_to: None,
             step: None,
             pull_request: None,
@@ -1033,6 +1046,16 @@ mod tests {
             Some("Tess Lund")
         );
         assert!(first.by.as_ref().is_some_and(|w| w.mine));
+        assert_eq!((first.stage, first.progress), (Some(Stage::Test), None));
+        let fix = item
+            .activity
+            .iter()
+            .find(|e| e.step.as_deref() == Some("Fix"))
+            .expect("the fix");
+        assert_eq!(
+            (fix.stage, fix.progress),
+            (Some(Stage::Build), Some(Progress::Done))
+        );
         let kinds: Vec<_> = item.activity.iter().map(|e| e.kind).collect();
         assert_eq!(kinds.last(), Some(&EventKind::Created));
         assert!(kinds.contains(&EventKind::PullMerged) && kinds.contains(&EventKind::Step));

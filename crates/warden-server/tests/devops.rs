@@ -125,6 +125,41 @@ fn a_connection_is_tried_kept_and_forgotten() {
 }
 
 #[test]
+fn an_item_comes_with_what_it_is_in_and_the_user_s_tasks_in_it() {
+    let f = Fixture::new();
+    items(&f);
+    f.devops.items.lock().expect("lock").extend([
+        (20, "Feature", "Active", "Somebody else's", "Tess", 0),
+        (21, "Bug", "Active", "Mine in it", "Ann", 20),
+        (22, "Task", "Active", "The fix", "Ann", 21),
+        (23, "Bug", "Active", "Not mine and not over mine", "Tess", 0),
+    ]);
+    // Never the user's: no list of theirs names them.
+    *f.devops.older.lock().expect("lock") = vec![20, 23];
+    let server = f.start();
+    let addr = server.addr;
+    assert_eq!(connect(addr, "example", "Example", Some(TOKEN)).status, 200);
+    let view = call(addr, "GET", "/api/devops", None).json();
+    let of = |list: &str| -> Vec<_> {
+        let list = view[list].as_array().expect("list").iter();
+        list.map(|i| (i["id"].as_u64(), i["parent"].as_u64()))
+            .collect()
+    };
+    let at = |id, parent| (Some(id), parent);
+    assert_eq!(of("items"), [at(11, None), at(13, None), at(21, Some(20))]);
+    assert_eq!(of("parents"), [at(20, None)]);
+    assert_eq!(of("tasks"), [at(12, Some(11)), at(22, Some(21))]);
+    // All of them open, and nothing else does.
+    for id in [21, 20, 22] {
+        let opened = item(addr, id);
+        assert_eq!(opened.status, 200, "{id}: {}", opened.body);
+        assert_eq!(opened.json()["item"]["id"], id);
+    }
+    assert_eq!(item(addr, 23).status, 404);
+    server.stop();
+}
+
+#[test]
 fn a_chat_belongs_to_the_item_its_branch_names() {
     let f = Fixture::new();
     items(&f);
@@ -610,6 +645,10 @@ fn item(addr: SocketAddr, id: u32) -> Reply {
 fn an_opened_item_is_read_once_while_it_is_fresh() {
     let f = Fixture::new();
     items(&f);
+    let test = (15, "Task", "New", "Its test", "Tess", 11);
+    f.devops.items.lock().expect("lock").push(test);
+    // Never the user's, so no list of theirs names it.
+    f.devops.older.lock().expect("lock").push(15);
     *f.devops.pulls.lock().expect("lock") = vec![(70, 11, true), (71, 12, false)];
     let desktop = Arc::new(FakeDesktop::default());
     let server = f.start_with(Some(desktop.clone()));
@@ -658,20 +697,23 @@ fn an_opened_item_is_read_once_while_it_is_fresh() {
     item(addr, 11);
     assert_eq!(requests(&f), sent + 5);
 
-    // Its steps and pull requests open in the browser; those of another item do not.
+    // Its steps and pull requests open in the browser; those of another item do not, but for the user's own tasks, which
+    // are in the list.
     let open = |body: &str| call(addr, "POST", "/api/devops/open", Some(body)).status;
-    assert_eq!(open(r#"{"item": 12}"#), 200);
+    assert_eq!(open(r#"{"item": 15}"#), 200);
     assert_eq!(open(r#"{"pullRequest": 70}"#), 200);
     assert_eq!(open(r#"{"pullRequest": 72}"#), 404);
     assert_eq!(open(r#"{"item": 12, "pullRequest": 70}"#), 400);
     item(addr, 13);
-    assert_eq!(open(r#"{"item": 12}"#), 404);
+    assert_eq!(open(r#"{"item": 15}"#), 404);
+    assert_eq!(open(r#"{"item": 12}"#), 200);
     assert_eq!(open(r#"{"pullRequest": 70}"#), 404);
     assert_eq!(
         *desktop.opened.lock().expect("lock"),
         [
-            "https://dev.azure.com/example/Example/_workitems/edit/12",
-            "https://dev.azure.com/example/Example/_git/Shop%20front/pullrequest/70"
+            "https://dev.azure.com/example/Example/_workitems/edit/15",
+            "https://dev.azure.com/example/Example/_git/Shop%20front/pullrequest/70",
+            "https://dev.azure.com/example/Example/_workitems/edit/12"
         ]
     );
     server.stop();

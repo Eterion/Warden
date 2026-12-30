@@ -79,9 +79,12 @@ impl State {
         }
     }
 
-    /// Whether the page shows this item: in its list, or open since before it left the list.
+    /// Whether the page shows this item: in a list, over or under one that is, or open since before it left.
     fn shows(&self, id: u32) -> bool {
-        let listed = |(_, reading): &(i64, Reading)| reading.items.iter().any(|i| i.id == id);
+        let listed = |(_, r): &(i64, Reading)| {
+            let mut all = r.items.iter().chain(&r.parents).chain(&r.tasks);
+            all.any(|i| i.id == id)
+        };
         self.reading.as_ref().is_some_and(listed)
             || self
                 .opened
@@ -163,6 +166,8 @@ pub struct DevOpsView {
     read_at: Option<i64>,
     problem: Option<ProblemView>,
     items: Vec<WorkItem>,
+    parents: Vec<WorkItem>,
+    tasks: Vec<WorkItem>,
     older: Older,
 }
 
@@ -354,11 +359,14 @@ impl Desk {
 
     fn view(&self) -> DevOpsView {
         let s = self.lock();
-        let last = s.reading.as_ref();
+        let (read_at, reading) = s.reading.clone().unzip();
+        let reading = reading.unwrap_or_default();
         DevOpsView {
-            read_at: last.map(|(at, _)| *at),
+            read_at,
             problem: s.problem.clone(),
-            items: last.map(|(_, r)| r.items.clone()).unwrap_or_default(),
+            items: reading.items,
+            parents: reading.parents,
+            tasks: reading.tasks,
             older: s.older(now_ms()),
         }
     }

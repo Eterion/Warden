@@ -758,9 +758,14 @@ pub fn stage(state: &str, category: Option<Category>) -> Stage {
 
 /// An item's stage; a closed one is past its test, whatever its state is called.
 fn stage_of(raw: &Raw, types: &Types) -> Stage {
-    match types.category(&raw.type_name, &raw.state) {
+    stage_in(&raw.type_name, &raw.state, types)
+}
+
+/// The same for any state of a type.
+fn stage_in(type_name: &str, state: &str, types: &Types) -> Stage {
+    match types.category(type_name, state) {
         Some(Category::Completed) => Stage::Release,
-        category => stage(&raw.state, category),
+        category => stage(state, category),
     }
 }
 
@@ -772,6 +777,9 @@ pub enum ItemKind {
     Feature,
     Story,
     Task,
+    /// What is released together: it holds the work, and is none itself.
+    Release,
+    Support,
     Other,
 }
 
@@ -786,6 +794,10 @@ fn kind_of(name: &str, types: &Types) -> ItemKind {
         ItemKind::Story
     } else if types.is_task(name) || says(&["task"]) {
         ItemKind::Task
+    } else if says(&["release"]) {
+        ItemKind::Release
+    } else if says(&["support"]) {
+        ItemKind::Support
     } else {
         ItemKind::Other
     }
@@ -811,11 +823,33 @@ pub struct WorkItem {
     pub since: Option<i64>,
     /// When anything in it last changed (ms).
     pub changed_at: Option<i64>,
-    /// How many of the user's own tasks in it are still to do, a resolved one not among them; none has a row of its own.
+    /// The item it is in, when the reading has it: among the items, the parents or, for a task, the tasks.
+    pub parent: Option<u32>,
+    /// How many of the user's own tasks in it are still to do, a resolved one not among them; none is an item of its own.
     pub tasks: usize,
     /// How many of the user's pull requests still wait on this closed item, which is here only for them; 0 for an open
     /// one.
     pub pulls_waiting: usize,
+}
+
+impl WorkItem {
+    fn new(raw: &Raw, types: &Types, mine: bool, parent: Option<u32>) -> WorkItem {
+        WorkItem {
+            id: raw.id,
+            kind: kind_of(&raw.type_name, types),
+            type_name: raw.type_name.clone(),
+            title: raw.title.clone(),
+            state: raw.state.clone(),
+            stage: stage_of(raw, types),
+            assignee: raw.assignee.clone(),
+            mine,
+            since: raw.since,
+            changed_at: raw.changed_at,
+            parent,
+            tasks: 0,
+            pulls_waiting: 0,
+        }
+    }
 }
 
 /// What earlier readings learned, so that not every one has to ask for it again.
@@ -846,18 +880,22 @@ impl Learned {
 #[derive(Debug, Clone, Default)]
 pub struct Reading {
     pub items: Vec<WorkItem>,
+    /// What those are in, and that in turn, as far as it is not among them: a release, somebody else's feature.
+    pub parents: Vec<WorkItem>,
+    /// The user's own tasks still to do in the items, those the items count, in the order they were made.
+    pub tasks: Vec<WorkItem>,
     /// The token may not read pull requests, so a closed item one of them waits on is missing.
     pub pulls_refused: bool,
     /// The tasks met on the way, and the item each shows as.
-    tasks: HashMap<u32, u32>,
+    shows_as: HashMap<u32, u32>,
 }
 
 impl Reading {
     /// The items by every number that stands for one: its own, and those of its tasks as far as they are known.
     pub fn numbers(&self, learned: &Learned) -> HashMap<u32, u32> {
         let mut all: HashMap<u32, u32> = self.items.iter().map(|i| (i.id, i.id)).collect();
-        let of_tasks = |n: &u32| self.tasks.get(n).copied();
-        for (task, item) in &self.tasks {
+        let of_tasks = |n: &u32| self.shows_as.get(n).copied();
+        for (task, item) in &self.shows_as {
             if all.get(item) == Some(item) {
                 all.entry(*task).or_insert(*item);
             }
@@ -1063,6 +1101,8 @@ pub fn read_older(
 /// Pull requests whose links are asked for in one reading: the new ones, and again those asked for longest ago.
 const NEW_LINKS: usize = 25;
 const LINKS_AGAIN: usize = 3;
+/// How far up from an item what it is in is looked for: a release, a feature, a story and a task are four.
+const MAX_LEVELS: usize = 8;
 
 /// The user's open pull requests by the item they are linked to. DevOps gives the links of one at a time, so `links`
 /// keeps them between readings.
@@ -1137,9 +1177,28 @@ fn pulls_by_item(
     Ok(out)
 }
 
+/// The item a task shows as: the one it belongs to, all the way up from a task inside a task, as far as `raws` has them.
+/// A release holds the work rather than being it, so a task directly in one is an item of its own.
+fn row_of(raws: &HashMap<u32, Raw>, types: &Types, id: u32) -> u32 {
+    let mut at = id;
+    for _ in 0..MAX_LEVELS {
+        let up = raws
+            .get(&at)
+            .filter(|raw| types.is_task(&raw.type_name))
+            .and_then(|raw| raws.get(&raw.parent?))
+            .filter(|raw| kind_of(&raw.type_name, types) != ItemKind::Release);
+        match up {
+            Some(parent) if parent.id != id => at = parent.id,
+            _ => break,
+        }
+    }
+    at
+}
+
 /// Reads the user's open items, all of them, changed last first: two queries, the items' fields, the user's open pull
 /// requests and what those not in `learned` are linked to, then the fields of the parents of the user's tasks and of the
-/// closed items a pull request still waits on, which come last. `older` is what [`read_older`] found; the ones closed
+/// closed items a pull request still waits on, which come last, and of what all of them are in, one request for each
+/// level. `older` is what [`read_older`] found; the ones closed
 /// since are left out.
 pub fn read_items(
     endpoint: &dyn DevOpsEndpoint,
@@ -1161,9 +1220,13 @@ pub fn read_items(
     let mine: HashSet<u32> = now.into_iter().collect();
     let open = |raw: &Raw| !types.closed(&raw.type_name, &raw.state);
     let mut all: HashMap<u32, Raw> = HashMap::new();
+    // What is no item of the user's, but can still be what one is in: it is not asked for again.
+    let mut aside: Vec<Raw> = Vec::new();
     for raw in fetch(endpoint, at, token, &ever)? {
         if open(&raw) {
             all.insert(raw.id, raw);
+        } else {
+            aside.push(raw);
         }
     }
     let mut own: Vec<u32> = ever.into_iter().filter(|id| all.contains_key(id)).collect();
@@ -1217,6 +1280,8 @@ pub fn read_items(
             all.insert(raw.id, raw);
         } else if known && done(&raw) {
             closed.insert(raw.id, raw);
+        } else {
+            aside.push(raw);
         }
     }
     // A closed task's pull request waits on the item it belongs to.
@@ -1233,31 +1298,18 @@ pub fn read_items(
         for raw in fetch(endpoint, at, token, &above)? {
             if Some(&raw.project) == project.as_ref() && done(&raw) {
                 closed.insert(raw.id, raw);
+            } else {
+                aside.push(raw);
             }
         }
     }
-    // A task shows as the item it belongs to, if that one is open; a task inside a task goes all the way up.
-    let row_of = |id: u32| {
-        let mut at = id;
-        for _ in 0..8 {
-            let up = all
-                .get(&at)
-                .filter(|raw| types.is_task(&raw.type_name))
-                .and_then(|raw| raw.parent)
-                .filter(|p| all.contains_key(p));
-            match up {
-                Some(parent) if parent != id => at = parent,
-                _ => break,
-            }
-        }
-        at
-    };
+    seen.extend(wanted.iter().chain(&above));
     let mut order: Vec<u32> = Vec::new();
     let mut listed: HashSet<u32> = HashSet::new();
-    let mut tasks: HashMap<u32, usize> = HashMap::new();
+    let mut to_do: Vec<u32> = Vec::new();
     let mut shows_as: HashMap<u32, u32> = HashMap::new();
     for id in own {
-        let row = row_of(id);
+        let row = row_of(&all, types, id);
         if row != id {
             shows_as.insert(id, row);
         }
@@ -1269,51 +1321,119 @@ pub fn read_items(
             types.category(&raw.type_name, &raw.state) == Some(Category::Resolved)
         });
         if row != id && !resolved {
-            *tasks.entry(row).or_default() += 1;
+            to_do.push(id);
         }
     }
     let mut waits: HashMap<u32, HashSet<u32>> = HashMap::new();
     for (id, pulls) in waiting {
         let up = closed.get(&id).and_then(task_of);
         let row = up
-            .filter(|p| listed.contains(p) || closed.contains_key(p))
+            .filter(|p| {
+                let release = |raw: &Raw| kind_of(&raw.type_name, types) == ItemKind::Release;
+                listed.contains(p) || closed.get(p).is_some_and(|raw| !release(raw))
+            })
             .unwrap_or(id);
         if row != id {
             shows_as.insert(id, row);
         }
         waits.entry(row).or_default().extend(pulls);
     }
-    closed.retain(|id, _| waits.contains_key(id));
-    let mut closed: Vec<Raw> = closed.into_values().collect();
-    closed.sort_by_key(|raw| std::cmp::Reverse((raw.changed_at, raw.id)));
-    let items = order
-        .into_iter()
-        .filter_map(|id| all.remove(&id))
-        .map(|raw| (raw, 0))
-        .chain(closed.into_iter().map(|raw| {
-            let pulls = waits.get(&raw.id).map_or(0, HashSet::len);
-            (raw, pulls)
-        }))
-        .map(|(raw, pulls_waiting)| WorkItem {
-            kind: kind_of(&raw.type_name, types),
-            stage: stage_of(&raw, types),
-            mine: mine.contains(&raw.id) || (me.is_some() && raw.assignee_id == me),
-            pulls_waiting,
-            tasks: tasks.get(&raw.id).copied().unwrap_or(0),
-            since: raw.since,
-            changed_at: raw.changed_at,
-            id: raw.id,
-            type_name: raw.type_name,
-            title: raw.title,
-            state: raw.state,
-            assignee: raw.assignee,
+    let mut waited_on: Vec<&Raw> = closed
+        .values()
+        .filter(|raw| waits.contains_key(&raw.id))
+        .collect();
+    waited_on.sort_by_key(|raw| std::cmp::Reverse((raw.changed_at, raw.id)));
+    let open_ones = order.len();
+    order.extend(waited_on.into_iter().map(|raw| raw.id));
+    let holds = |raw: &Raw| {
+        Some(&raw.project) == project.as_ref()
+            && types.category(&raw.type_name, &raw.state) != Some(Category::Removed)
+    };
+    let mut raws = all;
+    raws.extend(closed);
+    raws.extend(aside.into_iter().filter(holds).map(|raw| (raw.id, raw)));
+
+    // What they are in, one level at a time, each asked for once.
+    let mut shown: HashSet<u32> = order.iter().copied().collect();
+    let mut above: Vec<u32> = Vec::new();
+    let mut level = order.clone();
+    for _ in 0..MAX_LEVELS {
+        let mut next: Vec<u32> = level
+            .iter()
+            .filter_map(|id| item_above(&raws, types, *id))
+            .filter(|p| !shown.contains(p))
+            .collect();
+        next.sort_unstable();
+        next.dedup();
+        let missing: Vec<u32> = next
+            .iter()
+            .copied()
+            .filter(|p| !raws.contains_key(p) && seen.insert(*p))
+            .collect();
+        if !missing.is_empty() {
+            let found = fetch(endpoint, at, token, &missing)?;
+            raws.extend(found.into_iter().filter(holds).map(|raw| (raw.id, raw)));
+        }
+        next.retain(|p| raws.contains_key(p));
+        if next.is_empty() {
+            break;
+        }
+        shown.extend(&next);
+        above.extend(&next);
+        level = next;
+    }
+
+    let view = |raw: &Raw, parent: Option<u32>| {
+        let is_mine = mine.contains(&raw.id) || (me.is_some() && raw.assignee_id == me);
+        WorkItem::new(raw, types, is_mine, parent)
+    };
+    let in_the_tree = |id: &u32| {
+        let up = item_above(&raws, types, *id).filter(|p| shown.contains(p));
+        raws.get(id).map(|raw| view(raw, up))
+    };
+    let mut items: Vec<WorkItem> = order.iter().filter_map(in_the_tree).collect();
+    for (n, item) in items.iter_mut().enumerate() {
+        item.tasks = to_do
+            .iter()
+            .filter(|t| shows_as.get(t) == Some(&item.id))
+            .count();
+        if n >= open_ones {
+            item.pulls_waiting = waits.get(&item.id).map_or(0, HashSet::len);
+        }
+    }
+    to_do.sort_unstable();
+    let tasks = to_do
+        .iter()
+        .filter_map(|id| raws.get(id))
+        .map(|raw| {
+            // The nearest of what the page has: a task in between can be done, or somebody else's.
+            let row = shows_as.get(&raw.id).copied();
+            let mut up = raw.parent;
+            for _ in 0..MAX_LEVELS {
+                match up {
+                    Some(p) if up != row && to_do.binary_search(&p).is_err() => {
+                        up = raws.get(&p).and_then(|raw| raw.parent);
+                    }
+                    _ => break,
+                }
+            }
+            let up = up.filter(|p| to_do.binary_search(p).is_ok());
+            view(raw, up.or(row))
         })
         .collect();
     Ok(Reading {
         items,
+        parents: above.iter().filter_map(in_the_tree).collect(),
+        tasks,
         pulls_refused,
-        tasks: shows_as,
+        shows_as,
     })
+}
+
+/// What an item is in, as the page has it: never a task that itself shows as another item.
+fn item_above(raws: &HashMap<u32, Raw>, types: &Types, id: u32) -> Option<u32> {
+    let up = row_of(raws, types, raws.get(&id)?.parent?);
+    (up != id).then_some(up)
 }
 
 /// The items with these ids, in no order; one that is gone, or that the user may not see, is left out.
@@ -1693,6 +1813,19 @@ mod tests {
                         { "name": "Closed", "category": "Completed" },
                     ]},
                     { "name": "Test Plan" },
+                    { "name": "User Story", "states": [
+                        { "name": "New", "category": "Proposed" },
+                        { "name": "Closed", "category": "Completed" },
+                    ]},
+                    { "name": "Feature", "states": [
+                        { "name": "New", "category": "Proposed" },
+                        { "name": "Won't do", "category": "Removed" },
+                        { "name": "Closed", "category": "Completed" },
+                    ]},
+                    { "name": "Release", "states": [
+                        { "name": "New", "category": "Proposed" },
+                        { "name": "Closed", "category": "Completed" },
+                    ]},
                 ]}),
                 Request::Categories => serde_json::json!({ "value": [
                     { "referenceName": "Microsoft.BugCategory", "workItemTypes": [{ "name": "Bug" }] },
@@ -1736,11 +1869,125 @@ mod tests {
     }
 
     fn read(fake: &Fake) -> Vec<WorkItem> {
+        read_all(fake).items
+    }
+
+    fn read_all(fake: &Fake) -> Reading {
         let token = Secret::from("t".to_owned());
         let types = read_types(fake, &at(), &token).expect("types");
-        read_items(fake, &at(), &token, &types, &[], &mut Learned::default())
-            .expect("items")
-            .items
+        read_items(fake, &at(), &token, &types, &[], &mut Learned::default()).expect("items")
+    }
+
+    /// Each with what it is in.
+    fn within(items: &[WorkItem]) -> Vec<(u32, Option<u32>)> {
+        items.iter().map(|i| (i.id, i.parent)).collect()
+    }
+
+    #[test]
+    fn what_the_items_are_in_is_read_level_by_level() {
+        let ann = Some("Ann");
+        let tess = Some("Tess Tester");
+        let mut elsewhere = item(30, "Feature", "New", None, None);
+        elsewhere["fields"]["System.TeamProject"] = "Another".into();
+        let fake = Fake {
+            items: vec![
+                item(1, "Release", "New", tess, None),
+                item(2, "Feature", "New", tess, Some(1)),
+                item(3, "User Story", "New", ann, Some(2)),
+                item(4, "Task", "Active", ann, Some(3)),
+                item(5, "Task", "Active", ann, Some(4)),
+                // Directly in the release: an item of its own, and the release is still nobody's work.
+                item(6, "Task", "Active", ann, Some(1)),
+                item(7, "Bug", "New", ann, Some(1)),
+                // Closed, but a story still open is in it.
+                item(8, "Feature", "Closed", tess, None),
+                item(9, "User Story", "New", ann, Some(8)),
+                // In a task of the user's, which shows as the story.
+                item(10, "Bug", "New", ann, Some(4)),
+                item(11, "Bug", "New", ann, None),
+                // Removed, another project's, and one the user may not see.
+                item(20, "Feature", "Won't do", None, None),
+                item(21, "Bug", "New", ann, Some(20)),
+                elsewhere,
+                item(31, "Bug", "New", ann, Some(30)),
+                item(41, "Bug", "New", ann, Some(40)),
+                // In a task that is done: it hangs on the story.
+                item(12, "Task", "Resolved", ann, Some(3)),
+                item(13, "Task", "Active", ann, Some(12)),
+            ],
+            ever: vec![3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 21, 31, 41],
+            mine: vec![3],
+            sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
+        };
+        let reading = read_all(&fake);
+        assert_eq!(
+            within(&reading.items),
+            [
+                (3, Some(2)),
+                (6, Some(1)),
+                (7, Some(1)),
+                (9, Some(8)),
+                (10, Some(3)),
+                (11, None),
+                (21, None),
+                (31, None),
+                (41, None),
+            ]
+        );
+        assert_eq!(
+            within(&reading.parents),
+            [(1, None), (2, Some(1)), (8, None)]
+        );
+        assert_eq!(reading.parents[0].kind, ItemKind::Release);
+        assert_eq!(
+            within(&reading.tasks),
+            [(4, Some(3)), (5, Some(4)), (13, Some(3))]
+        );
+        assert_eq!(reading.items[0].tasks, 3);
+        // Four in all: the user's own, their tasks' parents, then one for each level above.
+        let sent = fake.sent.lock().expect("sent");
+        let batches = sent
+            .iter()
+            .filter(|r| matches!(r, Request::Items { .. }))
+            .count();
+        assert!(batches <= 4, "{sent:?}");
+        // And none twice, not even one that is removed, in another project or not to be seen.
+        let mut asked: Vec<u32> = sent
+            .iter()
+            .filter_map(|r| match r {
+                Request::Items { ids } => Some(ids.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let all = asked.len();
+        asked.sort_unstable();
+        asked.dedup();
+        assert_eq!(asked.len(), all, "{sent:?}");
+        // A chat about the task in the release is about that task.
+        let numbers = reading.numbers(&Learned::default());
+        assert_eq!(numbers.get(&6), Some(&6));
+        assert_eq!(numbers.get(&5), Some(&3));
+        assert_eq!(numbers.get(&1), None);
+    }
+
+    #[test]
+    fn items_in_a_circle_are_read_once() {
+        let fake = Fake {
+            items: vec![
+                item(1, "Bug", "New", Some("Ann"), Some(2)),
+                item(2, "Feature", "New", None, Some(3)),
+                item(3, "Feature", "New", None, Some(2)),
+            ],
+            ever: vec![1],
+            mine: vec![1],
+            sent: Mutex::default(),
+            wait_s: AtomicU64::new(0),
+        };
+        let reading = read_all(&fake);
+        assert_eq!(within(&reading.items), [(1, Some(2))]);
+        assert_eq!(within(&reading.parents), [(2, Some(3)), (3, Some(2))]);
     }
 
     #[test]

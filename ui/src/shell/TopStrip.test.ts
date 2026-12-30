@@ -40,6 +40,7 @@ describe('TopStrip', () => {
         .slice(1),
     ).toEqual([
       'Work stays on Main: its week resets soonest. Main (resets in 10 h), then Second (3 days). Main keeps 25% for you: its weekly reset is not known yet.',
+      'Find a work item, a chat, a page or an action',
     ]);
     expect(item.classes()).not.toContain('text-attn');
   });

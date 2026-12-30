@@ -236,7 +236,7 @@ export interface DevOpsSummary {
 
 /** Where a work item stands, from its state in DevOps. */
 export type WorkStage = 'notStarted' | 'plan' | 'build' | 'test' | 'release';
-export type WorkKind = 'bug' | 'feature' | 'story' | 'task' | 'other';
+export type WorkKind = 'bug' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
 
 /** One of the user's open work items. */
 export interface WorkItem {
@@ -254,6 +254,8 @@ export interface WorkItem {
   since: number | null;
   /** When anything in it last changed. */
   changedAt: number | null;
+  /** What it is in: one of the items, the parents or, for a task, the tasks. Null at the top. */
+  parent: number | null;
   /** How many of the user's own tasks in it are still to do. */
   tasks: number;
   /** How many of the user's pull requests wait on this closed item, which is here only for them; 0 for an open one. */
@@ -300,8 +302,11 @@ export interface WorkEvent {
   kind: 'created' | 'changed' | 'step' | 'pullOpened' | 'pullMerged';
   /** Null when DevOps does not say. */
   by: WorkWho | null;
-  /** The state it, or the step, changed to. */
+  /** The state it, or the step, changed to, and the stage that means. */
   state: string | null;
+  stage: WorkStage | null;
+  /** How far the step is. */
+  progress: WorkStep['progress'] | null;
   handedTo: WorkWho | null;
   step: string | null;
   pullRequest: number | null;
@@ -353,6 +358,10 @@ export interface DevOps {
   readAt: number | null;
   problem: DevOpsProblem | null;
   items: WorkItem[];
+  /** What the items are in, as far as it is not among them. */
+  parents: WorkItem[];
+  /** The user's tasks still to do in the items. */
+  tasks: WorkItem[];
   /** Items the user handed on and nobody has changed for half a year: here, still to be asked for, or not found. */
   older: 'ready' | 'wanted' | 'failed';
 }

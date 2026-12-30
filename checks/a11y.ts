@@ -482,11 +482,118 @@ export const PAGES: {
     ready: '[data-news-check][aria-busy=true]',
   },
   {
+    // Active as a tree, an item in full from the keyboard: what it is in, too.
     name: 'devops',
     path: '/?desktop#/devops',
     fixture: 'devops',
     ready: '[data-item]',
+    steps: [{ focus: '[data-item="4104"]' }, { waitFor: '[role=tooltip]:has-text("In Feature 4101")' }],
+    viewport: { width: 1600, height: 1160 },
+  },
+  {
+    // The tree at the window's smallest: a branch folded, one with only tasks unfolded, a fold button with focus.
+    name: 'devops-tree-narrow',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: 'li:has([data-item="4110"]) [data-fold]' },
+      { click: 'li:has([data-item="4101"]) [data-fold]' },
+      { waitFor: '[data-item="41101"]' },
+      { focus: 'li:has([data-item="4095"]) [data-fold]' },
+    ],
+    viewport: { width: 800, height: 1160 },
+  },
+  {
+    name: 'devops-stage',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [{ click: 'role=radio[name="Stage"]' }, { waitFor: '[data-group=build]' }],
+    viewport: { width: 1600, height: 1160 },
+  },
+  {
+    // What a task is in shows as the tree does: found by the task's title, with nothing else of the branch.
+    name: 'devops-search',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: '[data-find]' },
+      { fill: 'input[type=search]', text: 'phone' },
+      { waitFor: '[data-item="41042"]' },
+    ],
+  },
+  {
+    // A parent that is not the user's, open from the tree, and the line between the two with focus.
+    name: 'devops-parent',
+    path: '/?desktop#/devops/4095',
+    fixture: 'devops',
+    ready: '[data-activity]',
+    steps: [{ focus: '[data-splitter]' }, { key: 'ArrowRight' }, { waitFor: '[role=tooltip]' }],
+    viewport: { width: 1600, height: 1000 },
+  },
+  {
+    // A task of the user's in an item, with the list at its narrowest and that item's link under the pointer.
+    name: 'devops-task',
+    path: '/?desktop#/devops/41041',
+    fixture: 'devops',
+    ready: '[data-item-heading], [data-activity]',
+    steps: [{ focus: '[data-splitter]' }, { key: 'Home' }, { hover: '[data-parent]' }],
+    viewport: { width: 1600, height: 1000 },
+  },
+  {
+    // Everything that happened to it, one time in full.
+    name: 'devops-item-activity',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devops',
+    ready: '[data-more]',
+    steps: [
+      { click: '[data-more]' },
+      { hover: '[data-activity] li:nth-child(6) button' },
+      { waitFor: '[role=tooltip]' },
+    ],
+    viewport: { width: 1600, height: 1160 },
+  },
+  {
+    // Ctrl+K before anything is typed: what waits, what was opened, what can be done, where to go.
+    name: 'commands',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: '[data-item="4104"]' },
+      { waitFor: '[data-item="4104"][aria-current=true]' },
+      { key: 'Control+k' },
+      { waitFor: '[data-palette] [data-command]' },
+    ],
     viewport: { width: 1600, height: 900 },
+  },
+  {
+    // Typed: work items and chats, the second picked from the keyboard.
+    name: 'commands-found',
+    path: '/?desktop#/devops',
+    fixture: 'devops',
+    ready: '[data-item]',
+    steps: [
+      { click: '[data-commands]' },
+      { fill: '[data-palette] input', text: 'deposit' },
+      { waitFor: '[data-command="item:4104"]' },
+      { key: 'ArrowDown' },
+    ],
+    viewport: { width: 1600, height: 900 },
+  },
+  {
+    name: 'commands-none',
+    path: '/?desktop#/memory',
+    fixture: 'devops',
+    ready: 'main h1',
+    steps: [
+      { key: 'Control+k' },
+      { fill: '[data-palette] input', text: 'xylophone' },
+      { waitFor: '[data-none]:has-text("Nothing matches")' },
+    ],
+    viewport: { width: 800, height: 700 },
   },
   {
     // On the Overview each session's line says its work item, and how far that is; one line in full from the keyboard.

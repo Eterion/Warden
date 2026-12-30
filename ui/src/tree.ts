@@ -1,0 +1,190 @@
+// The DevOps page's lists as trees: each item under what it is in, whatever type that is and as deep as DevOps has it.
+// Pure functions, so they are unit tested; the page only draws them.
+
+import type { DevOps, WorkItem } from './api';
+import { WORK_TABS, type WorkTab } from './route';
+
+/** What an item has in the other lists: "2 not started", and where that is. */
+export interface Elsewhere {
+  tab: WorkTab;
+  text: string;
+  /** To open there: the first that needs the user. */
+  item?: number;
+}
+
+/** A line of a tree. */
+export interface WorkLine {
+  item: WorkItem;
+  depth: number;
+  /** For each level above its own, whether that one's line goes on below. */
+  rails: boolean[];
+  /** The last one under its parent. */
+  last: boolean;
+  /** It is in no list, or in another one, and stands here only for what is under it. */
+  quiet: boolean;
+  /** How many of the list's items are under it, at any depth. */
+  under: number;
+  /** Something is under it: items, tasks, or the line that says what it has elsewhere. */
+  holds: boolean;
+  /** Only tasks are under it. A feature and a release start open with them, anything else folded. */
+  tasksOnly: boolean;
+  /** A task in an item, not an item of its own. */
+  step: boolean;
+  /** This line says what its item has elsewhere, and is not the item itself. */
+  elsewhere: Elsewhere[] | null;
+}
+
+export interface WorkTree {
+  head: number;
+  /** Nothing is over or under it but its own tasks. */
+  alone: boolean;
+  lines: WorkLine[];
+}
+
+/** Which list an item is in, or that it needs the user, wherever it would be. */
+export type Where = (i: WorkItem) => WorkTab | 'needs-you';
+
+/** What the page knows of the items: those in its lists, what they are in, and the tasks in them. */
+export type Known = Pick<DevOps, 'items' | 'parents' | 'tasks'>;
+
+const SAY: Record<WorkTab, string> = {
+  active: 'active',
+  'not-started': 'not started',
+  release: 'waiting for release',
+  quiet: 'gone quiet',
+  chats: '',
+};
+
+function push<K, V>(all: Map<K, V[]>, key: K, value: V): void {
+  const list = all.get(key);
+  if (list) list.push(value);
+  else all.set(key, [value]);
+}
+
+/**
+ * The trees of a list, given in its own order: a tree stands where the first of its items does, and so do siblings.
+ * Tasks come last under theirs. Without `where` nothing is said of the other lists.
+ */
+export function treesOf(list: WorkItem[], known: Known, where: Where | null): WorkTree[] {
+  const all = new Map([...known.items, ...known.parents].map((i) => [i.id, i]));
+  const order = new Map(list.map((i, n) => [i.id, n]));
+  // The items and what they are in. DevOps lets nothing be inside itself; should it, the circle is cut, so nothing is lost.
+  const up = new Map<number, number | null>();
+  for (const i of list) {
+    const chain = new Set<number>();
+    for (let at: WorkItem | undefined = i; at && !up.has(at.id);) {
+      chain.add(at.id);
+      const over: WorkItem | undefined = all.get(at.parent ?? -1);
+      up.set(at.id, over && !chain.has(over.id) ? over.id : null);
+      at = over;
+    }
+  }
+  const kids = new Map<number | null, WorkItem[]>();
+  for (const [id, over] of up) push(kids, over, all.get(id)!);
+  const tasks = new Map<number | null, WorkItem[]>();
+  for (const t of known.tasks) push(tasks, t.parent, t);
+
+  const place = (i: WorkItem): number =>
+    Math.min(order.get(i.id) ?? Infinity, ...(kids.get(i.id) ?? []).map((k) => place(k)));
+  const inOrder = (items: WorkItem[]) => [...items].sort((a, b) => place(a) - place(b));
+  const count = (i: WorkItem): number =>
+    (kids.get(i.id) ?? []).reduce((n, k) => n + Number(order.has(k.id)) + count(k), 0);
+
+  function elsewhereOf(id: number): Elsewhere[] {
+    if (!where) return [];
+    const others = known.items.filter((i) => i.parent === id && !up.has(i.id));
+    const needs = others.filter((i) => where(i) === 'needs-you');
+    const says = WORK_TABS.flatMap((tab) => {
+      const n = others.filter((i) => where(i) === tab).length;
+      return n ? [{ tab, text: `${n} ${SAY[tab]}` }] : [];
+    });
+    if (!needs.length) return says;
+    const text = needs.length === 1 ? '1 needs you' : `${needs.length} need you`;
+    return [{ tab: 'active', text, item: needs[0]!.id }, ...says];
+  }
+
+  function linesOf(item: WorkItem, depth: number, rails: boolean[], last: boolean, isTask: boolean): WorkLine[] {
+    const items = isTask ? [] : inOrder(kids.get(item.id) ?? []);
+    const own = isTask || order.has(item.id) ? (tasks.get(item.id) ?? []) : [];
+    const elsewhere = isTask ? [] : elsewhereOf(item.id);
+    const below = depth ? [...rails, !last] : [];
+    const end = items.length + own.length + Number(elsewhere.length > 0) - 1;
+    const line: WorkLine = {
+      item,
+      depth,
+      rails,
+      last,
+      quiet: !isTask && !order.has(item.id),
+      under: isTask ? 0 : count(item),
+      holds: end >= 0,
+      tasksOnly: own.length > 0 && !items.length && !elsewhere.length,
+      step: isTask,
+      elsewhere: null,
+    };
+    const lines = [
+      line,
+      ...items.flatMap((k, n) => linesOf(k, depth + 1, below, n === end, false)),
+      ...own.flatMap((k, n) => linesOf(k, depth + 1, below, items.length + n === end, true)),
+    ];
+    if (elsewhere.length)
+      lines.push({ ...line, depth: depth + 1, rails: below, last: true, under: 0, holds: false, elsewhere });
+    return lines;
+  }
+  return inOrder(kids.get(null) ?? []).map((root) => {
+    const lines = linesOf(root, 0, [], true, false);
+    return { head: root.id, alone: !lines[0]!.holds || lines[0]!.tasksOnly, lines };
+  });
+}
+
+/** Whether a line starts folded: its tasks are steps, and the page is about the items; a feature's are its own plan. */
+export const startsFolded = (l: WorkLine): boolean =>
+  l.tasksOnly && l.item.kind !== 'feature' && l.item.kind !== 'release';
+
+/** The lines to draw: without those under a folded one. */
+export function openLines(lines: WorkLine[], folded: (l: WorkLine) => boolean): WorkLine[] {
+  let below = Infinity;
+  return lines.filter((l) => {
+    if (l.depth > below) return false;
+    below = l.holds && folded(l) ? l.depth : Infinity;
+    return true;
+  });
+}
+
+/** The lines over an item, the nearest first; null when it has no line here. */
+export function pathTo(lines: WorkLine[], id: number): WorkLine[] | null {
+  let n = lines.findIndex((l) => l.item.id === id && !l.elsewhere);
+  if (n < 0) return null;
+  const path: WorkLine[] = [];
+  for (let depth = lines[n]!.depth; n >= 0 && depth > 0; n--)
+    if (lines[n]!.depth < depth) {
+      path.push(lines[n]!);
+      depth = lines[n]!.depth;
+    }
+  return path;
+}
+
+/** The item a task is in, however deep; the item itself for anything else, null when the page does not have it. */
+export function itemOf(known: Known, id: number): WorkItem | null {
+  const tasks = new Map(known.tasks.map((t) => [t.id, t]));
+  for (const seen = new Set<number>(); tasks.has(id) && !seen.has(id);) {
+    seen.add(id);
+    id = tasks.get(id)!.parent ?? -1;
+  }
+  return [...known.items, ...known.parents].find((i) => i.id === id) ?? null;
+}
+
+/** What an item is in, the nearest first, as far as the page has it. */
+export function above(known: Known, item: WorkItem): WorkItem[] {
+  const all = new Map([...known.items, ...known.parents, ...known.tasks].map((i) => [i.id, i]));
+  const found = new Set<WorkItem>();
+  for (let at = all.get(item.parent ?? -1); at && at.id !== item.id && !found.has(at); at = all.get(at.parent ?? -1))
+    found.add(at);
+  return [...found];
+}
+
+/** The item whose list to show with one opened from elsewhere: its own, that of the item a task is in, or of one under it. */
+export function listedFor(known: Known, id: number): WorkItem | null {
+  const item = itemOf(known, id);
+  if (!item || known.items.includes(item)) return item;
+  return known.items.find((i) => above(known, i).includes(item)) ?? item;
+}

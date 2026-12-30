@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The shell: a full-height sidebar, and beside it the top strip over the page (the Overview, DevOps, Memory or News; route.ts),
 // all on one canvas. The page runs to the window's right and bottom edges and scrolls on
-// its own. Settings and first-run setup open as modals on top.
+// its own. Settings and first-run setup open as modals on top, and Ctrl+K over any page.
 // The sidebar collapses to its icons (shell/sidebar.ts). Its place in the layout changes at once, so the page is laid
 // out once, at its new width, and slides from where it was while the sidebar's own width glides over the same time.
 // The shell is exactly the window's height and never wraps, and the sidebar and the panel each scroll what does not
@@ -19,6 +19,7 @@ import { route } from './route';
 import SettingsModal from './settings/SettingsModal.vue';
 import SetupModal from './settings/SetupModal.vue';
 import AppSidebar from './shell/AppSidebar.vue';
+import CommandPalette from './shell/CommandPalette.vue';
 import TopStrip from './shell/TopStrip.vue';
 import { collapsed, useSidebarKey } from './shell/sidebar';
 import { store } from './store';
@@ -74,4 +75,5 @@ function leavePage(page: Element): void {
   </div>
   <SettingsModal />
   <SetupModal />
+  <CommandPalette />
 </template>

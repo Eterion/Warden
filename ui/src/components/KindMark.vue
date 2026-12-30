@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// A work item's type as Azure DevOps shows it: a red bug, a purple trophy for a feature, a blue book for a story; a task
-// and any other type in grey. It stands before the number and title, and its name, when given,
-// is read out.
-import { BookOpen, Bug, ClipboardList, SquareCheckBig, Trophy } from '@lucide/vue';
+// A work item's type as Azure DevOps shows it: a red bug, a purple trophy for a feature, a blue book for a story, an
+// orange plane for a release, yellow headphones for support and a yellow clipboard for a task; any other type is a grey
+// page. It stands before the number and title, and its name, when given, is read out.
+import { BookOpen, Bug, ClipboardCheck, FileText, Headphones, Plane, Trophy } from '@lucide/vue';
 import type { WorkKind } from '../api';
 
 const props = defineProps<{ kind: WorkKind; name?: string }>();
@@ -10,8 +10,10 @@ const LOOK = {
   bug: { icon: Bug, colour: 'text-kind-bug' },
   feature: { icon: Trophy, colour: 'text-kind-feature' },
   story: { icon: BookOpen, colour: 'text-kind-story' },
-  task: { icon: SquareCheckBig, colour: 'text-icon' },
-  other: { icon: ClipboardList, colour: 'text-icon' },
+  task: { icon: ClipboardCheck, colour: 'text-kind-task' },
+  release: { icon: Plane, colour: 'text-kind-release' },
+  support: { icon: Headphones, colour: 'text-kind-task' },
+  other: { icon: FileText, colour: 'text-icon' },
 };
 </script>
 

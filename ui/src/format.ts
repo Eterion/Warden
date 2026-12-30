@@ -49,6 +49,10 @@ export function dayText(at: number | Date, now: number, long = false): string {
   return `${part('day')} ${part('month')}${year}`;
 }
 
+/** "18 December at 10:42". */
+export const exactTime = (at: number, now: number): string =>
+  `${dayText(at, now, true)} at ${HOUR_MINUTE.format(new Date(at))}`;
+
 /** "Checked today at 08:10", "Checked yesterday at 08:10", "Checked 18 Dec at 08:10", or "Not checked yet". */
 export function checkedText(at: number | null, now: number): string {
   if (at === null) return 'Not checked yet';

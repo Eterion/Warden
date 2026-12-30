@@ -150,6 +150,8 @@
   --color-kind-bug: light-dark(#cc293d, #ff7b88);
   --color-kind-feature: light-dark(#71338d, #d3a0ec);
   --color-kind-story: light-dark(#007acc, #6cc0fa);
+  --color-kind-task: light-dark(#a87500, #f7cf45); /* support too */
+  --color-kind-release: light-dark(#d65513, #ff9552);
 
   /* The Memory chart's bands: Claude accounts in shades of its orange, Codex accounts in slate, in settings order; Other
      sign-in, Left running and Warden itself are greys. The band of the table row under the pointer takes chart-hover.
@@ -585,6 +587,19 @@ body {
 }
 
 /* The DevOps page. What a row shows depends on its card's own width, as in the Now list. */
+@utility top-strip {
+  container: top-strip / inline-size;
+}
+@utility strip-key {
+  /* In a narrow window only its icon: where the work goes needs the room. */
+  @container top-strip (max-width: 699.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
 @utility work-page {
   container: work-page / inline-size;
 }
@@ -594,7 +609,10 @@ body {
 @utility grid-cols-work {
   /* What it is, its state (in a narrow list its stage's word), who has it, for how long. */
   grid-template-columns: minmax(0, 1fr) 72px 100px 60px;
-  @container work-list (min-width: 700px) {
+  @container work-list (max-width: 579.9px) {
+    grid-template-columns: minmax(0, 1fr) 72px 20px 52px;
+  }
+  @container work-list (min-width: 880px) {
     grid-template-columns: minmax(0, 1fr) 172px 132px 60px;
   }
   @container work-list (min-width: 1100px) {
@@ -603,7 +621,7 @@ body {
 }
 @utility work-state {
   /* The state, and the number, stay for screen readers and in the row's tooltip. */
-  @container work-list (max-width: 699.9px) {
+  @container work-list (max-width: 879.9px) {
     position: absolute;
     overflow: hidden;
     width: 1px;
@@ -613,12 +631,12 @@ body {
 }
 @utility work-stage {
   display: none;
-  @container work-list (max-width: 699.9px) {
+  @container work-list (max-width: 879.9px) {
     display: block;
   }
 }
 @utility work-number {
-  @container work-list (max-width: 699.9px) {
+  @container work-list (max-width: 879.9px) {
     position: absolute;
     overflow: hidden;
     width: 1px;
@@ -630,10 +648,46 @@ body {
   /* The list beside an open item, within what both need; in a page too narrow for the two the item takes its place. */
   display: flex;
   flex: none;
-  width: clamp(480px, 39%, 100% - 472px);
+  width: clamp(380px, var(--work-list, max(480px, 39%)), 100% - 472px);
   @container work-page (max-width: 951.9px) {
     display: none;
   }
+}
+@utility work-splitter {
+  /* Only between the two. */
+  @container work-page (max-width: 951.9px) {
+    display: none;
+  }
+}
+@utility work-who {
+  /* In the narrowest list the mark stands alone. */
+  @container work-list (max-width: 579.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+@utility work-tree {
+  /* How far each level of a tree is indented. */
+  --level: 24px;
+  @container work-list (max-width: 579.9px) {
+    --level: 16px;
+  }
+}
+@utility work-level {
+  width: var(--level);
+}
+@utility work-branch {
+  /* From the middle of the parent's fold button to the row's own, or on to its mark. */
+  width: calc(var(--level) - 12px);
+}
+@utility work-branch-long {
+  width: calc(var(--level) + 8px);
+}
+@utility work-fold {
+  left: calc(8px + var(--level) * var(--depth));
 }
 @utility work-piece {
   container: work-piece / inline-size;
@@ -644,7 +698,7 @@ body {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   @container work-piece (min-width: 760px) {
-    grid-template-columns: minmax(0, 1fr) 296px;
+    grid-template-columns: minmax(0, 1fr) clamp(296px, 36cqi, 420px);
     grid-template-rows: none;
   }
 }
@@ -681,12 +735,8 @@ body {
 @utility grid-cols-work-facts {
   grid-template-columns: 72px minmax(0, 1fr);
 }
-@utility grid-cols-work-log {
-  /* When and what. */
-  grid-template-columns: max-content minmax(0, 1fr);
-}
 @utility work-tasks {
-  @container work-list (max-width: 699.9px) {
+  @container work-list (max-width: 879.9px) {
     display: none;
   }
 }

@@ -18,7 +18,15 @@ const items = [
   workItem({ id: 13, title: 'The tip', stage: 'release', state: 'Tested' }),
   workItem({ id: 14, title: 'Old menu', changedAt: NOW - 40 * DAY }),
 ];
-const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, older: 'ready', ...over });
+const view = (over: Partial<DevOps> = {}): DevOps => ({
+  readAt: NOW,
+  problem: null,
+  items,
+  parents: [],
+  tasks: [],
+  older: 'ready',
+  ...over,
+});
 
 const WAITS = { kind: 'waiting' as const, message: 'DevOps took too long to answer.' };
 
@@ -76,6 +84,12 @@ const page = async () => {
   await flushPromises();
   return p;
 };
+/** Shows what is under way by stage, kind or who, in place of the tree. */
+const by = (p: Awaited<ReturnType<typeof page>>, view: 'Tree' | 'Stage' | 'Kind' | 'Who') =>
+  p
+    .findAll('[role=radio]')
+    .find((r) => r.text() === view)!
+    .trigger('click');
 const shown = (p: Awaited<ReturnType<typeof page>>) => p.findAll('[data-item]').map((r) => r.attributes('data-item'));
 
 beforeEach(() => {
@@ -98,6 +112,7 @@ describe('DevOpsPage', () => {
     server(() => view());
     start();
     const p = await page();
+    await by(p, 'Stage');
     expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual(['build', 'test']);
     expect(shown(p)).toEqual(['10', '11']);
     const handed = p.get('[data-item="11"]').text();
@@ -109,6 +124,113 @@ describe('DevOpsPage', () => {
         .findAll('a')
         .map((a) => a.text()),
     ).toEqual(['Active2', 'Not started1', 'Waiting for release1', 'Gone quiet1', 'Chats0']);
+  });
+
+  it('shows what is under way as a tree, as deep as DevOps has it, tasks folded and the rest a link away', async () => {
+    const release = workItem({ id: 90, kind: 'release', typeName: 'Release', title: 'January', mine: false });
+    const deep = view({
+      items: [
+        workItem({ id: 10, title: 'The bill is wrong', parent: 20, tasks: 2 }),
+        workItem({ id: 20, kind: 'feature', typeName: 'Feature', title: 'Deposits', parent: 90 }),
+        workItem({ id: 12, title: 'Favourite table', parent: 20, stage: 'notStarted', state: 'New' }),
+        workItem({ id: 15, title: 'On its own' }),
+      ],
+      parents: [release],
+      tasks: [
+        workItem({ id: 31, kind: 'task', typeName: 'Task', title: 'Card field', parent: 10 }),
+        workItem({ id: 32, kind: 'task', typeName: 'Task', title: 'Try it', parent: 10 }),
+      ],
+    });
+    const calls = server(() => deep);
+    start();
+    const p = await page();
+    expect(shown(p)).toEqual(['90', '20', '10', '15']);
+    expect(p.get('[data-item="90"] [data-under]').text()).toBe('2');
+    expect(p.get('[data-alone]').text()).toContain('On their own');
+    expect(p.get('[data-elsewhere="20"] a').attributes()).toMatchObject({
+      href: '#/devops/not-started',
+      'aria-label': '1 not started, under Deposits',
+    });
+    // The tasks unfold, and so does the whole branch fold.
+    const fold = (of: string) => p.get(`[aria-label="What is under ${of}"]`);
+    expect(fold('The bill is wrong').attributes('aria-expanded')).toBe('false');
+    await fold('The bill is wrong').trigger('click');
+    expect(shown(p)).toEqual(['90', '20', '10', '31', '32', '15']);
+    await fold('January').trigger('click');
+    expect(shown(p)).toEqual(['90', '15']);
+    // A task opened from elsewhere comes out of what is folded, and says what it is in; its item has its time.
+    go('devops/32');
+    await flushPromises();
+    expect(calls.at(-1)).toMatchObject({ path: '/api/devops/items/32' });
+    expect(shown(p)).toEqual(['90', '20', '10', '31', '32', '15']);
+    expect(p.get('[data-item="32"]').attributes('aria-current')).toBe('true');
+    expect(p.get('[data-parent]').attributes('href')).toBe('#/devops/10');
+    expect(p.get('[data-parent]').text()).toBe('The bill is wrong');
+    // What a list leaves out is only named there: a parent of nobody's here opens too.
+    go('devops/90');
+    await flushPromises();
+    expect(p.find('[data-parent]').exists()).toBe(false);
+    // A search finds an item by its task or what it is in, with the way to it.
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    const typed = async (text: string) => {
+      await p.get('input[type=search]').setValue(text);
+      return shown(p);
+    };
+    expect(await typed('try it')).toEqual(['90', '20', '10', '31', '32']);
+    expect(await typed('january')).toEqual(['90', '20', '10']);
+    expect(p.find('[data-elsewhere]').exists()).toBe(false);
+    expect(await typed('own')).toEqual(['15']);
+    // By stage there are no branches and none of the parents. Escape closes the item, then the search.
+    for (let n = 0; n < 2; n++) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+    }
+    await by(p, 'Stage');
+    expect(shown(p)).toEqual(['10', '20', '15']);
+  });
+
+  it('keeps what needs the user on top with its own tasks, and says so where it would be', async () => {
+    server(() =>
+      view({
+        items: [workItem({ id: 10, parent: 20, tasks: 1 }), workItem({ id: 11, parent: 20 })],
+        parents: [workItem({ id: 20, kind: 'feature', typeName: 'Feature', title: 'Deposits', mine: false })],
+        tasks: [workItem({ id: 31, kind: 'task', typeName: 'Task', title: 'Card field', parent: 10 })],
+      }),
+    );
+    start({}, { sessions: [chat({ state: 'waiting', workItems: [10] })] });
+    const p = await page();
+    expect(shown(p)).toEqual(['10', '20', '11']);
+    expect(p.get('[data-group=needs-you]').findAll('[data-item]')).toHaveLength(1);
+    expect(p.get('[data-elsewhere="20"] a').text()).toBe('1 needs you');
+    expect(p.get('[data-elsewhere="20"] a').attributes('href')).toBe('#/devops/10');
+    await p.get('[data-group=needs-you] [data-fold]').trigger('click');
+    expect(shown(p)).toEqual(['10', '31', '20', '11']);
+  });
+
+  it('shares the width between the list and the item with the line between them, remembered', async () => {
+    server(() => view());
+    start();
+    go('devops/10');
+    const p = await page();
+    const list = p.get('.work-list').element as HTMLElement;
+    Object.defineProperty(list, 'offsetWidth', { value: 500, configurable: true });
+    Object.defineProperty(list.parentElement!, 'clientWidth', { value: 1250, configurable: true });
+    const line = p.get('[role=separator]');
+    expect(line.attributes('aria-controls')).toBe('devops-pane');
+    const width = async (key: string) => {
+      await line.trigger('keydown', { key });
+      return (list.parentElement!.getAttribute('style') ?? '').replace(/\s/g, '');
+    };
+    expect(await width('ArrowRight')).toContain('--work-list:41.92%');
+    // Neither gets narrower than it can be read.
+    expect(await width('Home')).toContain('--work-list:30.4%');
+    expect(await width('End')).toContain('--work-list:62.24%');
+    p.unmount();
+    const again = await page();
+    expect(again.html()).toContain('--work-list: 62.24%');
+    await again.get('[role=separator]').trigger('dblclick');
+    expect(again.html()).not.toContain('--work-list');
   });
 
   it('shows another list at its own address, without groups', async () => {
@@ -128,7 +250,7 @@ describe('DevOpsPage', () => {
     server(() => view());
     start();
     const p = await page();
-    await p.findAll('[role=radio]')[2]!.trigger('click');
+    await by(p, 'Who');
     expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual(['you', 'who:Tess Lund']);
     await p.get('[data-group=you] [data-band]').trigger('click');
     expect(shown(p)).toEqual(['11']);
@@ -141,6 +263,7 @@ describe('DevOpsPage', () => {
     const waits = { state: 'waiting' as const, doing: 'Asks to run a command' };
     start({}, { sessions: [chat({ ...waits, workItems: [13] }), chat({ id: 'c2', workItems: [10] })] });
     const p = await page();
+    await by(p, 'Stage');
     expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual(['needs-you', 'build', 'test']);
     expect(shown(p)).toEqual(['13', '10', '11']);
     expect(p.get('[data-item="13"]').text()).toMatch(/You\s*12 min$/);
@@ -148,7 +271,7 @@ describe('DevOpsPage', () => {
     expect(p.get('nav[aria-label=Lists]').text()).toMatch(/Active3.*Waiting for release0/);
     // One group, also when the others are by who, and it stays folded.
     await p.get('[data-group=needs-you] [data-band]').trigger('click');
-    await p.findAll('[role=radio]')[2]!.trigger('click');
+    await by(p, 'Who');
     expect(p.findAll('[data-group]').map((g) => g.attributes('data-group'))).toEqual([
       'needs-you',
       'claude',
@@ -266,6 +389,7 @@ describe('DevOpsPage', () => {
     server(() => view());
     start();
     const p = await page();
+    await by(p, 'Stage');
     await p.get('[data-group=test] [data-band]').trigger('click');
     expect(shown(p)).toEqual(['10']);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f' }));
@@ -306,7 +430,7 @@ describe('DevOpsPage', () => {
       expect.stringContaining('In review'),
       expect.stringContaining('Merged'),
     ]);
-    expect(panel.get('[data-activity]').text()).toContain('Ready for test, handed to Tess Lund');
+    expect(panel.get('[data-activity]').text()).toContain('Ready for testHanded to Tess Lund');
     // The same item under another list.
     go('devops/quiet/11');
     await flushPromises();
@@ -382,7 +506,9 @@ describe('DevOpsPage', () => {
     start({}, { desktop: null });
     await flushPromises();
     expect(p.find('[data-open-item]').exists()).toBe(false);
-    expect(p.findAll('[data-panel] button')).toHaveLength(1);
+    // Its close button is left, and the times in its activity, whose tooltips say them in full.
+    const buttons = p.findAll('[data-panel] button').filter((b) => !b.element.closest('[data-activity]'));
+    expect(buttons).toHaveLength(1);
   });
 
   it('closes the item with Escape or its button, focus back on its row', async () => {
@@ -406,6 +532,7 @@ describe('DevOpsPage', () => {
     server(() => view());
     start();
     const p = await page();
+    await by(p, 'Stage');
     const escape = async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await flushPromises();
@@ -467,7 +594,7 @@ describe('DevOpsPage', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     go('devops/10');
     await flushPromises();
-    await p.findAll('[role=radio]')[1]!.trigger('click');
+    await by(p, 'Kind');
     await flushPromises();
     expect(location.hash).toBe('#/devops');
   });

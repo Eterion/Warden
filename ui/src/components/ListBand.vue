@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // A group in a list card: a line with its mark, name and count that folds the rows under it. Its chevron shows under
-// the pointer, with focus and while it is folded.
+// the pointer, with focus and while it is folded. `undivided`: the rows draw their own dividers.
 import { ChevronDown, ChevronRight } from '@lucide/vue';
 
 const folded = defineModel<boolean>('folded', { required: true });
-const props = defineProps<{ name: string; count: number }>();
+const props = defineProps<{ name: string; count: number; undivided?: boolean }>();
 </script>
 
 <template>
@@ -30,7 +30,7 @@ const props = defineProps<{ name: string; count: number }>();
         />
       </button>
     </h3>
-    <ul v-if="!folded" class="divide-y divide-divider border-t border-divider">
+    <ul v-if="!folded" :class="['border-t border-divider', !props.undivided && 'divide-y divide-divider']">
       <slot />
     </ul>
   </section>

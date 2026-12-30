@@ -1,7 +1,7 @@
-// The work items from the server, as the DevOps page and the Overview's Now list read them: at once, then every two
-// minutes, never while the window is hidden or minimized (the server answers from its last reading while that is fresh).
-// They are read again when the connection changes, and at once when the user asks. DevOps takes long to find old items the
-// user handed on, so the DevOps page asks for them apart, once the others are here.
+// The work items from the server, as the DevOps page, the Overview's Now list and the command palette read them: at once,
+// then every two minutes, never while the window is hidden or minimized (the server answers from its last reading while
+// that is fresh). They are read again when the connection changes, and at once when the user asks. DevOps takes long to
+// find old items the user handed on, so the DevOps page asks for them apart, once the others are here.
 
 import { useIntervalFn } from '@vueuse/core';
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
@@ -104,6 +104,8 @@ export function useDevOps({ wanted = (): boolean => true, older = true } = {}): 
         data.value = last?.view ?? null;
       }
       if (away || !organization || !asked) return;
+      // Another part of the window may have read them since.
+      if (last?.of === connection()) data.value = last.view;
       every.resume();
       void read(api.devops);
     },

@@ -3,7 +3,7 @@ import type { Session, WorkEvent, WorkItem, WorkStage } from './api';
 import { NOW } from './test/state';
 import { chat, event, openedItem, pull, step, time, workItem as item } from './test/work';
 import {
-  eventText,
+  eventWords,
   groupsOf,
   holderOf,
   holds,
@@ -272,19 +272,19 @@ describe('work', () => {
     const you = { name: 'Ada Berg', mine: true };
     const tess = { name: 'Tess Lund', mine: false };
     const no = { name: null, mine: false };
-    const said: [Partial<WorkEvent>, string][] = [
-      [{ kind: 'created', by: tess }, 'Created by Tess Lund'],
-      [{ kind: 'created' }, 'Created'],
-      [{ state: 'Ready for test', handedTo: tess, by: you }, 'Ready for test, handed to Tess Lund'],
-      [{ state: 'Active', by: you }, 'Active, you'],
-      [{ state: 'Active' }, 'Active'],
-      [{ handedTo: you, by: tess }, 'Handed to you'],
-      [{ handedTo: no }, 'No one has it'],
-      [{ kind: 'step', step: 'Fix', state: 'Implemented' }, 'Fix: Implemented'],
-      [{ kind: 'pullOpened', pullRequest: 709 }, 'Pull request 709 opened'],
-      [{ kind: 'pullMerged', pullRequest: 705 }, 'Pull request 705 merged'],
+    const said: [Partial<WorkEvent>, string, string, string][] = [
+      [{ kind: 'created', by: tess }, 'Created', 'by Tess Lund', ''],
+      [{ kind: 'created' }, 'Created', '', ''],
+      [{ state: 'Ready for test', handedTo: tess, by: you }, 'Ready for test', '', 'Handed to Tess Lund'],
+      [{ state: 'Active', by: you }, 'Active', '', 'By you'],
+      [{ state: 'Active' }, 'Active', '', ''],
+      [{ handedTo: you, by: tess }, 'Handed to you', '', ''],
+      [{ handedTo: no }, 'No one has it', '', ''],
+      [{ kind: 'step', step: 'Fix', state: 'Implemented' }, 'Fix', 'implemented', ''],
+      [{ kind: 'pullOpened', pullRequest: 709 }, 'Pull request 709', 'opened', ''],
+      [{ kind: 'pullMerged', pullRequest: 705 }, 'Pull request 705', 'merged', ''],
     ];
-    for (const [e, text] of said) expect(eventText(event(e))).toBe(text);
+    for (const [e, what, how, more] of said) expect(eventWords(event(e))).toEqual({ what, how, more });
   });
 
   it("drops the number a pull request's title starts with", () => {

@@ -15,7 +15,15 @@ const items = [
   workItem({ id: 4120, title: 'Opening hours', kind: 'feature', typeName: 'Feature', stage: 'release', state: 'Done' }),
   workItem({ id: 4130, title: 'Old menu', changedAt: NOW - 40 * DAY }),
 ];
-const view = (over: Partial<DevOps> = {}): DevOps => ({ readAt: NOW, problem: null, items, older: 'ready', ...over });
+const view = (over: Partial<DevOps> = {}): DevOps => ({
+  readAt: NOW,
+  problem: null,
+  items,
+  parents: [],
+  tasks: [],
+  older: 'ready',
+  ...over,
+});
 
 /** What was asked of the server, which answers each with `answer`. */
 function server(answer: () => DevOps | Promise<Response>): string[] {

@@ -123,6 +123,8 @@ const KINDS: [WorkKind, string][] = [
   ['feature', 'Features'],
   ['story', 'Stories'],
   ['task', 'Tasks'],
+  ['support', 'Support'],
+  ['release', 'Releases'],
   ['other', 'Other'],
 ];
 
@@ -137,9 +139,9 @@ export interface WorkGroup {
 
 /**
  * The items under way in groups, none empty. What needs the user comes first, whatever the groups: the longest wait at
- * the top. By who, the user is next, then Claude and Codex, and no one is last.
+ * the top. By who, the user is next, then Claude and Codex, and no one is last. Without `by` only what needs the user.
  */
-export function groupsOf(items: WorkItem[], by: GroupBy, has: (i: WorkItem) => Holder): WorkGroup[] {
+export function groupsOf(items: WorkItem[], by: GroupBy | null, has: (i: WorkItem) => Holder): WorkGroup[] {
   const waits = (i: WorkItem) => has(i).waits;
   const needs = items.filter((i) => waits(i) !== null).sort((a, b) => waits(a)! - waits(b)!);
   const list = sorted(
@@ -163,7 +165,7 @@ export function groupsOf(items: WorkItem[], by: GroupBy, has: (i: WorkItem) => H
       ];
     },
   };
-  return [{ key: NEEDS, name: 'Needs you', items: needs }, ...groups[by]()].filter((g) => g.items.length);
+  return [{ key: NEEDS, name: 'Needs you', items: needs }, ...(by ? groups[by]() : [])].filter((g) => g.items.length);
 }
 
 // ---- Times ----
@@ -186,12 +188,13 @@ export function howLong(at: number, now: number): string {
 /** A wait worth noticing: ten days or more. */
 export const isLong = (at: number, now: number): boolean => daysSince(at, now) >= 10;
 
-/** An item in full, for its tooltip: what its row cuts short. */
-export function whole(item: WorkItem, now: number, has: Holder): string {
+/** An item in full, for its tooltip: what its row cuts short, and what it is in. */
+export function whole(item: WorkItem, now: number, has: Holder, parent: WorkItem | null = null): string {
   const since = item.since === null ? '' : ` for ${howLong(item.since, now)}`;
   return [
     item.title,
     `${item.typeName} ${item.id}, ${item.state}${since}`,
+    parent ? `In ${parent.typeName} ${parent.id}, ${parent.title}` : '',
     item.mine ? 'Assigned to you' : item.assignee ? `Assigned to ${item.assignee}` : 'Assigned to no one',
     item.tasks ? `${tasksText(item.tasks)} of yours` : '',
     item.pullsWaiting ? `${pullsText(item.pullsWaiting)} on it` : '',
@@ -399,23 +402,33 @@ export const PULL_STATE: Record<WorkPull['state'], { name: string; look: 'quiet'
 export const stamp = (at: number, now: number): string =>
   daysSince(at, now) === 0 ? resetTime(at, now) : dayText(at, now);
 
-/** What happened, in a few words: "Ready for test, handed to Tess Lund". */
-export function eventText(e: WorkEvent): string {
+/** What happened: what it is about, what became of it, and more on a line of its own. */
+export interface EventWords {
+  what: string;
+  how: string;
+  more: string;
+}
+
+export function eventWords(e: WorkEvent): EventWords {
   const name = (who: WorkWho) => (who.mine ? 'you' : (who.name ?? 'no one'));
+  const by = e.by ? `by ${name(e.by)}` : '';
+  const said = (what: string, how = '', more = ''): EventWords => ({ what, how, more });
   switch (e.kind) {
     case 'created':
-      return e.by ? `Created by ${name(e.by)}` : 'Created';
+      return said('Created', by);
     case 'step':
-      return `${e.step}: ${e.state}`;
+      return said(e.step ?? '', (e.state ?? '').toLowerCase());
     case 'pullOpened':
-      return `Pull request ${e.pullRequest} opened`;
+      return said(`Pull request ${e.pullRequest}`, 'opened');
     case 'pullMerged':
-      return `Pull request ${e.pullRequest} merged`;
+      return said(`Pull request ${e.pullRequest}`, 'merged');
     case 'changed': {
-      const handed =
-        e.handedTo && (e.handedTo.name || e.handedTo.mine ? `handed to ${name(e.handedTo)}` : 'no one has it');
-      if (!e.state) return handed ? handed.replace(/^./, (c) => c.toUpperCase()) : '';
-      return `${e.state}${handed ? `, ${handed}` : e.by ? `, ${name(e.by)}` : ''}`;
+      const handed = !e.handedTo
+        ? ''
+        : e.handedTo.name || e.handedTo.mine
+          ? `Handed to ${name(e.handedTo)}`
+          : 'No one has it';
+      return e.state ? said(e.state, '', handed || by.replace(/^b/, 'B')) : said(handed);
     }
   }
 }

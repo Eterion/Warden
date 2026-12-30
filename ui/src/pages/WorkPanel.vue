@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The work item opened beside the DevOps page's list: who has it, its steps under their stages, each a task of its own
 // in DevOps, and beside them (below in a narrow panel) its state, its chats, its pull requests and what happened to it.
+// What it is in stands before it, as a link that opens that here.
 // Until it is read it shows what the list already knows. A step, a pull request and the item itself open in DevOps (desktop app only).
-import { ExternalLink, Hand, X } from '@lucide/vue';
+import { ChevronRight, ExternalLink, Hand, X } from '@lucide/vue';
 import { computed, ref, useTemplateRef } from 'vue';
 import { api, type DevOpsItem, type Session, type WorkItem, type WorkStep } from '../api';
 import HoursBar from '../components/HoursBar.vue';
@@ -15,13 +16,14 @@ import WButton from '../components/WButton.vue';
 import WhoMark from '../components/WhoMark.vue';
 import WIconButton from '../components/WIconButton.vue';
 import WorkHours from '../components/WorkHours.vue';
+import WorkLog from '../components/WorkLog.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { dayText } from '../format';
+import { workPath, type WorkTab } from '../route';
 import { chatsOpen, sessionTree } from '../sessions';
 import { act, store } from '../store';
 import {
-  eventText,
   holderOf,
   holds,
   hours,
@@ -36,7 +38,6 @@ import {
   SAID,
   stageHours,
   stagesOf,
-  stamp,
   stepHours,
   stepText,
   tasksText,
@@ -48,6 +49,11 @@ const props = defineProps<{
   id: number;
   /** Its row in the list; none once it has left it. */
   row: WorkItem | null;
+  /** It is a task in an item of the list, whose card has its time. */
+  isStep: boolean;
+  /** What it is in. */
+  parent: WorkItem | null;
+  tab: WorkTab;
   /** The chats for it. */
   chats: Session[];
   view: DevOpsItem | null;
@@ -121,6 +127,19 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
 <template>
   <section class="work-piece card flex min-w-0 flex-auto flex-col overflow-hidden" aria-label="Work item" data-panel>
     <header class="flex h-13 shrink-0 items-center gap-2.5 border-b border-divider pr-3 pl-6 text-13">
+      <template v-if="props.parent">
+        <WTooltip :text="`${props.parent.typeName} ${props.parent.id}, ${props.parent.title}`" as-child>
+          <a
+            :href="`#/${workPath(props.tab, props.parent.id)}`"
+            class="-ml-2 flex h-7 min-w-0 items-center gap-2 rounded-lg px-2 text-secondary hov:bg-chip-off hov:text-text press:bg-press press:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
+            data-parent
+          >
+            <KindMark :kind="props.parent.kind" :name="props.parent.typeName" />
+            <span class="truncate">{{ props.parent.title }}</span>
+          </a>
+        </WTooltip>
+        <ChevronRight class="-mx-2 size-3.5 shrink-0 text-icon" aria-hidden="true" />
+      </template>
       <KindMark v-if="about" :kind="about.kind" />
       <span class="font-medium whitespace-nowrap text-secondary tabular-nums"
         >{{ about?.typeName ?? 'Work item' }} {{ props.id }}</span
@@ -172,7 +191,12 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
             </div>
           </div>
 
-          <section aria-labelledby="steps-heading" class="-mx-2.5 grid grid-cols-work-steps gap-y-2 text-13">
+          <!-- A task is a step itself: only one with tasks of its own has any. -->
+          <section
+            v-if="about.kind !== 'task' || stages.length"
+            aria-labelledby="steps-heading"
+            class="-mx-2.5 grid grid-cols-work-steps gap-y-2 text-13"
+          >
             <div class="col-span-full flex items-baseline justify-between gap-3 px-2.5">
               <h3 id="steps-heading" class="font-semibold">Steps</h3>
               <span v-if="legend.length" aria-hidden="true" class="flex gap-3 text-12 text-tertiary" data-hours-legend>
@@ -261,7 +285,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
 
           <!-- The whole item: what it was to take, what it took so far, and how the two compare. -->
           <section
-            v-if="total && (total.estimate !== null || total.worked !== null)"
+            v-if="total && !props.isStep && (total.estimate !== null || total.worked !== null)"
             aria-labelledby="time-heading"
             data-time
           >
@@ -372,12 +396,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
 
           <section v-if="item?.activity.length" aria-labelledby="activity-heading">
             <h3 id="activity-heading" :class="HEADING">Activity</h3>
-            <ul class="grid grid-cols-work-log gap-x-3 gap-y-2.5 pt-1" data-activity>
-              <li v-for="(e, k) in item.activity" :key="k" class="col-span-full grid grid-cols-subgrid">
-                <time class="whitespace-nowrap text-tertiary tabular-nums">{{ stamp(e.at, store.now) }}</time>
-                <span class="min-w-0 text-pretty wrap-break-word text-secondary">{{ eventText(e) }}</span>
-              </li>
-            </ul>
+            <WorkLog :events="item.activity" class="pt-1" />
           </section>
         </div>
       </div>

@@ -2,10 +2,10 @@
 // The thin top strip. It starts with the button that collapses the sidebar (Ctrl+B). The status bar names the account
 // that gets the work now and why ("Work goes to Claude 2: its week resets in 15 h"), or, in amber, a limit reset to use
 // first. On hover and focus: the whole item (a narrow window cuts it), Warden's order of the accounts, and what main
-// keeps for the user and why. Then "Usage read N min ago", which reads usage again on click. In the desktop app the
-// strip also moves the window (there is no classic title bar) and ends with the window's own controls, Close in red on
+// keeps for the user and why. Then "Ctrl+K", which opens the palette that finds anything (CommandPalette.vue), and "Usage
+// read N min ago", which reads usage again on click. In the desktop app the strip also moves the window (there is no classic title bar) and ends with the window's own controls, Close in red on
 // hover.
-import { CloudOff, Copy, Hourglass, Minus, PanelLeft, RefreshCw, Square, X } from '@lucide/vue';
+import { CloudOff, Copy, Hourglass, Minus, PanelLeft, RefreshCw, Search, Square, X } from '@lucide/vue';
 import { computed } from 'vue';
 import AccountIcon from '../components/AccountIcon.vue';
 import WButton from '../components/WButton.vue';
@@ -14,6 +14,7 @@ import WTooltip from '../components/WTooltip.vue';
 import { closeWindow, desktop, minimize, toggleMaximize } from '../desktop';
 import { ago, workGoesTo } from '../format';
 import { refreshUsage, store } from '../store';
+import { commandsOpen } from './commands';
 import { collapsed, toggleSidebar } from './sidebar';
 
 const read = computed(() => {
@@ -32,7 +33,7 @@ const closeControl = 'hov:bg-close-hover hov:text-on-close press:bg-close-press 
 
 <template>
   <header
-    class="flex h-12 shrink-0 items-center gap-2 pl-4"
+    class="top-strip flex h-12 shrink-0 items-center gap-2 pl-4"
     :data-tauri-drag-region="desktop.inApp ? 'deep' : undefined"
   >
     <WIconButton
@@ -69,6 +70,19 @@ const closeControl = 'hov:bg-close-hover hov:text-on-close press:bg-close-press 
       </WTooltip>
     </div>
     <span v-if="store.state?.hooksOff" class="text-12 text-secondary">Hooks are off for this run</span>
+    <WTooltip text="Find a work item, a chat, a page or an action" as-child>
+      <WButton
+        variant="quiet"
+        size="sm"
+        :icon="Search"
+        aria-label="Ctrl+K, find or do anything"
+        aria-keyshortcuts="Control+K"
+        aria-haspopup="dialog"
+        data-commands
+        @click="commandsOpen = true"
+        ><span class="strip-key">Ctrl+K</span></WButton
+      >
+    </WTooltip>
     <WButton
       variant="quiet"
       size="sm"

@@ -986,6 +986,29 @@ export function overviewChats(now: number): Session[] {
   ];
 }
 
+/** What each of the DevOps page's items is in. */
+const PARENT: Record<number, number> = {
+  4101: 4090,
+  4104: 4101,
+  4105: 4101,
+  4106: 4101,
+  4107: 4101,
+  4110: 4095,
+  4115: 4095,
+  4118: 4090,
+  4120: 4090,
+  4121: 4090,
+  4131: 4095,
+  4140: 4091,
+  4143: 4091,
+  4160: 4091,
+  41021: 4102,
+  41041: 4104,
+  41042: 4104,
+  41101: 4110,
+  41102: 4110,
+};
+
 /**
  * The DevOps page's items: 'read' as on a normal day; 'refused' once DevOps no longer takes the token, the last items
  * still there; 'none' while nothing is open.
@@ -1007,7 +1030,15 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
   ): WorkItem => ({
     id,
     kind,
-    typeName: { bug: 'Bug', feature: 'Feature', story: 'User Story', task: 'Task', other: 'Support' }[kind],
+    typeName: {
+      bug: 'Bug',
+      feature: 'Feature',
+      story: 'User Story',
+      task: 'Task',
+      release: 'Release',
+      support: 'Support',
+      other: 'Decision',
+    }[kind],
     title,
     state,
     stage,
@@ -1015,10 +1046,35 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     mine: assignee === 'Ada Berg',
     since: now - since * HOUR,
     changedAt: now - changed * HOUR,
+    parent: PARENT[id] ?? null,
     tasks,
     pullsWaiting,
   });
   const items = [
+    item(
+      4104,
+      'story',
+      'build',
+      'Development in Progress',
+      'Take the deposit with the booking form',
+      'Ada Berg',
+      26,
+      2,
+      2,
+    ),
+    item(
+      4105,
+      'story',
+      'test',
+      'Ready for test',
+      'Give the deposit back when a guest cancels in time',
+      'Tess Lund',
+      50,
+    ),
+    item(4106, 'story', 'notStarted', 'New', 'Say in the email that the deposit is paid', 'Ada Berg', 90),
+    item(4107, 'story', 'notStarted', 'New', 'Show the deposits in the daily report', 'Ada Berg', 90),
+    item(4118, 'task', 'build', 'Active', 'Write the release notes', 'Ada Berg', 70),
+    item(4119, 'support', 'build', 'Active', 'Move the old bookings of the riverside restaurant', 'Ada Berg', 8),
     item(4101, 'feature', 'plan', 'In Discovery', 'Let guests pay a deposit when they book a table', 'Ada Berg', 50, 3),
     item(
       4102,
@@ -1067,11 +1123,25 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     item(4122, 'story', 'test', 'Ready for test', "Print the day's bookings on one page", null, 60),
     item(4130, 'bug', 'notStarted', 'New', 'Search does not find dishes with an accent in their name', 'Ada Berg', 40),
     item(4131, 'story', 'notStarted', 'New', "Remember a guest's favourite table", 'Ada Berg', 200),
-    item(4132, 'other', 'notStarted', 'New', "Export last year's bookings for the accountant", 'Ada Berg', 18),
+    item(4133, 'other', 'notStarted', 'New', 'Which printer the kitchen gets', 'Ada Berg', 60),
+    item(4132, 'support', 'notStarted', 'New', "Export last year's bookings for the accountant", 'Ada Berg', 18),
     item(4140, 'bug', 'release', 'Ready for Release', 'The tip is missing from the printed bill', 'Ada Berg', 28, 10),
     item(4143, 'bug', 'release', 'Tested', 'Cancelling a booking sends the email twice', 'Ada Berg', 70),
     // Closed, and here only for the pull requests that still wait.
     item(4160, 'bug', 'release', 'Closed', 'The login page flickers', 'Ada Berg', 9, 9, 0, 2),
+  ];
+  // What they are in, nobody's to do here.
+  const parents = [
+    item(4090, 'release', 'notStarted', 'New', 'January maintenance release', 'Milan Ode', 300),
+    item(4091, 'release', 'build', 'In Progress', 'December maintenance release', 'Milan Ode', 700),
+    item(4095, 'feature', 'build', 'In Development', 'A clearer order screen for waiters', 'Milan Ode', 600),
+  ];
+  const tasks = [
+    item(41021, 'task', 'build', 'Active', 'Agree the wording of the waiting times', 'Ada Berg', 30),
+    item(41041, 'task', 'build', 'Active', 'Card field and its messages', 'Ada Berg', 26),
+    item(41042, 'task', 'notStarted', 'New', 'Test on a phone', 'Ada Berg', 40),
+    item(41101, 'task', 'build', 'Active', 'Round the wine to the cent', 'Ada Berg', 5),
+    item(41102, 'task', 'notStarted', 'New', 'Correct the old bills', 'Ada Berg', 30),
   ];
   return {
     readAt: now - (kind === 'refused' ? 3 * DAY : 0),
@@ -1084,15 +1154,19 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
         : null,
     older: 'ready',
     items: kind === 'none' ? [] : items,
+    parents: kind === 'none' ? [] : parents,
+    tasks: kind === 'none' ? [] : tasks,
   };
 }
 
 /**
- * An item opened on the DevOps page: 'read' with steps, pull requests in every state and activity (4116 has no tasks);
+ * An item opened on the DevOps page: 'read' with steps, pull requests in every state and activity (4116 has no tasks,
+ * and neither has a task);
  * 'refused' when the token may not read pull requests; 'failed' when DevOps did not answer.
  */
 export function devopsItemState(now: number, id: number, kind: 'read' | 'refused' | 'failed'): DevOpsItem {
-  const row = devopsState(now, 'read').items.find((i) => i.id === id);
+  const { items, parents, tasks } = devopsState(now, 'read');
+  const row = [...items, ...parents, ...tasks].find((i) => i.id === id);
   if (!row || kind === 'failed') {
     return {
       readAt: null,
@@ -1162,21 +1236,24 @@ export function devopsItemState(now: number, id: number, kind: 'read' | 'refused
     kind,
     by: null,
     state: null,
+    stage: null,
+    progress: null,
     handedTo: null,
     step: null,
     pullRequest: null,
     ...over,
   });
   const activity = [
-    event(1.5, 'step', { step: 'Test', state: 'Closed' }),
+    event(1.5, 'step', { step: 'Test', state: 'Closed', stage: 'test', progress: 'done' }),
     event(2, 'pullOpened', { by: you, pullRequest: 709 }),
-    event(30, 'changed', { by: you, state: 'Ready for test', handedTo: tess }),
+    event(30, 'changed', { by: you, state: 'Ready for test', stage: 'test', handedTo: tess }),
     event(75, 'pullMerged', { by: tess, pullRequest: 705 }),
-    event(76, 'step', { step: 'Fix', state: 'Implemented' }),
-    event(110, 'changed', { by: you, state: 'Development in Progress' }),
+    event(76, 'step', { step: 'Fix', state: 'Implemented', stage: 'build', progress: 'done' }),
+    event(110, 'changed', { by: you, state: 'Development in Progress', stage: 'build' }),
+    event(200, 'changed', { by: tess, handedTo: you }),
     event(400 * 24, 'created', { by: tess }),
   ];
-  const plain = id === 4116;
+  const plain = id === 4116 || row.kind === 'task';
   const item: OpenedItem = {
     id,
     kind: row.kind,

@@ -6,7 +6,7 @@ Warden is a Windows desktop app that watches your Claude and Codex accounts: how
 
 Download `Warden_<version>_x64-setup.exe` from [the latest release](https://github.com/Eterion/Warden/releases/latest) and run it. The installer is not Windows code-signed, so on a fresh install SmartScreen warns once: choose More info, then Run anyway.
 
-Warden keeps itself up to date: it looks for a newer release when it starts and then every hour, downloads it on its own (the progress shows at the bottom of the sidebar), and installs it only when you choose Install and restart and confirm, or when you quit it.
+Warden keeps itself up to date: it looks for a newer release when it starts, then every five minutes while its window is open and every half hour while it is in the tray, and when you choose Check for updates in Settings. It downloads a newer one on its own (the progress shows at the bottom of the sidebar), and installs it only when you choose Install and restart and confirm, or when you quit it.
 
 ## Build and run
 

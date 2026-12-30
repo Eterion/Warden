@@ -148,6 +148,7 @@ export function normalState(now: number): State {
     activity: activity(now),
     desktop: null,
     update: null,
+    updateCheck: null,
     skills: [
       {
         name: 'deploy',
@@ -440,7 +441,14 @@ export function desktopState(now: number): State {
   const main = s.main?.usage?.extra
     ? { ...s.main, usage: { ...s.main.usage, extra: { ...s.main.usage.extra, usedCredits: 0, usedPercent: 0 } } }
     : s.main;
-  return { ...s, main, accounts, settings: { ...s.settings, keepInTray: true }, desktop: { startWithWindows: false } };
+  return {
+    ...s,
+    main,
+    accounts,
+    settings: { ...s.settings, keepInTray: true },
+    desktop: { startWithWindows: false },
+    updateCheck: { checking: false, checkedAt: now - 3 * 60_000, problem: null },
+  };
 }
 
 /** First run: main is fixed, Warden is not signed in for its usage yet; only Warden accounts are chosen. */

@@ -849,6 +849,8 @@ struct FakeDesktop {
     opened: std::sync::Mutex<Vec<std::path::PathBuf>>,
     /// How many times "Install and restart" reached the desktop app.
     installs: std::sync::atomic::AtomicUsize,
+    /// How many times "Check for updates" did.
+    checks: std::sync::atomic::AtomicUsize,
     /// The changelog pages asked to open in the browser.
     links: std::sync::Mutex<Vec<String>>,
 }
@@ -890,6 +892,58 @@ impl warden_server::app::Desktop for FakeDesktop {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
+
+    fn check_for_update(&self) -> std::io::Result<()> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::other("refused"));
+        }
+        self.checks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[test]
+fn checking_for_updates_reaches_the_desktop_app_only_where_it_updates_itself() {
+    use warden_server::app::{UpdateCheckView, UpdateProblem};
+    let f = Fixture::new();
+    let server = f.start();
+    assert_eq!(state(server.addr)["updateCheck"], Value::Null);
+    assert_eq!(
+        call(server.addr, "POST", "/api/update/check", None).status,
+        400
+    );
+    server.stop();
+
+    let desktop = std::sync::Arc::new(FakeDesktop::default());
+    let server = f.start_with(Some(desktop.clone()));
+    let addr = server.addr;
+    let checks = || desktop.checks.load(std::sync::atomic::Ordering::SeqCst);
+    // A build that does not update itself says so.
+    assert_eq!(state(addr)["updateCheck"], Value::Null);
+    assert_eq!(call(addr, "POST", "/api/update/check", None).status, 409);
+    assert_eq!(checks(), 0);
+    server.app.set_update_check(UpdateCheckView::default());
+    assert_eq!(
+        state(addr)["updateCheck"],
+        json!({"checking": false, "checkedAt": null, "problem": null})
+    );
+    assert_eq!(call(addr, "POST", "/api/update/check", None).status, 200);
+    assert_eq!(checks(), 1);
+    server.app.set_update_check(UpdateCheckView {
+        checking: false,
+        checked_at: Some(1_700_000_000_000),
+        problem: Some(UpdateProblem::Download),
+    });
+    assert_eq!(
+        state(addr)["updateCheck"],
+        json!({"checking": false, "checkedAt": 1_700_000_000_000_i64, "problem": "download"})
+    );
+    desktop
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(call(addr, "POST", "/api/update/check", None).status, 500);
+    server.stop();
 }
 
 #[test]

@@ -31,7 +31,8 @@ in `Cargo.toml`); the app and its installer take it from there.
    `npm run desktop:release` does, signs the update, and publishes the release with the installer, its signature
    (`.sig`) and `latest.json`, the manifest the app reads at
    `https://github.com/Eterion/Warden/releases/latest/download/latest.json`.
-6. Check the release on GitHub. An installed Warden finds it at its next hourly look, or when it starts.
+6. Check the release on GitHub. An installed Warden finds it within five minutes while its window is open
+   (30 in the tray), when it starts, or on Check for updates in Settings.
 
 ## Release notes
 

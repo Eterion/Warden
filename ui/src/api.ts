@@ -389,6 +389,8 @@ export interface State {
   desktop: { startWithWindows: boolean } | null;
   /** A newer Warden the desktop app found; null when there is nothing newer and in the demo in the browser. */
   update: Update | null;
+  /** How looking for one goes; null where this Warden does not update itself (a development build, the demo). */
+  updateCheck: UpdateCheck | null;
   /** Main's own skills, by name. */
   skills: Skill[];
   news: NewsSummary;
@@ -401,6 +403,14 @@ export interface Update {
   version: string;
   downloaded: number | null;
   ready: boolean;
+}
+
+/** Whether Warden looks for a newer one now, when a look last got its answer, and what went wrong at the last one: the
+ * look itself, or the download of what it found. */
+export interface UpdateCheck {
+  checking: boolean;
+  checkedAt: number | null;
+  problem: 'look' | 'download' | null;
 }
 
 export interface Candidate {
@@ -497,6 +507,8 @@ export const api = {
   /** Opens a chat in the Claude app (desktop app only). */
   openSession: (id: string) => request<State>('POST', '/api/sessions/open', { id }),
   installUpdate: () => request<State>('POST', '/api/update/install'),
+  /** Looks for a newer Warden now (the installed desktop app only); `updateCheck` says how it goes. */
+  checkUpdate: () => request<State>('POST', '/api/update/check'),
   memoryDay: (date: string, signal?: AbortSignal) =>
     request<MemoryDay>('GET', `/api/memory/day?date=${encodeURIComponent(date)}`, undefined, signal),
   /** Today's memory from minute `after` on, once a sample newer than `sample` lands (at once without one). */

@@ -76,6 +76,9 @@ impl Desktop for FakeDesktop {
     fn install_update(&self) -> std::io::Result<()> {
         Ok(())
     }
+    fn check_for_update(&self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// One made-up work item: id, type, state, title, assignee, parent (0: none).

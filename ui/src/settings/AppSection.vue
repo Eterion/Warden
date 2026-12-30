@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // Settings, App: the usage interval, reset warning, data and logs. The desktop app adds Keep running in the tray,
-// Start with Windows, Open log folder and Quit Warden. The browser demo shows the log folder's path.
-import { FolderOpen } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+// Start with Windows, Updates (where it updates itself), Open log folder and Quit Warden. The browser demo shows the log
+// folder's path.
+import { CircleFadingArrowUp, FolderOpen, RefreshCw } from '@lucide/vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { api } from '../api';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingGroup from '../components/SettingGroup.vue';
@@ -11,7 +12,9 @@ import WButton from '../components/WButton.vue';
 import WSlider from '../components/WSlider.vue';
 import WSwitch from '../components/WSwitch.vue';
 import { desktop, quit } from '../desktop';
+import { updateText } from '../format';
 import { go } from '../route';
+import UpdateInstall from '../shell/UpdateInstall.vue';
 import { act, store } from '../store';
 
 const error = ref<string | null>(null);
@@ -47,6 +50,41 @@ async function saveWarnDays(value: number | number[]): Promise<void> {
 async function run(f: () => ReturnType<typeof api.settings>): Promise<void> {
   error.value = await act(f);
 }
+
+// Updates: one button that looks for a newer Warden and, once one is downloaded, installs it. It stays the same element,
+// so it keeps focus; what came of a look the user asked for is announced.
+const check = computed(() => store.state?.updateCheck ?? null);
+const update = computed(() => store.state?.update ?? null);
+const install = ref<InstanceType<typeof UpdateInstall> | null>(null);
+const busy = computed(() => !update.value?.ready && (!!update.value || !!check.value?.checking));
+const updateLine = computed(() =>
+  check.value ? updateText(store.state?.version ?? '', update.value, check.value, store.now) : '',
+);
+const updateAction = computed(() => {
+  if (update.value) return update.value.ready ? 'Install and restart' : 'Downloading…';
+  return check.value?.checking ? 'Checking…' : 'Check for updates';
+});
+const announced = ref('');
+let asked = false;
+async function updateNow(): Promise<void> {
+  if (busy.value) return;
+  if (update.value) {
+    install.value?.ask();
+    return;
+  }
+  announced.value = '';
+  asked = true;
+  await run(api.checkUpdate);
+  if (error.value) asked = false;
+  else await announce();
+}
+async function announce(): Promise<void> {
+  if (!asked || check.value?.checking) return;
+  asked = false;
+  await nextTick();
+  announced.value = updateLine.value;
+}
+watch(() => check.value?.checking, announce);
 
 async function runSetupAgain(): Promise<void> {
   error.value = await act(api.restartSetup);
@@ -105,6 +143,20 @@ async function runSetupAgain(): Promise<void> {
           keepInTray ? 'Start Warden in the tray when you sign in.' : 'Open Warden when you sign in.'
         }}</template>
         <WSwitch id="start-with-windows" v-model="startWithWindows" label="Start with Windows" />
+      </SettingRow>
+      <SettingRow v-if="check" title="Updates">
+        <template #help
+          ><span data-update-line>{{ updateLine }}</span></template
+        >
+        <WButton
+          :icon="update?.ready ? CircleFadingArrowUp : RefreshCw"
+          :busy="busy"
+          data-update-action
+          @click="updateNow"
+          >{{ updateAction }}</WButton
+        >
+        <span role="status" class="sr-only" data-update-status>{{ announced }}</span>
+        <UpdateInstall v-if="update" ref="install" :version="update.version" stacked />
       </SettingRow>
     </SettingGroup>
 

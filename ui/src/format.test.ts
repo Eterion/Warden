@@ -3,6 +3,7 @@ import type { Account, Main, Problem, State } from './api';
 import {
   byText,
   checkedText,
+  updateText,
   distance,
   keepsLine,
   olderVersion,
@@ -699,6 +700,38 @@ describe('limit resets', () => {
       ['5-hour reset', false],
     ]);
     expect(rows(14).map((r) => r[1])).toEqual([true, true, false]);
+  });
+});
+
+describe('updateText', () => {
+  const now = new Date(2026, 11, 23, 9, 0).getTime();
+  const checkedAt = new Date(2026, 11, 23, 8, 10).getTime();
+  const idle = { checking: false, checkedAt, problem: null };
+  const say = (update: Parameters<typeof updateText>[1], check: Parameters<typeof updateText>[2]) =>
+    updateText('0.8.1', update, check, now);
+
+  it('says whether this version is the newest, and when that was checked', () => {
+    expect(say(null, { ...idle, checkedAt: null })).toBe('You have Warden 0.8.1.');
+    expect(say(null, idle)).toBe('Warden 0.8.1 is the newest version. Checked today at 08:10.');
+    // Looking again keeps the line, so it does not jump.
+    expect(say(null, { ...idle, checking: true })).toBe(say(null, idle));
+  });
+
+  it('says what went wrong, and never that this version is the newest then', () => {
+    expect(say(null, { ...idle, problem: 'look' })).toBe(
+      'You have Warden 0.8.1. Warden could not look for a newer version, and tries again by itself.',
+    );
+    expect(say(null, { ...idle, problem: 'download' })).toBe(
+      'You have Warden 0.8.1. A newer version could not be downloaded; check again to retry.',
+    );
+  });
+
+  it('says how far a newer version is', () => {
+    expect(say({ version: '0.8.2', downloaded: null, ready: false }, idle)).toBe('Downloading Warden 0.8.2.');
+    expect(say({ version: '0.8.2', downloaded: 45, ready: false }, idle)).toBe('Downloading Warden 0.8.2, 45% done.');
+    expect(say({ version: '0.8.2', downloaded: 100, ready: true }, idle)).toBe(
+      'Warden 0.8.2 is ready. Quitting Warden installs it too.',
+    );
   });
 });
 

@@ -8,7 +8,7 @@ export const sections = {
   app: {
     label: 'App',
     icon: AppWindow,
-    subtitle: "Usage reading, the reset warning, running in the background, Warden's own files and quitting.",
+    subtitle: "Usage reading, the reset warning, running in the background, updates, Warden's own files and quitting.",
   },
   appearance: {
     label: 'Appearance',

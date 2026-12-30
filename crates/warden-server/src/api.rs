@@ -306,6 +306,7 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
             }
             ("POST", ["logs", "open"]) => app.open_log_folder()?,
             ("POST", ["update", "install"]) => app.install_update()?,
+            ("POST", ["update", "check"]) => app.check_update()?,
             _ => return Err(ApiError(404, "There is no such API.".into())),
         }
         Ok(None)

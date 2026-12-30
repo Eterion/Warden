@@ -49,6 +49,8 @@ type Fixture =
   | 'normal'
   | 'desktopDownloading'
   | 'desktopUpdate'
+  | 'desktopChecking'
+  | 'desktopCheckFailed'
   | 'hooksOff'
   | 'setup'
   | 'offline'
@@ -1476,6 +1478,35 @@ export const PAGES: {
     ready: 'text=Warn before a reset expires',
   },
   {
+    name: 'desktop-settings-update-checking',
+    path: '/?desktop#/settings/app',
+    fixture: 'desktopChecking',
+    ready: '[data-update-action][aria-busy=true]',
+  },
+  {
+    name: 'desktop-settings-update-failed',
+    path: '/?desktop#/settings/app',
+    fixture: 'desktopCheckFailed',
+    ready: '[data-update-action]',
+  },
+  {
+    name: 'desktop-settings-update-downloading',
+    path: '/?desktop#/settings/app',
+    fixture: 'desktopDownloading',
+    ready: '[data-update-action]',
+  },
+  {
+    // Installing from Settings asks first, over it.
+    name: 'desktop-settings-update-confirm',
+    path: '/?desktop#/settings/app',
+    fixture: 'desktopUpdate',
+    ready: '[data-update-action]',
+    steps: [
+      { click: '[data-update-action]' },
+      { waitFor: 'text=Warden closes, installs the update and starts again.' },
+    ],
+  },
+  {
     name: 'desktop-settings-appearance',
     path: '/?desktop#/settings/appearance',
     fixture: 'desktop',
@@ -1647,7 +1678,7 @@ function fakeApi(current: () => Fixture): Plugin {
           fixture === 'setupOtherAccount' ||
           fixture === 'setupFive'
             ? setupState(now)
-            : fixture === 'desktop' || fixture === 'desktopDownloading' || fixture === 'desktopUpdate'
+            : fixture.startsWith('desktop')
               ? desktopState(now)
               : fixture === 'tree'
                 ? treeState(now)
@@ -1697,6 +1728,8 @@ function fakeApi(current: () => Fixture): Plugin {
           state.settings.hiddenResetAccounts = [];
           state.settings.soonestResetOnly = true;
         }
+        if (fixture === 'desktopChecking') state.updateCheck = { checking: true, checkedAt: null, problem: null };
+        if (fixture === 'desktopCheckFailed') state.updateCheck = { checking: false, checkedAt: null, problem: 'look' };
         if (fixture === 'desktopDownloading') state.update = { version: '0.2.0', downloaded: 45, ready: false };
         if (fixture === 'desktopUpdate') state.update = { version: '0.2.0', downloaded: 100, ready: true };
         if (fixture === 'setupSignedOut' && state.main) {

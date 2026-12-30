@@ -30,7 +30,7 @@ use warden_core::fallback;
 use warden_core::store::{self, READINGS_FILE, Readings};
 use warden_core::time::now_ms;
 use warden_server::api::{self, SECURITY_HEADERS};
-use warden_server::app::{ApiError, App, Desktop};
+use warden_server::app::{ApiError, App, Desktop, UpdateCheckView};
 use warden_server::{Config, start_core};
 
 const WINDOW: &str = "main";
@@ -226,14 +226,31 @@ impl Desktop for DesktopSide {
     }
 
     fn install_update(&self) -> io::Result<()> {
-        let updates = self
-            .handle
-            .try_state::<ReleaseUpdates>()
-            .map(|u| Arc::clone(&u))
-            .ok_or_else(|| io::Error::other("this build does not update itself"))?;
+        let updates = self.updates()?;
         // On success Warden closes inside this call, so the page never gets its answer and keeps showing the update
         // installing; an error answers, and the page says so.
         updates.install(true).map_err(io::Error::other)
+    }
+
+    fn check_for_update(&self) -> io::Result<()> {
+        self.updates()?.ask();
+        Ok(())
+    }
+}
+
+impl DesktopSide {
+    fn updates(&self) -> io::Result<ReleaseUpdates> {
+        self.handle
+            .try_state::<ReleaseUpdates>()
+            .map(|u| Arc::clone(&u))
+            .ok_or_else(|| io::Error::other("this build does not update itself"))
+    }
+}
+
+/// Tells the updater whether the window is in sight (open and not minimized): it looks more often then.
+fn note_in_sight(handle: &AppHandle, window: &WebviewWindow) {
+    if let Some(updates) = handle.try_state::<ReleaseUpdates>() {
+        updates.set_in_sight(!window.is_minimized().unwrap_or(false));
     }
 }
 
@@ -359,12 +376,19 @@ pub fn open_window(handle: &AppHandle) {
     }
     *lock_place(&core) = saved;
     follow_place(handle, &window);
+    note_in_sight(handle, &window);
     let _ = window.set_icon(taskbar_icon(window.scale_factor().unwrap_or(1.0)));
     let h = handle.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             if let Some(w) = h.get_webview_window(WINDOW) {
                 follow_place(&h, &w);
+                note_in_sight(&h, &w);
+            }
+        }
+        WindowEvent::Focused(true) => {
+            if let Some(updates) = h.try_state::<ReleaseUpdates>() {
+                updates.focused();
             }
         }
         // On a screen with another scale, the taskbar button's icon at that scale.
@@ -373,7 +397,12 @@ pub fn open_window(handle: &AppHandle) {
                 let _ = w.set_icon(taskbar_icon(*scale_factor));
             }
         }
-        WindowEvent::Destroyed => save_place(&h),
+        WindowEvent::Destroyed => {
+            save_place(&h);
+            if let Some(updates) = h.try_state::<ReleaseUpdates>() {
+                updates.set_in_sight(false);
+            }
+        }
         _ => {}
     });
 }
@@ -629,17 +658,20 @@ fn start_app(
     });
 
     if self_update {
-        let (to_core, to_log) = (Arc::clone(&app), Arc::clone(&app));
+        app.set_update_check(UpdateCheckView::default());
+        let (to_core, looks, to_log) = (Arc::clone(&app), Arc::clone(&app), Arc::clone(&app));
         let releases: ReleaseUpdates = Arc::new(Updates::new(
             Releases {
                 handle: handle.clone(),
             },
             update_dir.clone(),
+            updates::PACE,
             move |update| to_core.set_update(update),
+            move |check| looks.set_update_check(check),
             move |line| (to_log.log)(line),
         ));
         handle.manage(Arc::clone(&releases));
-        std::thread::spawn(move || releases.run(updates::FIRST_CHECK, updates::EVERY));
+        std::thread::spawn(move || releases.run());
     }
 
     let keep = app.keep_in_tray();

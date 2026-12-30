@@ -71,6 +71,8 @@ pub trait Desktop: Send + Sync {
     fn open_chat(&self, app_session_id: &str) -> io::Result<()>;
     /// Installs the downloaded update and starts Warden again ("Install and restart"); Warden closes for it.
     fn install_update(&self) -> io::Result<()>;
+    /// Looks for a newer Warden now ("Check for updates"); how it goes is reported through `App::set_update_check`.
+    fn check_for_update(&self) -> io::Result<()>;
 }
 
 /// A newer Warden the desktop app found: downloading (`downloaded` the percent done, `None` before it starts or
@@ -81,6 +83,24 @@ pub struct UpdateView {
     pub version: String,
     pub downloaded: Option<u8>,
     pub ready: bool,
+}
+
+/// How the desktop app's looking for a newer Warden goes: whether it looks now, when a look last got its answer, and
+/// what went wrong at the last one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckView {
+    pub checking: bool,
+    pub checked_at: Option<i64>,
+    pub problem: Option<UpdateProblem>,
+}
+
+/// The look itself failed, or it found a newer version whose download failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateProblem {
+    Look,
+    Download,
 }
 
 /// A change to the settings; fields left out stay as they are.
@@ -224,6 +244,8 @@ struct Inner {
     start_with_windows: Option<bool>,
     /// A newer Warden the desktop app found, as its updater reports it.
     update: Option<UpdateView>,
+    /// How its looking goes; `None` where this Warden does not update itself.
+    update_check: Option<UpdateCheckView>,
     /// A usage reading was asked for (an account added, the read interval changed) and the usage loop has not started it
     /// yet. Kept as a flag, so a wake-up while a reading runs is not lost.
     usage_wanted: bool,
@@ -454,6 +476,8 @@ pub struct StateView {
     desktop: Option<DesktopView>,
     /// A newer Warden, found by the desktop app; `null` when there is nothing newer and in the demo server.
     update: Option<UpdateView>,
+    /// `null` where this Warden does not update itself: a development build and the demo server.
+    update_check: Option<UpdateCheckView>,
 }
 
 #[derive(Serialize)]
@@ -635,6 +659,7 @@ impl App {
                 watched: HashSet::new(),
                 start_with_windows: desktop.as_ref().map(|d| d.start_with_windows()),
                 update: None,
+                update_check: None,
                 usage_wanted: false,
                 // The loop starts with a reading.
                 usage_busy: true,
@@ -817,6 +842,7 @@ impl App {
                 start_with_windows: on,
             }),
             update: inner.update.clone(),
+            update_check: inner.update_check.clone(),
         }
     }
 
@@ -2312,6 +2338,29 @@ impl App {
             inner.update = update;
             self.touch_sessions(&mut inner);
         }
+    }
+
+    /// The desktop app's updater reports how its looking goes; the first report says that this Warden updates itself.
+    pub fn set_update_check(&self, check: UpdateCheckView) {
+        let mut inner = self.lock();
+        if inner.update_check.as_ref() != Some(&check) {
+            inner.update_check = Some(check);
+            self.touch_sessions(&mut inner);
+        }
+    }
+
+    /// "Check for updates": the desktop app looks for a newer Warden now.
+    pub fn check_update(&self) -> ApiResult<()> {
+        let Some(desktop) = &self.desktop else {
+            return Err(ApiError::bad("Only the desktop app looks for updates."));
+        };
+        if self.lock().update_check.is_none() {
+            return Err(ApiError(409, "This Warden does not update itself.".into()));
+        }
+        desktop.check_for_update().map_err(|e| {
+            (self.log)(&format!("could not look for an update: {e}"));
+            ApiError(500, "Warden could not look for an update.".into())
+        })
     }
 
     /// The newer Warden the desktop app found, if any.

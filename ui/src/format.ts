@@ -1,6 +1,18 @@
 // How readings are put into words. Pure functions, so they are unit tested.
 
-import type { Account, Limit, Main, Problem, Provider, State, Usage, UsageError, WorkHours } from './api';
+import type {
+  Account,
+  Limit,
+  Main,
+  Problem,
+  Provider,
+  State,
+  Update,
+  UpdateCheck,
+  Usage,
+  UsageError,
+  WorkHours,
+} from './api';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -52,6 +64,21 @@ export function dayText(at: number | Date, now: number, long = false): string {
 /** "18 December at 10:42". */
 export const exactTime = (at: number, now: number): string =>
   `${dayText(at, now, true)} at ${HOUR_MINUTE.format(new Date(at))}`;
+
+/** What Settings says of Warden's own version: a newer one on its way or ready, or whether this one is the newest. */
+export function updateText(version: string, update: Update | null, check: UpdateCheck, now: number): string {
+  if (update?.ready) return `Warden ${update.version} is ready. Quitting Warden installs it too.`;
+  if (update) {
+    const done = update.downloaded === null ? '' : `, ${update.downloaded}% done`;
+    return `Downloading Warden ${update.version}${done}.`;
+  }
+  if (check.problem === 'download')
+    return `You have Warden ${version}. A newer version could not be downloaded; check again to retry.`;
+  if (check.problem === 'look')
+    return `You have Warden ${version}. Warden could not look for a newer version, and tries again by itself.`;
+  if (check.checkedAt === null) return `You have Warden ${version}.`;
+  return `Warden ${version} is the newest version. ${checkedText(check.checkedAt, now)}.`;
+}
 
 /** "Checked today at 08:10", "Checked yesterday at 08:10", "Checked 18 Dec at 08:10", or "Not checked yet". */
 export function checkedText(at: number | null, now: number): string {

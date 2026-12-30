@@ -2,10 +2,10 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { go, route } from '../route';
 import { store } from '../store';
-import type { State } from '../api';
+import type { State, UpdateCheck } from '../api';
 import { desktop, quit } from '../desktop';
 import { fakeServer } from '../test/api';
-import { state } from '../test/state';
+import { NOW, state } from '../test/state';
 import WSlider from '../components/WSlider.vue';
 import AppSection from './AppSection.vue';
 
@@ -45,6 +45,75 @@ describe('AppSection', () => {
     await page.get('#start-with-windows').trigger('click');
     await flushPromises();
     expect(calls.map((c) => c.body)).toEqual([{ keepInTray: true }, { startWithWindows: true }]);
+  });
+
+  const CHECKED: UpdateCheck = { checking: false, checkedAt: NOW, problem: null };
+  const action = (page: ReturnType<typeof setup>['page']) => page.get('[data-update-action]');
+
+  it('has Updates only where Warden updates itself', () => {
+    expect(
+      setup({ desktop: { startWithWindows: false } })
+        .page.find('[data-update-action]')
+        .exists(),
+    ).toBe(false);
+    const { page } = setup({ desktop: { startWithWindows: false }, updateCheck: CHECKED });
+    expect(page.get('[data-update-line]').text()).toContain('Warden 0.1.0 is the newest version. Checked ');
+    expect(action(page).text()).toBe('Check for updates');
+  });
+
+  it('checks for updates, says that it does, and announces what came of it', async () => {
+    const { page, calls } = setup({ desktop: { startWithWindows: false }, updateCheck: CHECKED }, () => ({
+      ...store.state!,
+      updateCheck: { ...CHECKED, checking: true },
+    }));
+    const button = action(page).element;
+    await action(page).trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'POST', path: '/api/update/check', body: undefined }]);
+    expect(action(page).text()).toBe('Checking…');
+    expect(action(page).attributes('aria-busy')).toBe('true');
+    // Once is enough while it looks.
+    await action(page).trigger('click');
+    expect(calls).toHaveLength(1);
+    expect(page.get('[data-update-status]').text()).toBe('');
+
+    store.state = { ...store.state!, updateCheck: { ...CHECKED, problem: 'look' } };
+    await flushPromises();
+    expect(action(page).text()).toBe('Check for updates');
+    expect(page.get('[data-update-status]').text()).toContain('Warden could not look for a newer version');
+    // A look of Warden's own changes the line, and is not announced.
+    store.state = { ...store.state!, updateCheck: { ...CHECKED, checking: true } };
+    await flushPromises();
+    store.state = { ...store.state!, updateCheck: CHECKED };
+    await flushPromises();
+    expect(page.get('[data-update-line]').text()).toContain('is the newest version');
+    expect(page.get('[data-update-status]').text()).not.toContain('is the newest version');
+    expect(action(page).element).toBe(button);
+  });
+
+  it('shows the download, then installs from the same button after asking', async () => {
+    const { page, calls } = setup({
+      desktop: { startWithWindows: false },
+      updateCheck: CHECKED,
+      update: { version: '0.2.0', downloaded: 45, ready: false },
+    });
+    const button = action(page).element;
+    expect(page.get('[data-update-line]').text()).toBe('Downloading Warden 0.2.0, 45% done.');
+    expect(action(page).text()).toBe('Downloading…');
+    await action(page).trigger('click');
+    expect(calls).toEqual([]);
+
+    store.state = { ...store.state!, update: { version: '0.2.0', downloaded: 100, ready: true } };
+    await flushPromises();
+    expect(action(page).element).toBe(button);
+    expect(action(page).text()).toBe('Install and restart');
+    await action(page).trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([]);
+    expect(document.body.textContent).toContain('Install Warden 0.2.0?');
+    document.querySelector<HTMLFormElement>('form')!.requestSubmit();
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'POST', path: '/api/update/install', body: undefined }]);
   });
 
   it('ends with Quit Warden in the desktop window, and has none in a browser', async () => {

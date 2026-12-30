@@ -2,6 +2,18 @@
 
 What changed in each Warden release, newest first.
 
+## 0.8.2
+
+### New
+
+- Settings › App has Updates: your version, when Warden last checked, and a button to check for updates now, which then installs the new version.
+
+### Fixes and improvements
+
+- Tooltips are cards that are easy to scan, and say only what you cannot already see.
+- Slim scrollbars everywhere, in tables and lists too.
+- Warden finds updates sooner: it checks as it starts, every five minutes while its window is open, every half hour in the tray, and when you come back to its window.
+
 ## 0.8.1
 
 ### New

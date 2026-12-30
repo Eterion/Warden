@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The line between two panes that drags to share their width (the ARIA window splitter): a short grip in the gap, longer
 // under the pointer and with focus, and in the accent while it is dragged. Arrows move it, Home and End go to its ends,
-// and a double-click puts it back.
+// and a double-click or Enter puts it back.
 import { ref, useTemplateRef } from 'vue';
 import WTooltip from './WTooltip.vue';
 
@@ -37,9 +37,14 @@ function move(width: number): void {
   requestAnimationFrame(say);
 }
 function key(e: KeyboardEvent): void {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    return reset();
+  }
   const { now, min, max } = props.bounds();
   const to = { ArrowLeft: now - STEP, ArrowRight: now + STEP, Home: min, End: max }[e.key];
-  if (to === undefined || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (to === undefined) return;
   e.preventDefault();
   move(to);
 }
@@ -50,7 +55,7 @@ function reset(): void {
 </script>
 
 <template>
-  <WTooltip text="Drag to resize, double-click to put it back" :disabled="!!drag" as-child>
+  <WTooltip text="Drag to resize. Double-click or press Enter to put it back" :disabled="!!drag" as-child>
     <div
       ref="line"
       role="separator"

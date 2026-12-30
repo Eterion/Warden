@@ -284,8 +284,8 @@ interface WorkItem {
   /** When anything in it last changed. */
   changedAt: number | null;
   /**
-   * The item it is in: one of the items, the parents or, for a task, the tasks. Null at the top, and when it is in
-   * another project, removed, or not for the user to see.
+   * What it is in: one of the items, the parents or the tasks. Null at the top, and when it is in another project,
+   * removed, or not for the user to see.
    */
   parent: number | null;
   /** How many of the user's own tasks in it are still to do, a resolved one not among them; none is an item of its own. */

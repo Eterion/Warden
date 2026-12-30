@@ -648,7 +648,7 @@ body {
   /* The list beside an open item, within what both need; in a page too narrow for the two the item takes its place. */
   display: flex;
   flex: none;
-  width: clamp(380px, var(--work-list, max(480px, 39%)), 100% - 472px);
+  width: clamp(440px, var(--work-list, max(480px, 39%)), 100% - 472px);
   @container work-page (max-width: 951.9px) {
     display: none;
   }
@@ -675,13 +675,17 @@ body {
   @container work-list (max-width: 579.9px) {
     --level: 16px;
   }
+  /* The narrowest: all levels together take no more than this, however many the list has. */
+  @container work-list (max-width: 519.9px) {
+    --level: min(16px, 48px / var(--deepest, 1));
+  }
 }
 @utility work-level {
   width: var(--level);
 }
 @utility work-branch {
   /* From the middle of the parent's fold button to the row's own, or on to its mark. */
-  width: calc(var(--level) - 12px);
+  width: max(2px, var(--level) - 12px);
 }
 @utility work-branch-long {
   width: calc(var(--level) + 8px);

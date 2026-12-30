@@ -9,6 +9,7 @@ import {
   pathTo,
   startsFolded,
   treesOf,
+  wayTo,
   type Known,
   type Where,
   type WorkLine,
@@ -70,6 +71,27 @@ describe('treesOf', () => {
     ]);
   });
 
+  it('says it on the nearest line over them, however deep they are there', () => {
+    // 9 is a release with 1 under way in it; 2 is in somebody else's feature there, 3 in 2, and 4 in a task of 1.
+    const all = known([item(1, 9), item(2, 8), item(3, 2), item(4, 20)], [item(9), item(8, 9)], [task(20, 1)]);
+    const where: Where = (i) => (i.id === 1 ? 'active' : i.id === 3 ? 'release' : 'not-started');
+    const lines = treesOf([all.items[0]!], all, where)[0]!.lines;
+    expect(drawn(lines)).toEqual(['(9)', '.1', '..20', '..1 not started', '.1 not started, 1 waiting for release']);
+  });
+
+  it('puts an item under the task it is in, among the items, with the other tasks after it', () => {
+    const all = known([item(1), item(2, 21), item(3, 1)], [], [task(20, 1), task(21, 1), task(22, 21)]);
+    const [tree] = treesOf(all.items, all, null);
+    expect(drawn(tree!.lines)).toEqual(['1', '.21', '..2', '..22', '.3', '.20']);
+    expect(tree!.lines.filter((l) => l.step).map((l) => l.item.id)).toEqual([21, 22, 20]);
+    expect(tree!.lines.slice(0, 2).map((l) => [l.under, l.tasksOnly])).toEqual([
+      [2, false],
+      [1, false],
+    ]);
+    // Without the item in the list, the task still leads to what is in it.
+    expect(drawn(treesOf([all.items[1]!], all, null)[0]!.lines)).toEqual(['(1)', '.21', '..2', '..22']);
+  });
+
   it('loses nothing when items are inside each other', () => {
     const all = known([item(1, 2), item(2, 3), item(3, 1), item(4, 4)]);
     const lines = treesOf(all.items, all, null).flatMap((t) => t.lines);
@@ -105,5 +127,7 @@ describe('the lines of a tree', () => {
     expect(itemOf(all, 2)?.id).toBe(2);
     expect(itemOf(all, 77)).toBeNull();
     expect([20, 9, 1].map((id) => listedFor(all, id)?.id)).toEqual([3, 1, 1]);
+    const deep = known([item(1, 9)], [item(9)], [task(20, 1), task(21, 20)]);
+    expect(wayTo(deep, deep.tasks[1]!).map((i) => i.id)).toEqual([20, 1]);
   });
 });

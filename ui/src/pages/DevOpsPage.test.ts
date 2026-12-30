@@ -190,6 +190,49 @@ describe('DevOpsPage', () => {
     expect(shown(p)).toEqual(['10', '20', '15']);
   });
 
+  it('finds a task in a task, and an item in a task, with the way to each unfolded', async () => {
+    const task = (id: number, title: string, parent: number) =>
+      workItem({ id, kind: 'task', typeName: 'Task', title, parent });
+    server(() =>
+      view({
+        items: [workItem({ id: 10, title: 'Split bills', tasks: 3 }), workItem({ id: 11, title: 'Tips', tasks: 1 })],
+        tasks: [
+          task(31, 'Card field', 10),
+          task(32, 'Rounding', 31),
+          task(33, 'Coins', 32),
+          task(34, 'Percentages', 11),
+        ],
+      }),
+    );
+    start();
+    const p = await page();
+    expect(shown(p)).toEqual(['10', '11']);
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    await p.get('input[type=search]').setValue('coins');
+    expect(shown(p)).toEqual(['10', '31', '32', '33']);
+  });
+
+  it('keeps an item that needs the user out of the task it is in', async () => {
+    server(() =>
+      view({
+        items: [workItem({ id: 10, tasks: 2 }), workItem({ id: 11, parent: 31, tasks: 1 })],
+        tasks: [
+          workItem({ id: 31, kind: 'task', typeName: 'Task', title: 'Card field', parent: 10 }),
+          workItem({ id: 32, kind: 'task', typeName: 'Task', title: 'Its fix', parent: 11 }),
+        ],
+      }),
+    );
+    start();
+    const p = await page();
+    expect(shown(p)).toEqual(['10', '31', '11']);
+    start({}, { sessions: [chat({ state: 'waiting', workItems: [11] })] });
+    await flushPromises();
+    expect(p.get('[data-group=needs-you]').findAll('[data-item]')[0]!.attributes('data-item')).toBe('11');
+    expect(shown(p)).toEqual(['11', '10', '31']);
+    expect(p.get('[data-elsewhere="10"] a').text()).toBe('1 needs you');
+  });
+
   it('keeps what needs the user on top with its own tasks, and says so where it would be', async () => {
     server(() =>
       view({
@@ -224,7 +267,7 @@ describe('DevOpsPage', () => {
     };
     expect(await width('ArrowRight')).toContain('--work-list:41.92%');
     // Neither gets narrower than it can be read.
-    expect(await width('Home')).toContain('--work-list:30.4%');
+    expect(await width('Home')).toContain('--work-list:35.2%');
     expect(await width('End')).toContain('--work-list:62.24%');
     p.unmount();
     const again = await page();

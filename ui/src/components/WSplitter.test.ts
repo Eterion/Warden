@@ -25,11 +25,13 @@ describe('WSplitter', () => {
 
   it('moves with the arrows, goes to its ends, and leaves other keys alone', async () => {
     const { bar, moved, line } = splitter();
-    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter']) await bar.trigger('keydown', { key });
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'a']) await bar.trigger('keydown', { key });
     await bar.trigger('keydown', { key: 'ArrowRight', ctrlKey: true });
     expect(moved()).toEqual([476, 524, 380, 900]);
+    expect(line.emitted('reset')).toBeUndefined();
     await bar.trigger('dblclick');
-    expect(line.emitted('reset')).toHaveLength(1);
+    await bar.trigger('keydown', { key: 'Enter' });
+    expect(line.emitted('reset')).toHaveLength(2);
   });
 
   it('says where it stands', async () => {

@@ -823,7 +823,7 @@ pub struct WorkItem {
     pub since: Option<i64>,
     /// When anything in it last changed (ms).
     pub changed_at: Option<i64>,
-    /// The item it is in, when the reading has it: among the items, the parents or, for a task, the tasks.
+    /// What it is in, when the reading has it: among the items, the parents or the tasks.
     pub parent: Option<u32>,
     /// How many of the user's own tasks in it are still to do, a resolved one not among them; none is an item of its own.
     pub tasks: usize,
@@ -1329,8 +1329,10 @@ pub fn read_items(
         let up = closed.get(&id).and_then(task_of);
         let row = up
             .filter(|p| {
-                let release = |raw: &Raw| kind_of(&raw.type_name, types) == ItemKind::Release;
-                listed.contains(p) || closed.get(p).is_some_and(|raw| !release(raw))
+                let known = all.get(p).filter(|_| listed.contains(p));
+                known
+                    .or(closed.get(p))
+                    .is_some_and(|raw| kind_of(&raw.type_name, types) != ItemKind::Release)
             })
             .unwrap_or(id);
         if row != id {
@@ -1353,14 +1355,14 @@ pub fn read_items(
     raws.extend(closed);
     raws.extend(aside.into_iter().filter(holds).map(|raw| (raw.id, raw)));
 
-    // What they are in, one level at a time, each asked for once.
-    let mut shown: HashSet<u32> = order.iter().copied().collect();
+    // What they are in, one level at a time, each asked for once. It can be one of the tasks.
+    let mut shown: HashSet<u32> = order.iter().chain(&to_do).copied().collect();
     let mut above: Vec<u32> = Vec::new();
     let mut level = order.clone();
     for _ in 0..MAX_LEVELS {
         let mut next: Vec<u32> = level
             .iter()
-            .filter_map(|id| item_above(&raws, types, *id))
+            .filter_map(|id| raws.get(id)?.parent)
             .filter(|p| !shown.contains(p))
             .collect();
         next.sort_unstable();
@@ -1388,8 +1390,8 @@ pub fn read_items(
         WorkItem::new(raw, types, is_mine, parent)
     };
     let in_the_tree = |id: &u32| {
-        let up = item_above(&raws, types, *id).filter(|p| shown.contains(p));
-        raws.get(id).map(|raw| view(raw, up))
+        let raw = raws.get(id)?;
+        Some(view(raw, raw.parent.filter(|p| shown.contains(p))))
     };
     let mut items: Vec<WorkItem> = order.iter().filter_map(in_the_tree).collect();
     for (n, item) in items.iter_mut().enumerate() {
@@ -1428,12 +1430,6 @@ pub fn read_items(
         pulls_refused,
         shows_as,
     })
-}
-
-/// What an item is in, as the page has it: never a task that itself shows as another item.
-fn item_above(raws: &HashMap<u32, Raw>, types: &Types, id: u32) -> Option<u32> {
-    let up = row_of(raws, types, raws.get(&id)?.parent?);
-    (up != id).then_some(up)
 }
 
 /// The items with these ids, in no order; one that is gone, or that the user may not see, is left out.
@@ -1902,7 +1898,7 @@ mod tests {
                 // Closed, but a story still open is in it.
                 item(8, "Feature", "Closed", tess, None),
                 item(9, "User Story", "New", ann, Some(8)),
-                // In a task of the user's, which shows as the story.
+                // In a task of the user's.
                 item(10, "Bug", "New", ann, Some(4)),
                 item(11, "Bug", "New", ann, None),
                 // Removed, another project's, and one the user may not see.
@@ -1914,8 +1910,11 @@ mod tests {
                 // In a task that is done: it hangs on the story.
                 item(12, "Task", "Resolved", ann, Some(3)),
                 item(13, "Task", "Active", ann, Some(12)),
+                // In somebody else's task, itself in the story.
+                item(14, "Task", "Active", tess, Some(3)),
+                item(15, "Bug", "New", ann, Some(14)),
             ],
-            ever: vec![3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 21, 31, 41],
+            ever: vec![3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 21, 31, 41],
             mine: vec![3],
             sent: Mutex::default(),
             wait_s: AtomicU64::new(0),
@@ -1928,8 +1927,9 @@ mod tests {
                 (6, Some(1)),
                 (7, Some(1)),
                 (9, Some(8)),
-                (10, Some(3)),
+                (10, Some(4)),
                 (11, None),
+                (15, Some(14)),
                 (21, None),
                 (31, None),
                 (41, None),
@@ -1937,7 +1937,7 @@ mod tests {
         );
         assert_eq!(
             within(&reading.parents),
-            [(1, None), (2, Some(1)), (8, None)]
+            [(1, None), (2, Some(1)), (8, None), (14, Some(3))]
         );
         assert_eq!(reading.parents[0].kind, ItemKind::Release);
         assert_eq!(

@@ -1159,6 +1159,18 @@
   },
   {
     "fg": "indicator",
+    "bg": ["modal", "chip-off"],
+    "min": 3,
+    "use": "bar of the line picked in the command palette"
+  },
+  {
+    "fg": "indicator",
+    "bg": ["modal", "press"],
+    "min": 3,
+    "use": "the same, pressed"
+  },
+  {
+    "fg": "indicator",
     "bg": ["panel", "accent-soft"],
     "min": 3,
     "use": "focus ring beside a chip that is on"

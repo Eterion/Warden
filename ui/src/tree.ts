@@ -66,7 +66,8 @@ function push<K, V>(all: Map<K, V[]>, key: K, value: V): void {
  * Tasks come last under theirs. Without `where` nothing is said of the other lists.
  */
 export function treesOf(list: WorkItem[], known: Known, where: Where | null): WorkTree[] {
-  const all = new Map([...known.items, ...known.parents].map((i) => [i.id, i]));
+  const all = new Map([...known.items, ...known.parents, ...known.tasks].map((i) => [i.id, i]));
+  const steps = new Set(known.tasks.map((t) => t.id));
   const order = new Map(list.map((i, n) => [i.id, n]));
   // The items and what they are in. DevOps lets nothing be inside itself; should it, the circle is cut, so nothing is lost.
   const up = new Map<number, number | null>();
@@ -81,8 +82,16 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
   }
   const kids = new Map<number | null, WorkItem[]>();
   for (const [id, over] of up) push(kids, over, all.get(id)!);
+  // A task that an item is in stands among the items already.
   const tasks = new Map<number | null, WorkItem[]>();
-  for (const t of known.tasks) push(tasks, t.parent, t);
+  for (const t of known.tasks) if (!up.has(t.id)) push(tasks, t.parent, t);
+  // What stands elsewhere is said on the nearest item over it here, however deep it is there.
+  const others = new Map<number, WorkItem[]>();
+  if (where)
+    for (const i of known.items) {
+      const over = up.has(i.id) ? undefined : above(known, i).find((p) => up.has(p.id));
+      if (over) push(others, over.id, i);
+    }
 
   const place = (i: WorkItem): number =>
     Math.min(order.get(i.id) ?? Infinity, ...(kids.get(i.id) ?? []).map((k) => place(k)));
@@ -91,11 +100,11 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
     (kids.get(i.id) ?? []).reduce((n, k) => n + Number(order.has(k.id)) + count(k), 0);
 
   function elsewhereOf(id: number): Elsewhere[] {
-    if (!where) return [];
-    const others = known.items.filter((i) => i.parent === id && !up.has(i.id));
-    const needs = others.filter((i) => where(i) === 'needs-you');
+    const here = others.get(id) ?? [];
+    if (!where || !here.length) return [];
+    const needs = here.filter((i) => where(i) === 'needs-you');
     const says = WORK_TABS.flatMap((tab) => {
-      const n = others.filter((i) => where(i) === tab).length;
+      const n = here.filter((i) => where(i) === tab).length;
       return n ? [{ tab, text: `${n} ${SAY[tab]}` }] : [];
     });
     if (!needs.length) return says;
@@ -103,10 +112,11 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
     return [{ tab: 'active', text, item: needs[0]!.id }, ...says];
   }
 
-  function linesOf(item: WorkItem, depth: number, rails: boolean[], last: boolean, isTask: boolean): WorkLine[] {
-    const items = isTask ? [] : inOrder(kids.get(item.id) ?? []);
-    const own = isTask || order.has(item.id) ? (tasks.get(item.id) ?? []) : [];
-    const elsewhere = isTask ? [] : elsewhereOf(item.id);
+  function linesOf(item: WorkItem, depth: number, rails: boolean[], last: boolean): WorkLine[] {
+    const step = steps.has(item.id);
+    const items = inOrder(kids.get(item.id) ?? []);
+    const own = step || order.has(item.id) ? (tasks.get(item.id) ?? []) : [];
+    const elsewhere = elsewhereOf(item.id);
     const below = depth ? [...rails, !last] : [];
     const end = items.length + own.length + Number(elsewhere.length > 0) - 1;
     const line: WorkLine = {
@@ -114,24 +124,24 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
       depth,
       rails,
       last,
-      quiet: !isTask && !order.has(item.id),
-      under: isTask ? 0 : count(item),
+      quiet: !step && !order.has(item.id),
+      under: count(item),
       holds: end >= 0,
       tasksOnly: own.length > 0 && !items.length && !elsewhere.length,
-      step: isTask,
+      step,
       elsewhere: null,
     };
     const lines = [
       line,
-      ...items.flatMap((k, n) => linesOf(k, depth + 1, below, n === end, false)),
-      ...own.flatMap((k, n) => linesOf(k, depth + 1, below, items.length + n === end, true)),
+      ...items.flatMap((k, n) => linesOf(k, depth + 1, below, n === end)),
+      ...own.flatMap((k, n) => linesOf(k, depth + 1, below, items.length + n === end)),
     ];
     if (elsewhere.length)
       lines.push({ ...line, depth: depth + 1, rails: below, last: true, under: 0, holds: false, elsewhere });
     return lines;
   }
   return inOrder(kids.get(null) ?? []).map((root) => {
-    const lines = linesOf(root, 0, [], true, false);
+    const lines = linesOf(root, 0, [], true);
     return { head: root.id, alone: !lines[0]!.holds || lines[0]!.tasksOnly, lines };
   });
 }
@@ -171,6 +181,13 @@ export function itemOf(known: Known, id: number): WorkItem | null {
     id = tasks.get(id)!.parent ?? -1;
   }
   return [...known.items, ...known.parents].find((i) => i.id === id) ?? null;
+}
+
+/** The tasks a task is in, and the item all of them are in. */
+export function wayTo(known: Known, task: WorkItem): WorkItem[] {
+  const over = above(known, task);
+  const item = itemOf(known, task.id);
+  return over.slice(0, item ? over.indexOf(item) + 1 : 0);
 }
 
 /** What an item is in, the nearest first, as far as the page has it. */

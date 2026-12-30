@@ -829,6 +829,44 @@ fn a_closed_item_stays_while_a_pull_request_waits() {
     server.stop();
 }
 
+/// A release holds the work and is none, so a closed task in one is not hidden behind it, even behind the user's own.
+#[test]
+fn a_closed_task_in_a_release_stays_while_its_pull_request_waits() {
+    let f = Fixture::new();
+    *f.devops.items.lock().expect("lock") = vec![
+        (11, "Bug", "Active", "Mine", "Ann", 0),
+        (12, "Task", "Closed", "Its fix", "Ann", 11),
+        (15, "Release", "Active", "January", "Ann", 0),
+        (16, "Task", "Closed", "The notes", "Ann", 15),
+    ];
+    *f.devops.pulls.lock().expect("lock") = vec![(70, 12, false), (71, 16, false)];
+    let server = f.start();
+    let addr = server.addr;
+    connect(addr, "example", "Example", Some(TOKEN));
+    let view = call(addr, "GET", "/api/devops", None).json();
+    let rows: Vec<_> = view["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| {
+            (
+                i["id"].as_u64(),
+                i["parent"].as_u64(),
+                i["pullsWaiting"].as_u64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some(11), None, Some(0)),
+            (Some(15), None, Some(0)),
+            (Some(16), Some(15), Some(1)),
+        ]
+    );
+    server.stop();
+}
+
 #[test]
 fn a_token_without_the_right_to_read_code_says_so_and_keeps_the_items() {
     let f = Fixture::new();

@@ -81,6 +81,9 @@ describe('CommandPalette', () => {
     expect(calls.map((c) => c.path)).toEqual(['/api/devops']);
     expect(document.activeElement).toBe(field().element);
     expect(names().slice(0, 2)).toEqual(['chat:claude:w', 'item:13']);
+    expect(body.get('#' + field().attributes('aria-describedby')).text()).toContain('Ctrl+Enter opens a work item');
+    expect(body.get('[aria-selected=true]').find('[data-picked]').exists()).toBe(true);
+    expect(body.findAll('[data-picked]')).toHaveLength(1);
     expect(names()).toContain('go:memory');
     expect(names().some((n) => /quit|remove|reset/.test(n!))).toBe(false);
     await ctrlK();

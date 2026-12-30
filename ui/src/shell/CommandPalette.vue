@@ -225,6 +225,14 @@ function key(e: KeyboardEvent): void {
   else return;
   e.preventDefault();
 }
+/** What the line at the bottom says with its keys, for screen readers, the same whatever is picked. */
+const help = computed(() =>
+  [
+    'Up and Down choose, Enter does it.',
+    ...(connected.value && store.state?.desktop ? ['Ctrl+Enter opens a work item in Azure DevOps.'] : []),
+    'Escape closes.',
+  ].join(' '),
+);
 const idOf = (c: Command): string => `command-${c.key.replaceAll(':', '-')}`;
 const waited = (s: Session): string => {
   const since = waitsSince(s);
@@ -264,6 +272,7 @@ const KEY =
               aria-autocomplete="list"
               :aria-activedescendant="now ? idOf(now) : undefined"
               aria-label="Find a work item, a chat, a page or an action"
+              aria-describedby="commands-help"
               placeholder="Find a work item, chat, page or action"
               autocomplete="off"
               spellcheck="false"
@@ -271,6 +280,7 @@ const KEY =
               @keydown="key"
             />
           </div>
+          <p id="commands-help" class="sr-only">{{ help }}</p>
           <p
             v-if="problem"
             role="alert"
@@ -295,13 +305,19 @@ const KEY =
                 role="option"
                 :aria-selected="c === now"
                 :class="[
-                  'flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-13 press:bg-press',
+                  'relative flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-13 press:bg-press',
                   c === now && 'bg-chip-off',
                 ]"
                 :data-command="c.key"
                 @pointermove="picked = c.key"
                 @click="run(c, $event.ctrlKey)"
               >
+                <span
+                  v-if="c === now"
+                  class="absolute left-0 h-5 w-1 rounded-full bg-indicator"
+                  aria-hidden="true"
+                  data-picked
+                ></span>
                 <template v-if="c.item">
                   <KindMark :kind="c.item.kind" :name="c.item.typeName" />
                   <span class="shrink-0 text-secondary tabular-nums">{{ c.item.id }}</span>

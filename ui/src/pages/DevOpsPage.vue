@@ -27,7 +27,7 @@ import { go, openSettings, route, WORK_TABS, workPath, type WorkTab } from '../r
 import { chatsOpen, sessionTree, stillShown } from '../sessions';
 import { offerCommands } from '../shell/commands';
 import { accountLabel, store } from '../store';
-import { above, itemOf, pathTo, startsFolded, treesOf, type Known, type WorkLine } from '../tree';
+import { above, itemOf, pathTo, startsFolded, treesOf, wayTo, type Known, type WorkLine } from '../tree';
 import {
   groupsOf,
   holderOf,
@@ -138,7 +138,7 @@ const panel = useTemplateRef<InstanceType<typeof WorkPanel>>('panel');
 const share = useLocalStorage<number>('warden.devops.list', 0, { writeDefaults: false });
 const pageWidth = (): number => list.value?.parentElement?.clientWidth ?? 0;
 /** What both need at least (work-split in tokens.css). */
-const bounds = () => ({ now: list.value?.offsetWidth ?? 0, min: 380, max: pageWidth() - 472 });
+const bounds = () => ({ now: list.value?.offsetWidth ?? 0, min: 440, max: pageWidth() - 472 });
 const resize = (width: number): void => {
   share.value = Number(((width / Math.max(1, pageWidth())) * 100).toFixed(2));
 };
@@ -180,9 +180,9 @@ const viewBy = computed<View>({
 /** Only what is under way has the other views. */
 const asTree = computed(() => tab.value !== 'active' || viewBy.value === 'tree');
 const finds = (i: WorkItem): boolean => matches(q.value, saidOf(i, has(i)));
-/** The items whose tasks a search finds. */
+/** The items whose tasks a search finds, and the tasks on the way to those. */
 const byTask = computed(
-  () => new Set(q.value ? known.value.tasks.filter(finds).map((t) => itemOf(known.value, t.id)?.id) : []),
+  () => new Set(q.value ? known.value.tasks.filter(finds).flatMap((t) => wayTo(known.value, t).map((i) => i.id)) : []),
 );
 /** A tree also shows an item's tasks and what it is in, so a search looks there too. */
 const listed = computed(() =>
@@ -208,8 +208,16 @@ const trees = computed(() => {
 });
 const alone = computed(() => trees.value.filter((t) => t.alone));
 const needLines = (items: WorkItem[]): WorkLine[] =>
-  items.flatMap((i) => treesOf([i], { items: [i], parents: [], tasks: known.value.tasks }, null)[0]?.lines ?? []);
+  items.flatMap((i) => {
+    const tasks = known.value.tasks.filter((t) => itemOf(known.value, t.id) === i);
+    return treesOf([i], { items: [i], parents: [], tasks }, null)[0]?.lines ?? [];
+  });
 
+/** How deep the list goes: the narrowest list indents a deep one less, so that its titles keep room. */
+const deepest = computed(() => {
+  const needs = groups.value.flatMap((g) => (asTree.value ? needLines(g.items) : []));
+  return [...trees.value.flatMap((t) => t.lines), ...needs].reduce((most, l) => Math.max(most, l.depth), 1);
+});
 const aloneGroup = computed(() => alone.value.length < trees.value.length + groups.value.length);
 /** What every row of the trees is given. */
 const rowsHave = computed(() => ({ tab: tab.value, opened: opened.value, has, parentOf }));
@@ -417,7 +425,7 @@ const olderText = computed(() => {
         >
           {{ error ?? problem?.message }}
         </p>
-        <div class="relative min-h-0 flex-auto overflow-y-auto" data-list>
+        <div class="relative min-h-0 flex-auto overflow-y-auto" :style="{ '--deepest': deepest }" data-list>
           <p
             v-if="tab === 'chats' ? !data?.readAt || !chatRows.length : !listed.length"
             role="status"

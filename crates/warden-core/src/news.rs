@@ -258,11 +258,13 @@ pub fn link(id: &str) -> Option<String> {
     feed_of(id).map(|(feed, name)| format!("{}{name}", feed.page))
 }
 
-/// Reads one feed's answer: its entries, newest first as the feed has them, and the newest release it names.
-pub fn read_feed(feed: &Feed, text: &str) -> (Vec<Entry>, Option<String>) {
+/// Reads one feed's answer: its entries, newest first as the feed has them, and the newest release it names. `None`:
+/// nothing in it could be read. The Codex CLI's can hold nothing but previews, and then has no entries.
+pub fn read_feed(feed: &Feed, text: &str) -> Option<(Vec<Entry>, Option<String>)> {
     let block = if feed.releases { "entry" } else { "item" };
     let mut newest = None;
-    let entries = blocks(text, block)
+    let mut previews = false;
+    let entries: Vec<Entry> = blocks(text, block)
         .filter_map(|item| {
             let title = field(item, "title").map(|t| plain_line(&unescape(&t)))?;
             let (at, address, html) = if feed.releases {
@@ -285,7 +287,10 @@ pub fn read_feed(feed: &Feed, text: &str) -> (Vec<Entry>, Option<String>) {
                 CLAUDE_CODE => title.strip_prefix('v'),
                 CODEX => title.strip_prefix("Codex CLI Release: "),
                 // Its previews ("0.181.0-alpha.7") are nobody's news.
-                CODEX_CLI if title.contains('-') => return None,
+                CODEX_CLI if title.contains('-') => {
+                    previews = true;
+                    return None;
+                }
                 CODEX_CLI => Some(title.as_str()),
                 _ => None,
             }
@@ -312,7 +317,7 @@ pub fn read_feed(feed: &Feed, text: &str) -> (Vec<Entry>, Option<String>) {
             })
         })
         .collect();
-    (entries, newest)
+    (previews || !entries.is_empty()).then_some((entries, newest))
 }
 
 /// The one-sentence summary Claude's changelog gives an entry on its own page, from the page's description.
@@ -977,7 +982,7 @@ mod tests {
             <item><title>No date</title><link>https://claude.com/changelog/no-date</link></item>
             <item><title>Elsewhere</title><link>https://claude.com/changelog/a b?c</link><pubDate>Tue, 22 Dec 2026 17:09:39 GMT</pubDate></item>
             <item><title>Cut off</title>"#;
-        let (entries, newest) = read_feed(feed(CLAUDE), rss);
+        let (entries, newest) = read_feed(feed(CLAUDE), rss).expect("read");
         assert_eq!(newest, None);
         assert_eq!(entries.len(), 1, "{entries:?}");
         assert_eq!(entries[0].id, "claude/projects-can");
@@ -1024,7 +1029,7 @@ mod tests {
             <content type="html">&lt;h2&gt;What&#39;s changed&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Added &lt;code&gt;--ask &amp;lt;n&amp;gt;&lt;/code&gt; to &lt;code&gt;claude&lt;/code&gt;&lt;/li&gt;&lt;li&gt;Fixed a crash&lt;/li&gt;&lt;li&gt;&lt;p&gt;Changed the default&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;</content></entry>
             <entry><updated>2026-12-21T10:00:00Z</updated><link rel="alternate" href="https://github.com/anthropics/claude-code/releases/tag/v2.1.356"/>
             <title>v2.1.356</title><content type="html">&lt;ul&gt;&lt;li&gt;Fixed one thing&lt;/li&gt;&lt;/ul&gt;</content></entry></feed>"#;
-        let (entries, newest) = read_feed(feed(CLAUDE_CODE), atom);
+        let (entries, newest) = read_feed(feed(CLAUDE_CODE), atom).expect("read");
         assert_eq!(newest.as_deref(), Some("2.1.357"));
         assert_eq!(entries[0].id, "claude-code/v2.1.357");
         assert_eq!(entries[0].title, "Claude Code 2.1.357");
@@ -1045,7 +1050,7 @@ mod tests {
             &lt;h2&gt;Bug Fixes&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Something&lt;/li&gt;&lt;/ul&gt;</content:encoded></item>
             <item><title><![CDATA[Chat & Work]]></title><link>https://example.com/codex/changelog/#codex-2026-12-14-chat</link>
             <pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate><content:encoded><![CDATA[<p>In <b>one</b> place.</p>]]></content:encoded></item></channel>"##;
-        let (entries, newest) = read_feed(feed(CODEX), rss);
+        let (entries, newest) = read_feed(feed(CODEX), rss).expect("read");
         assert_eq!(newest.as_deref(), Some("0.180.0"));
         assert_eq!(entries[0].title, "Codex CLI 0.180.0");
         assert_eq!(
@@ -1070,7 +1075,7 @@ mod tests {
             <title>0.181.0-alpha.7</title><content type="html">Release 0.181.0-alpha.7</content></entry>
             <entry><updated>2026-12-23T01:49:09Z</updated><link rel="alternate" href="https://github.com/openai/codex/releases/tag/rust-v0.180.0"/>
             <title>0.180.0</title><content type="html">&lt;h2&gt;New Features&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Set reasoning effort for one run, so that a quick check costs less than a full review of the whole change does today.&lt;/li&gt;&lt;/ul&gt;</content></entry></feed>"#;
-        let (entries, newest) = read_feed(feed(CODEX_CLI), atom);
+        let (entries, newest) = read_feed(feed(CODEX_CLI), atom).expect("read");
         assert_eq!(entries.len(), 1, "no previews");
         assert_eq!(entries[0].title, "Codex CLI 0.180.0");
         assert!(entries[0].notes.contains("reasoning effort") && !entries[0].read);

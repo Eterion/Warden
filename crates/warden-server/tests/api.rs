@@ -2371,6 +2371,58 @@ fn news_is_read_picked_from_and_opened_by_its_entries() {
 }
 
 #[test]
+fn a_changelog_with_only_previews_was_read() {
+    let f = Fixture::new();
+    f.news.claude_entry(
+        "effort-starts-over",
+        "Your effort level starts over",
+        "It starts at medium.",
+    );
+    let [_, code, codex, cli] = &warden_core::news::FEEDS;
+    let release = |repo: &str, tag: &str, title: &str| {
+        format!(
+            r#"<feed><entry><updated>2026-12-28T16:25:53Z</updated><link rel="alternate" href="https://github.com/{repo}/releases/tag/{tag}"/><title>{title}</title><content type="html">Release</content></entry></feed>"#
+        )
+    };
+    f.news.page(
+        code.url,
+        &release("anthropics/claude-code", "v2.1.358", "v2.1.358"),
+    );
+    f.news.page(codex.url, "<rss><channel><item><title>Chat</title><link>https://learn.chatgpt.com/docs/changelog#codex-2026-12-14-chat</link><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>");
+    // Not a list of releases at all.
+    f.news
+        .page(cli.url, "<html><title>0.181.0-alpha.34</title></html>");
+    let server = news_server(&f, None);
+    let addr = server.addr;
+    let failed = "could not read the codex-cli changelog: it is not in the expected form";
+    assert_eq!(
+        check_news(addr)["problem"],
+        "Warden could not read one of the changelogs."
+    );
+    assert_eq!(f.log_text().matches(failed).count(), 1, "{}", f.log_text());
+
+    // Between two releases it can hold nothing but previews: read, and there is no news in it.
+    f.news.page(
+        cli.url,
+        &release("openai/codex", "rust-v0.181.0-alpha.34", "0.181.0-alpha.34"),
+    );
+    let news = check_news(addr);
+    assert_eq!(news["problem"], Value::Null);
+    assert!(!news["entries"].to_string().contains("alpha"));
+    assert_eq!(f.log_text().matches(failed).count(), 1, "{}", f.log_text());
+    // So it is not sent again until it changes.
+    check_news(addr);
+    let asked = f.news.asked.lock().expect("lock");
+    let last = asked
+        .iter()
+        .rfind(|(url, _)| url == cli.url)
+        .expect("asked");
+    assert_eq!(last.1.as_deref(), Some("same"));
+    drop(asked);
+    server.stop();
+}
+
+#[test]
 fn news_drops_what_is_over_even_when_no_changelog_changed() {
     use warden_core::news::{Entry, FEEDS, Item, NEWS_FILE, News};
     const DAY: i64 = 86_400_000;

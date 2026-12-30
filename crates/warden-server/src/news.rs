@@ -323,11 +323,10 @@ fn read_feeds(app: &Arc<App>, source: &dyn NewsSource) -> Option<String> {
         match source.get(feed.url, etag.as_deref(), feed.max) {
             Ok(Got::Same) => {}
             Ok(Got::Text { text, etag }) => {
-                let (entries, newest) = news::read_feed(feed, &text);
-                if entries.is_empty() {
+                let Some((entries, newest)) = news::read_feed(feed, &text) else {
                     failed.push((feed.id, "it is not in the expected form".to_owned()));
                     continue;
-                }
+                };
                 app.news.change(app, |s| {
                     let id = feed.id.to_owned();
                     match etag {

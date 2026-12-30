@@ -15,7 +15,7 @@ const HEAD = 'grid items-center border-b border-divider px-4 pt-2.5 pb-2 text-12
 </script>
 
 <template>
-  <div v-if="props.on === 'panel'" class="overflow-x-auto rounded-b-xl" :class="!props.bare && 'card'">
+  <div v-if="props.on === 'panel'" class="scroll-sideways rounded-b-xl" :class="!props.bare && 'card'">
     <div role="table" v-bind="$attrs">
       <div role="rowgroup">
         <div role="row" :class="[HEAD, props.cols]"><slot name="head" /></div>

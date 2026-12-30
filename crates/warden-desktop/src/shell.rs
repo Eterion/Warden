@@ -17,7 +17,7 @@ use tauri::http::{Request, Response, header::CONTENT_TYPE};
 use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, ScrollBarStyle};
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -324,6 +324,8 @@ pub fn open_window(handle: &AppHandle) {
         .always_on_bottom(core.behind)
         .decorations(false)
         .data_directory(core.webview_dir.clone())
+        // Windows 11's own bars: thin, over the content, without arrows, wider under the pointer (WebView2 125 and later).
+        .scroll_bar_style(ScrollBarStyle::FluentOverlay)
         // This replaces the defaults from wry 0.55.1 (including autoplay). Recheck them when upgrading wry.
         // WebView2 appends WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS but it cannot undo a switch already supplied.
         // A GPU raster comparison needs a build without --disable-gpu-rasterization here.

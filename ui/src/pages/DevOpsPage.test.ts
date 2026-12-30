@@ -213,6 +213,41 @@ describe('DevOpsPage', () => {
     expect(shown(p)).toEqual(['10', '31', '32', '33']);
   });
 
+  it('shows the tree when an item opens that no group has, or that the search left out, until a view is picked', async () => {
+    const parent = workItem({ id: 20, kind: 'feature', typeName: 'Feature', title: 'Deposits', mine: false });
+    server(() =>
+      view({
+        items: [workItem({ id: 10, title: 'Split bills', parent: 20, tasks: 1 }), workItem({ id: 11, title: 'Tips' })],
+        parents: [parent],
+        tasks: [workItem({ id: 31, kind: 'task', typeName: 'Task', title: 'Card field', parent: 10 })],
+      }),
+    );
+    start();
+    const p = await page();
+    await by(p, 'Stage');
+    expect(shown(p)).toEqual(['10', '11']);
+    for (const id of ['31', '20']) {
+      go(`devops/${id}`);
+      await flushPromises();
+      expect(p.get(`[data-item="${id}"]`).attributes('aria-current')).toBe('true');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(document.activeElement).toBe(p.get(`[data-item="${id}"]`).element);
+    }
+    // The choice is kept for the next time.
+    expect(localStorage.getItem('warden.devops.view')).toBe('stage');
+    await by(p, 'Stage');
+    expect(shown(p)).toEqual(['10', '11']);
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    await p.get('input[type=search]').setValue('tips');
+    expect(shown(p)).toEqual(['11']);
+    go('devops/10');
+    await flushPromises();
+    expect(p.get('[data-item="10"]').attributes('aria-current')).toBe('true');
+    expect(shown(p)).toEqual(['10', '11']);
+  });
+
   it('keeps an item that needs the user out of the task it is in', async () => {
     server(() =>
       view({

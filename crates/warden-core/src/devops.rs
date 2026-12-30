@@ -1408,19 +1408,19 @@ pub fn read_items(
         .iter()
         .filter_map(|id| raws.get(id))
         .map(|raw| {
-            // The nearest of what the page has: a task in between can be done, or somebody else's.
+            // The nearest of what the page has: a task in between that is done, or somebody else's, is there only when
+            // an item is in it too.
             let row = shows_as.get(&raw.id).copied();
             let mut up = raw.parent;
             for _ in 0..MAX_LEVELS {
                 match up {
-                    Some(p) if up != row && to_do.binary_search(&p).is_err() => {
+                    Some(p) if up != row && !shown.contains(&p) => {
                         up = raws.get(&p).and_then(|raw| raw.parent);
                     }
                     _ => break,
                 }
             }
-            let up = up.filter(|p| to_do.binary_search(p).is_ok());
-            view(raw, up.or(row))
+            view(raw, up.filter(|p| shown.contains(p)).or(row))
         })
         .collect();
     Ok(Reading {
@@ -1913,8 +1913,10 @@ mod tests {
                 // In somebody else's task, itself in the story.
                 item(14, "Task", "Active", tess, Some(3)),
                 item(15, "Bug", "New", ann, Some(14)),
+                // Beside that bug, so in the same task.
+                item(16, "Task", "Active", ann, Some(14)),
             ],
-            ever: vec![3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 21, 31, 41],
+            ever: vec![3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 16, 21, 31, 41],
             mine: vec![3],
             sent: Mutex::default(),
             wait_s: AtomicU64::new(0),
@@ -1942,9 +1944,9 @@ mod tests {
         assert_eq!(reading.parents[0].kind, ItemKind::Release);
         assert_eq!(
             within(&reading.tasks),
-            [(4, Some(3)), (5, Some(4)), (13, Some(3))]
+            [(4, Some(3)), (5, Some(4)), (13, Some(3)), (16, Some(14))]
         );
-        assert_eq!(reading.items[0].tasks, 3);
+        assert_eq!(reading.items[0].tasks, 4);
         // Four in all: the user's own, their tasks' parents, then one for each level above.
         let sent = fake.sent.lock().expect("sent");
         let batches = sent

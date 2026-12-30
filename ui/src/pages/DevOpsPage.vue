@@ -27,7 +27,7 @@ import { go, openSettings, route, WORK_TABS, workPath, type WorkTab } from '../r
 import { chatsOpen, sessionTree, stillShown } from '../sessions';
 import { offerCommands } from '../shell/commands';
 import { accountLabel, store } from '../store';
-import { above, itemOf, pathTo, startsFolded, treesOf, wayTo, type Known, type WorkLine } from '../tree';
+import { above, branchOf, pathTo, startsFolded, treesOf, wayTo, type Known, type WorkLine } from '../tree';
 import {
   groupsOf,
   holderOf,
@@ -104,6 +104,7 @@ async function search(on: boolean): Promise<void> {
   page.value?.querySelector<HTMLElement>(on ? 'input[type=search]' : '[data-find]')?.focus();
 }
 watch(tab, () => {
+  asked.value = false;
   refused.value = null;
   searching.value = false;
   query.value = '';
@@ -170,9 +171,12 @@ const VIEWS: { value: View; label: string }[] = [
 ];
 /** Remembered in the window's own storage. */
 const kept = useLocalStorage<string>('warden.devops.view', 'tree', { writeDefaults: false });
+/** The tree in place of the groups, for now: an item was opened that only the tree has. */
+const asked = ref(false);
 const viewBy = computed<View>({
-  get: () => VIEWS.find((g) => g.value === kept.value)?.value ?? 'tree',
+  get: () => (asked.value ? 'tree' : (VIEWS.find((g) => g.value === kept.value)?.value ?? 'tree')),
   set: (v) => {
+    asked.value = false;
     kept.value = v;
     uncover();
   },
@@ -207,17 +211,14 @@ const trees = computed(() => {
   return treesOf(sorted(rest, tab.value), known.value, q.value ? null : where);
 });
 const alone = computed(() => trees.value.filter((t) => t.alone));
-const needLines = (items: WorkItem[]): WorkLine[] =>
-  items.flatMap((i) => {
-    const tasks = known.value.tasks.filter((t) => itemOf(known.value, t.id) === i);
-    return treesOf([i], { items: [i], parents: [], tasks }, null)[0]?.lines ?? [];
-  });
+const needs = computed(() =>
+  asTree.value ? groups.value.flatMap((g) => g.items.flatMap((i) => branchOf(i, known.value))) : [],
+);
 
 /** How deep the list goes: the narrowest list indents a deep one less, so that its titles keep room. */
-const deepest = computed(() => {
-  const needs = groups.value.flatMap((g) => (asTree.value ? needLines(g.items) : []));
-  return [...trees.value.flatMap((t) => t.lines), ...needs].reduce((most, l) => Math.max(most, l.depth), 1);
-});
+const deepest = computed(() =>
+  [...trees.value.flatMap((t) => t.lines), ...needs.value].reduce((most, l) => Math.max(most, l.depth), 1),
+);
 const aloneGroup = computed(() => alone.value.length < trees.value.length + groups.value.length);
 /** What every row of the trees is given. */
 const rowsHave = computed(() => ({ tab: tab.value, opened: opened.value, has, parentOf }));
@@ -246,10 +247,27 @@ function unfold(id: number): void {
     return path !== null;
   };
   for (const g of groups.value) {
-    const here = asTree.value ? lines(needLines(g.items)) : g.items.some((i) => i.id === id);
+    const here = asTree.value ? lines(needs.value) : g.items.some((i) => i.id === id);
     if (here) open(foldKey(g));
   }
   for (const t of trees.value) if (lines(t.lines) && t.alone) open(ALONE);
+}
+/** Whether an item has a row here, be it folded away. */
+const stands = (id: number): boolean =>
+  asTree.value
+    ? [needs.value, ...trees.value.map((t) => t.lines)].some((lines) => pathTo(lines, id))
+    : groups.value.some((g) => g.items.some((i) => i.id === id));
+/** Opened from elsewhere, an item can be one that the search left out, or a task or a parent, which no group has. */
+function makeRoom(id: number): void {
+  if (stands(id) || !byId.value.has(id)) return;
+  if (searching.value) {
+    searching.value = false;
+    query.value = '';
+  }
+  if (asTree.value || stands(id)) return;
+  asked.value = true;
+  // An item of another list has no row in this one's tree either.
+  if (!stands(id)) asked.value = false;
 }
 /** An item in the list's place takes focus: its row is not there to keep it. Opened from elsewhere, its row may be far
  *  down the list, or folded away. */
@@ -257,6 +275,7 @@ watch(
   opened,
   async (id) => {
     if (id === null) return;
+    makeRoom(id);
     unfold(id);
     await nextTick();
     if (covers()) panel.value?.focus();
@@ -470,13 +489,7 @@ const olderText = computed(() => {
                 <KindMark v-else-if="viewBy === 'kind'" :kind="g.items[0].kind" />
                 <WhoMark v-else :name="g.items[0].assignee" :you="has(g.items[0]).you" :works="has(g.items[0]).works" />
               </template>
-              <WorkTreeRows
-                v-if="asTree"
-                :lines="needLines(g.items)"
-                :folded="lineFolded"
-                v-bind="rowsHave"
-                @fold="turn"
-              />
+              <WorkTreeRows v-if="asTree" :lines="needs" :folded="lineFolded" v-bind="rowsHave" @fold="turn" />
               <template v-else>
                 <WorkRow
                   v-for="i in g.items"

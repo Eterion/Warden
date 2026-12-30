@@ -61,13 +61,43 @@ function push<K, V>(all: Map<K, V[]>, key: K, value: V): void {
   else all.set(key, [value]);
 }
 
+interface Index {
+  all: Map<number, WorkItem>;
+  /** The item each task is in, however deep. */
+  owner: Map<number, WorkItem>;
+  /** The tasks in an item, however deep. */
+  tasksOf: Map<number, WorkItem[]>;
+}
+/** A reading is never changed, so what is looked up in it is worked out once. */
+const indexes = new WeakMap<Known, Index>();
+function indexOf(known: Known): Index {
+  const made = indexes.get(known);
+  if (made) return made;
+  const all = new Map([...known.items, ...known.parents, ...known.tasks].map((i) => [i.id, i]));
+  const index: Index = { all, owner: new Map(), tasksOf: new Map() };
+  indexes.set(known, index);
+  const items = new Set(known.items);
+  for (const t of known.tasks) {
+    const item = above(known, t).find((i) => items.has(i));
+    if (!item) continue;
+    index.owner.set(t.id, item);
+    push(index.tasksOf, item.id, t);
+  }
+  return index;
+}
+
 /**
  * The trees of a list, given in its own order: a tree stands where the first of its items does, and so do siblings.
  * Tasks come last under theirs. Without `where` nothing is said of the other lists.
  */
-export function treesOf(list: WorkItem[], known: Known, where: Where | null): WorkTree[] {
-  const all = new Map([...known.items, ...known.parents, ...known.tasks].map((i) => [i.id, i]));
-  const steps = new Set(known.tasks.map((t) => t.id));
+export const treesOf = (list: WorkItem[], known: Known, where: Where | null): WorkTree[] =>
+  grow(list, known, where, true);
+
+/** One item with only its tasks, out of what it is in. */
+export const branchOf = (item: WorkItem, known: Known): WorkLine[] => grow([item], known, null, false)[0]!.lines;
+
+function grow(list: WorkItem[], known: Known, where: Where | null, climbs: boolean): WorkTree[] {
+  const { all, owner, tasksOf } = indexOf(known);
   const order = new Map(list.map((i, n) => [i.id, n]));
   // The items and what they are in. DevOps lets nothing be inside itself; should it, the circle is cut, so nothing is lost.
   const up = new Map<number, number | null>();
@@ -75,16 +105,19 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
     const chain = new Set<number>();
     for (let at: WorkItem | undefined = i; at && !up.has(at.id);) {
       chain.add(at.id);
-      const over: WorkItem | undefined = all.get(at.parent ?? -1);
+      const over: WorkItem | undefined = climbs ? all.get(at.parent ?? -1) : undefined;
       up.set(at.id, over && !chain.has(over.id) ? over.id : null);
       at = over;
     }
   }
   const kids = new Map<number | null, WorkItem[]>();
   for (const [id, over] of up) push(kids, over, all.get(id)!);
-  // A task that an item is in stands among the items already.
-  const tasks = new Map<number | null, WorkItem[]>();
-  for (const t of known.tasks) if (!up.has(t.id)) push(tasks, t.parent, t);
+  // The tasks of the list's own items, each under the nearest that is drawn; one that an item is in is there already.
+  const tasks = new Map<number, WorkItem[]>();
+  for (const t of list.flatMap((i) => tasksOf.get(i.id) ?? [])) {
+    const over = up.has(t.id) ? undefined : above(known, t).find((p) => up.has(p.id) || owner.has(p.id));
+    if (over) push(tasks, over.id, t);
+  }
   // What stands elsewhere is said on the nearest item over it here, however deep it is there.
   const others = new Map<number, WorkItem[]>();
   if (where)
@@ -113,9 +146,9 @@ export function treesOf(list: WorkItem[], known: Known, where: Where | null): Wo
   }
 
   function linesOf(item: WorkItem, depth: number, rails: boolean[], last: boolean): WorkLine[] {
-    const step = steps.has(item.id);
+    const step = owner.has(item.id);
     const items = inOrder(kids.get(item.id) ?? []);
-    const own = step || order.has(item.id) ? (tasks.get(item.id) ?? []) : [];
+    const own = tasks.get(item.id) ?? [];
     const elsewhere = elsewhereOf(item.id);
     const below = depth ? [...rails, !last] : [];
     const end = items.length + own.length + Number(elsewhere.length > 0) - 1;
@@ -175,12 +208,8 @@ export function pathTo(lines: WorkLine[], id: number): WorkLine[] | null {
 
 /** The item a task is in, however deep; the item itself for anything else, null when the page does not have it. */
 export function itemOf(known: Known, id: number): WorkItem | null {
-  const tasks = new Map(known.tasks.map((t) => [t.id, t]));
-  for (const seen = new Set<number>(); tasks.has(id) && !seen.has(id);) {
-    seen.add(id);
-    id = tasks.get(id)!.parent ?? -1;
-  }
-  return [...known.items, ...known.parents].find((i) => i.id === id) ?? null;
+  const { all, owner } = indexOf(known);
+  return owner.get(id) ?? all.get(id) ?? null;
 }
 
 /** The tasks a task is in, and the item all of them are in. */
@@ -192,7 +221,7 @@ export function wayTo(known: Known, task: WorkItem): WorkItem[] {
 
 /** What an item is in, the nearest first, as far as the page has it. */
 export function above(known: Known, item: WorkItem): WorkItem[] {
-  const all = new Map([...known.items, ...known.parents, ...known.tasks].map((i) => [i.id, i]));
+  const { all } = indexOf(known);
   const found = new Set<WorkItem>();
   for (let at = all.get(item.parent ?? -1); at && at.id !== item.id && !found.has(at); at = all.get(at.parent ?? -1))
     found.add(at);

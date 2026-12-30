@@ -3,6 +3,7 @@ import type { WorkItem } from './api';
 import { workItem } from './test/work';
 import {
   above,
+  branchOf,
   itemOf,
   listedFor,
   openLines,
@@ -88,8 +89,18 @@ describe('treesOf', () => {
       [2, false],
       [1, false],
     ]);
-    // Without the item in the list, the task still leads to what is in it.
-    expect(drawn(treesOf([all.items[1]!], all, null)[0]!.lines)).toEqual(['(1)', '.21', '..2', '..22']);
+    // Without the item in the list, the task still leads to what is in it, and its other tasks stay away.
+    expect(drawn(treesOf([all.items[1]!], all, null)[0]!.lines)).toEqual(['(1)', '.21', '..2']);
+    expect(drawn(branchOf(all.items[1]!, all))).toEqual(['2']);
+    expect(drawn(branchOf(all.items[0]!, all))).toEqual(['1', '.20', '.21', '..22']);
+  });
+
+  it('keeps a task beside the item that shares its parent, a task that is done, or under theirs without it', () => {
+    const done = task(12, 1);
+    const all = known([item(1), item(2, 12)], [done], [task(20, 12), task(21, 1)]);
+    expect(drawn(treesOf(all.items, all, null)[0]!.lines)).toEqual(['1', '.(12)', '..2', '..20', '.21']);
+    expect(drawn(treesOf([all.items[0]!], all, null)[0]!.lines)).toEqual(['1', '.20', '.21']);
+    expect(itemOf(all, 20)?.id).toBe(1);
   });
 
   it('loses nothing when items are inside each other', () => {

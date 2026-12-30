@@ -365,7 +365,8 @@ body {
 
 @utility scroll-sideways {
   /* A table wider than its card. A wheel does not scroll sideways, so its bar stays in sight, without arrows, in a
-     strip of its own under the last row; it is thinner than the usage bars above it until the pointer is on it. */
+     strip of its own under the last row; it is thinner than the usage bars above it until the pointer is on it, and
+     darker while dragged. */
   overflow-x: auto;
   scrollbar-width: auto;
   scrollbar-color: auto;
@@ -383,6 +384,8 @@ body {
   &::-webkit-scrollbar-thumb:hover,
   &::-webkit-scrollbar-thumb:active {
     border-width: 4px;
+  }
+  &::-webkit-scrollbar-thumb:active {
     background-color: var(--color-control-press);
   }
 }

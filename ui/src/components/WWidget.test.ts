@@ -41,7 +41,7 @@ describe('WWidget', () => {
 
   it('can hold tables and lists without a second frame', () => {
     const table = mount(WTable, { props: { cols: 'grid-cols-memory', on: 'panel', bare: true } });
-    expect(table.classes()).toContain('overflow-x-auto');
+    expect(table.classes()).toContain('scroll-sideways');
     expect(table.classes()).not.toContain('card');
     expect(table.get('[role=row]').classes()).toContain('border-b');
 

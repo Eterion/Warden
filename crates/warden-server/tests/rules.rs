@@ -1368,11 +1368,12 @@ fn only_a_shown_chats_own_link_is_opened_in_the_claude_app() {
         .as_str()
         .expect("id")
         .to_owned();
-    let hear = |account: &str, id: &str, app: Option<&str>| {
+    let hear = |account: &str, id: &str, app: Option<&str>, parent: Option<&str>| {
         let event = warden_core::pipe::HookEvent {
             session_id: Some(id.into()),
             hook_event_name: Some("UserPromptSubmit".into()),
             app_session_id: app.map(str::to_owned),
+            parent_session_id: parent.map(str::to_owned),
             ..Default::default()
         };
         let account = account.to_owned();
@@ -1383,13 +1384,18 @@ fn only_a_shown_chats_own_link_is_opened_in_the_claude_app() {
         let body = serde_json::json!({ "id": id }).to_string();
         call(addr, "POST", "/api/sessions/open", Some(&body))
     };
-    hear("main", "chat", Some(APP_CHAT));
-    hear("main", "terminal", None);
-    hear(&account, "delegated", Some(APP_CHAT));
+    hear("main", "chat", Some(APP_CHAT), None);
+    hear("main", "terminal", None, None);
+    // Started from a chat, these have its id: on another account, or on main's own, by a chat Warden knows or not.
+    hear(&account, "delegated", Some(APP_CHAT), Some("chat"));
+    hear("main", "inner", Some(APP_CHAT), Some("chat"));
+    hear("main", "orphan", Some(APP_CHAT), Some("gone"));
     for (id, status) in [
         ("chat", 200),
         ("terminal", 404),
         ("delegated", 404),
+        ("inner", 404),
+        ("orphan", 404),
         (APP_CHAT, 404),
     ] {
         assert_eq!(open(id).status, status, "{id}");
@@ -1399,9 +1405,9 @@ fn only_a_shown_chats_own_link_is_opened_in_the_claude_app() {
         assert_eq!(in_app, status == 200, "{id}");
     }
     // It goes on in a terminal: no chat of the app any more.
-    hear("main", "chat", None);
+    hear("main", "chat", None, None);
     assert_eq!(open("chat").status, 404);
-    hear("main", "chat", Some(APP_CHAT));
+    hear("main", "chat", Some(APP_CHAT), None);
     let shown = state().body;
     server.stop();
 

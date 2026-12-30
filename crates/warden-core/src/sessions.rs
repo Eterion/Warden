@@ -162,7 +162,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether it can be opened, once Warden has looked at what started it (until then as it was).
     fn settle_in_app(&mut self) -> bool {
+        if !self.process_looked {
+            return false;
+        }
         let in_app = self.app_session.is_some() && !self.nested;
         std::mem::replace(&mut self.in_app, in_app) != in_app
     }
@@ -764,6 +768,7 @@ impl Sessions {
         now: i64,
     ) -> bool {
         // A listed main session older than its window is shown again once a shown run sits under it.
+        let nested = parent.is_some_and(|p| p != id);
         let child_kept = self.get(provider, id).is_some_and(|s| keep(s, now));
         let parent = parent.filter(|p| {
             *p != id && (self.valid_parent(p, now) || child_kept && self.is_listed_main(p))
@@ -776,8 +781,8 @@ impl Sessions {
             return false;
         };
         if s.account_id == "main" {
-            // Not shown under it, but it is not the chat its environment names.
-            s.nested |= parent.is_some();
+            // Not shown under it, but it is not the chat its environment names, whether Warden knows that one or not.
+            s.nested |= nested;
             return s.settle_in_app();
         }
         if let Some(parent) = parent
@@ -1777,8 +1782,21 @@ mod parent_tests {
         };
         start(&mut s, Provider::Claude, "main", "chat");
         start(&mut s, Provider::Claude, "main", "inner");
+        start(&mut s, Provider::Claude, "main", "orphan");
         start(&mut s, Provider::Claude, "a1", "run");
         start(&mut s, Provider::Codex, "main", "codex");
+        // Not before Warden has looked at what started it.
+        assert!(!s.set_app_session(Provider::Claude, "chat", app));
+        assert_eq!(s.app_session("chat", 1), None);
+        for (provider, id) in [
+            (Provider::Claude, "chat"),
+            (Provider::Claude, "inner"),
+            (Provider::Claude, "orphan"),
+            (Provider::Claude, "run"),
+            (Provider::Codex, "codex"),
+        ] {
+            s.set_process(provider, id, None);
+        }
         assert!(s.set_app_session(Provider::Claude, "chat", app));
         assert!(!s.set_app_session(Provider::Claude, "chat", app), "no news");
         assert_eq!(s.app_session("chat", 1), app);
@@ -1789,7 +1807,10 @@ mod parent_tests {
         assert!(s.set_app_session(Provider::Claude, "inner", app));
         assert!(s.set_parent(Provider::Claude, "inner", Some("chat"), 1));
         assert!(!s.set_app_session(Provider::Claude, "inner", app));
-        for id in ["run", "codex", "inner", "unknown"] {
+        // One whose parent Warden does not know, as after it started again.
+        assert!(!s.set_parent(Provider::Claude, "orphan", Some("gone"), 1));
+        assert!(!s.set_app_session(Provider::Claude, "orphan", app));
+        for id in ["run", "codex", "inner", "orphan", "unknown"] {
             assert_eq!(s.app_session(id, 1), None, "{id}");
         }
         // The chat goes on in a terminal.

@@ -485,6 +485,8 @@ export const api = {
    */
   openDevOps: (what: { item: number } | { pullRequest: number } | { tokensOf: string }) =>
     request<State>('POST', '/api/devops/open', what),
+  /** Opens a chat in the Claude app (desktop app only). */
+  openSession: (id: string) => request<State>('POST', '/api/sessions/open', { id }),
   installUpdate: () => request<State>('POST', '/api/update/install'),
   memoryDay: (date: string, signal?: AbortSignal) =>
     request<MemoryDay>('GET', `/api/memory/day?date=${encodeURIComponent(date)}`, undefined, signal),
@@ -522,6 +524,8 @@ export interface Session {
   source: 'hook' | 'list';
   /** The items of the DevOps page it is for, by the number in its name or branch; none before the page's first reading. */
   workItems: number[];
+  /** It is a chat of the Claude app, which Warden can open there (desktop app only). */
+  inApp: boolean;
 }
 
 /** A 5-minute bin that saw a change; bins without one carry on the `last` count before them. */

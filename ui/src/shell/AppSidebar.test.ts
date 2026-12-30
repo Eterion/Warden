@@ -156,6 +156,7 @@ describe('AppSidebar', () => {
           source: 'hook',
           waitingSince: null,
           workItems: [],
+          inApp: false,
         },
       ];
       st.news.unseen = 3;

@@ -67,6 +67,8 @@ pub trait Desktop: Send + Sync {
     fn open_folder(&self, folder: &Path) -> io::Result<()>;
     /// Opens a page in the user's browser: a changelog's (News) or Azure DevOps' (the DevOps page).
     fn open_link(&self, url: &str) -> io::Result<()>;
+    /// Opens a chat in the Claude app, by the app's own id of it.
+    fn open_chat(&self, app_session_id: &str) -> io::Result<()>;
     /// Installs the downloaded update and starts Warden again ("Install and restart"); Warden closes for it.
     fn install_update(&self) -> io::Result<()>;
 }
@@ -2024,6 +2026,13 @@ impl App {
                 self.save_parent_links(&inner);
                 self.touch_sessions(&mut inner);
             }
+            if inner.sessions.set_app_session(
+                provider,
+                &event.session_id,
+                message.event.app_session_id.as_deref(),
+            ) {
+                self.touch_sessions(&mut inner);
+            }
         }
         if !self
             .lock()
@@ -2067,6 +2076,23 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Opens a chat in the Claude app: only one Warden shows, by the id the app gave it.
+    pub fn open_session(&self, id: &str) -> ApiResult<()> {
+        let chat = self
+            .lock()
+            .sessions
+            .app_session(id, now_ms())
+            .map(str::to_owned)
+            .ok_or_else(|| ApiError(404, "The Claude app has no such chat.".into()))?;
+        let Some(desktop) = self.desktop() else {
+            return Err(ApiError::bad("Only the desktop app opens chats."));
+        };
+        desktop.open_chat(&chat).map_err(|e| {
+            (self.log)(&format!("could not open a chat: {}", e.kind()));
+            ApiError(500, "Warden could not open the Claude app.".into())
+        })
     }
 
     /// A session's CLI process exited: its sessions end.

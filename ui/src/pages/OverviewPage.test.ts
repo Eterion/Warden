@@ -419,6 +419,7 @@ describe('OverviewPage', () => {
       source: 'hook',
       waitingSince: null,
       workItems: [],
+      inApp: false,
       ...s,
     };
   }

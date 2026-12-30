@@ -111,6 +111,7 @@ export const API_TYPES: ApiType[] = [
   e(DEVOPS_ITEM, 'EventKind', 'WorkEvent'),
   s(ROUTES_FILE, 'ConnectBody', 'PUT /api/devops'),
   s(ROUTES_FILE, 'OpenDevOpsBody', 'POST /api/devops/open'),
+  s(ROUTES_FILE, 'OpenSessionBody', 'POST /api/sessions/open'),
   s(MEMORY, 'Summary', 'MemoryDay'),
   s(MEMORY, 'SeriesSummary', 'MemoryDay'),
   s(MEMORY, 'Gap', 'MemoryDay'),

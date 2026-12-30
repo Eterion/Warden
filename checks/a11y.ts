@@ -502,7 +502,11 @@ export const PAGES: {
     path: '/?desktop',
     fixture: 'devopsOverview',
     ready: '[data-session-item]',
-    steps: [{ hover: '[data-now-row=d5]' }],
+    steps: [
+      { hover: '[data-now-row=d5]' },
+      { focus: '[data-now-row=d3] [data-open-chat]' },
+      { waitFor: '[role=tooltip]' },
+    ],
     viewport: { width: 800, height: 1500 },
   },
   {

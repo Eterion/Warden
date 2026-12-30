@@ -20,6 +20,7 @@ export const chat = (over: Partial<Session> = {}): Session => ({
   subagents: [],
   source: 'hook',
   workItems: [1],
+  inApp: false,
   ...over,
 });
 

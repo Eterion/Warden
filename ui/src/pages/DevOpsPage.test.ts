@@ -230,6 +230,38 @@ describe('DevOpsPage', () => {
     expect(await none([])).toBe('No chats right now.');
   });
 
+  it('opens a chat in the Claude app from the Chats list and from an item, and says when it could not', async () => {
+    const calls = server(() => view());
+    const answers = globalThis.fetch;
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await answers(path, init);
+      if (path !== '/api/sessions/open') return answer;
+      return new Response(JSON.stringify({ error: 'The Claude app has no such chat.' }), { status: 404 });
+    });
+    start(
+      {},
+      {
+        sessions: [
+          chat({ id: 'c1', workItems: [11], inApp: true }),
+          chat({ id: 'c2', name: 'Weekly report', workItems: [], inApp: true }),
+        ],
+      },
+    );
+    for (const [where, id] of [
+      ['devops/chats', 'c2'],
+      ['devops/11', 'c1'],
+    ] as const) {
+      go(where);
+      const p = await page();
+      expect(p.find('[role=alert]').exists()).toBe(false);
+      await p.get(`[data-now-row="${id}"] [data-open-chat]`).trigger('click');
+      await flushPromises();
+      expect(calls.at(-1)).toEqual({ method: 'POST', path: '/api/sessions/open', body: { id } });
+      expect(p.get('[role=alert]').text()).toBe('The Claude app has no such chat.');
+      p.unmount();
+    }
+  });
+
   it('searches with Ctrl+F, in folded groups too, and closes with Escape', async () => {
     server(() => view());
     start();

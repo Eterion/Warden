@@ -221,6 +221,10 @@ impl Desktop for DesktopSide {
         fallback::open_link(url)
     }
 
+    fn open_chat(&self, app_session_id: &str) -> io::Result<()> {
+        fallback::open_chat(app_session_id)
+    }
+
     fn install_update(&self) -> io::Result<()> {
         let updates = self
             .handle

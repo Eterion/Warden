@@ -7,9 +7,15 @@ use std::time::{Duration, Instant};
 use warden_core::testdir::Dir;
 
 #[test]
-fn the_parent_variable_is_forwarded_and_invalid_values_are_dropped() {
+fn the_parent_and_the_apps_id_are_forwarded_and_invalid_values_are_dropped() {
     use warden_core::pipe::{Listener, Message};
-    for parent in ["parent-123_A", "bad id", "$(unsafe)", ""] {
+    let chat = "local_0a1b2c3d-0000-4000-8000-00000000000f";
+    for (parent, app) in [
+        ("parent-123_A", chat),
+        ("bad id", "local_other"),
+        ("$(unsafe)", "https://example.com/"),
+        ("", ""),
+    ] {
         let data = Dir::new("event-parent");
         let listener = Listener::create(
             data.path(),
@@ -26,11 +32,12 @@ fn the_parent_variable_is_forwarded_and_invalid_values_are_dropped() {
             .args(["event", "--account", "a1", "--data-dir"])
             .arg(data.path())
             .env("WARDEN_PARENT_SESSION", parent)
+            .env("CLAUDE_CODE_HOST_SESSION_ID", app)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .expect("starts");
-        child.stdin.take().expect("stdin").write_all(br#"{"session_id":"child","hook_event_name":"SessionStart","parent_session_id":"forged","prompt":"private"}"#).expect("input");
+        child.stdin.take().expect("stdin").write_all(br#"{"session_id":"child","hook_event_name":"SessionStart","parent_session_id":"forged","app_session_id":"forged","prompt":"private"}"#).expect("input");
         let output = child.wait_with_output().expect("exits");
         assert!(output.status.success());
         assert!(output.stdout.is_empty());
@@ -42,6 +49,10 @@ fn the_parent_variable_is_forwarded_and_invalid_values_are_dropped() {
             } else {
                 None
             }
+        );
+        assert_eq!(
+            message.event.app_session_id.as_deref(),
+            (app == chat).then_some(chat)
         );
     }
 }

@@ -1,6 +1,6 @@
 // Sessions and activity put into shape for the Overview. Pure functions, so they are unit tested.
 
-import type { Bin, Session, SessionState } from './api';
+import type { Bin, Session, SessionState, State } from './api';
 
 const MINUTE = 60_000;
 export const BIN_MS = 5 * MINUTE;
@@ -61,6 +61,10 @@ export interface TreeRow {
   /** Shown only for the sessions under it, as their ancestor: drawn faded and not counted. */
   faded: boolean;
 }
+
+/** Whether a list needs a column for the button that opens a chat in the Claude app: only the desktop app can. */
+export const chatsOpen = (rows: TreeRow[], state: State | null): boolean =>
+  !!state?.desktop && rows.some((r) => r.session.inApp);
 
 /**
  * The sessions as a tree, flattened in display order: each session whose `parentId` names a session in the tree sits

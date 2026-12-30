@@ -102,6 +102,14 @@ describe('personal-paths', () => {
     ]);
   });
 
+  it('allows only the Claude app’s link to a chat of its links', () => {
+    const chat = 'claude://claude.ai/epitaxy/local_00000000-0000-4000-8000-00000000000a';
+    assert.deepEqual(caught(personalPaths, 'crates/x/src/lib.rs', `let l = "${chat}";`), []);
+    for (const link of ['claude://claude.ai/new?q=x', 'claude://code/new', 'https://claude.ai/epitaxy/x']) {
+      assert.equal(caught(personalPaths, 'crates/x/src/lib.rs', `let l = "${link}";`).length, 1, link);
+    }
+  });
+
   it('catches email addresses and internal hosts or URLs', () => {
     assert.ok(
       caught(personalPaths, 'crates/x/src/lib.rs', 'let e = "jane.doe@company.com";').length > 0,

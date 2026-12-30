@@ -15,7 +15,7 @@ import WWidget from '../components/WWidget.vue';
 import { useDevOps } from '../devops';
 import { itemsOf, nowGroups, type NowKey } from '../now';
 import { workPath } from '../route';
-import { isQuiet, sessionTree, stillShown, waitsSince, type TreeRow } from '../sessions';
+import { chatsOpen, isQuiet, sessionTree, stillShown, waitsSince, type TreeRow } from '../sessions';
 import { act, store } from '../store';
 import { listOf } from '../work';
 
@@ -43,12 +43,10 @@ const showQuiet = computed(() => store.state?.settings.showQuietSessions ?? true
 const folded = ref(new Set<NowKey>());
 const error = ref<string | null>(null);
 const isFolded = (k: NowKey) => (k === 'quiet' ? !showQuiet.value : folded.value.has(k));
-/** Whether a line on screen has a stage to say, so the list needs a column for it. */
-const stages = computed(() =>
-  groups.value
-    .filter((g) => !isFolded(g.key))
-    .some((g) => g.rows.some((r) => !r.faded && !isQuiet(r.session) && workOf(r).length === 1)),
-);
+const onScreen = computed(() => groups.value.filter((g) => !isFolded(g.key)).flatMap((g) => g.rows));
+/** Whether a line on screen has a stage to say, so the list needs a column for it; and one for opening a chat. */
+const stages = computed(() => onScreen.value.some((r) => !r.faded && !isQuiet(r.session) && workOf(r).length === 1));
+const opens = computed(() => chatsOpen(onScreen.value, store.state));
 async function fold(k: NowKey, on: boolean): Promise<void> {
   if (k === 'quiet') error.value = await act(() => api.settings({ showQuietSessions: !on }));
   else if (on) folded.value.add(k);
@@ -96,6 +94,8 @@ async function fold(k: NowKey, on: boolean): Promise<void> {
           :row="r"
           :work="workOf(r)"
           :stages="stages"
+          :opens="opens"
+          @refused="error = $event"
         />
       </ListBand>
       <p v-if="!groups.length" class="p-4 text-13 text-tertiary">

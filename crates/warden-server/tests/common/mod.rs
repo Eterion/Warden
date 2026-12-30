@@ -68,6 +68,11 @@ impl Desktop for FakeDesktop {
         self.opened.lock().expect("lock").push(url.to_owned());
         Ok(())
     }
+    fn open_chat(&self, app_session_id: &str) -> std::io::Result<()> {
+        let link = warden_core::policy::chat_link(app_session_id).expect("the app's own id");
+        self.opened.lock().expect("lock").push(link);
+        Ok(())
+    }
     fn install_update(&self) -> std::io::Result<()> {
         Ok(())
     }

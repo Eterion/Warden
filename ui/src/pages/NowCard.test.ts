@@ -60,6 +60,51 @@ afterEach(() => {
 });
 enableAutoUnmount(afterEach);
 
+describe('NowCard with chats of the Claude app', () => {
+  it('opens one from its line, only in the desktop app, and says when it could not', async () => {
+    let status = 200;
+    const calls: [string, unknown][] = [];
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path !== '/api/sessions/open') return new Response(JSON.stringify(view()));
+      calls.push([path, JSON.parse(init!.body as string)]);
+      return new Response(JSON.stringify(status === 200 ? store.state : { error: 'Warden could not open it.' }), {
+        status,
+      });
+    });
+    const chats = [
+      chat({ id: 'a', name: '4110 split the bill', workItems: [4110], inApp: true }),
+      chat({ id: 'b', parentId: 'a', accountId: 'a2', name: 'fix the hours', workItems: [] }),
+    ];
+    start(chats);
+    let c = await card();
+    // The demo in the browser can open none, so nothing stands there.
+    expect(c.find('[data-open-chat]').exists()).toBe(false);
+    expect(row(c, 'a').classes()).not.toContain('now-opens');
+    c.unmount();
+
+    apply({ ...store.state!, desktop: { startWithWindows: false } });
+    c = await card();
+    const button = row(c, 'a').get('[data-open-chat]');
+    expect(button.attributes('aria-label')).toBe('Open chat 4110 split the bill');
+    // The line beside it keeps the same columns without one, and the line itself still opens its item.
+    expect(row(c, 'b').find('[data-open-chat]').exists()).toBe(false);
+    expect(row(c, 'b').classes()).toContain('now-opens');
+    expect(row(c, 'a').get('a[data-session-name]').attributes('href')).toBe('#/devops/4110');
+    await button.trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([['/api/sessions/open', { id: 'a' }]]);
+    expect(c.find('[role=alert]').exists()).toBe(false);
+    status = 500;
+    await button.trigger('click');
+    await flushPromises();
+    expect(c.get('[role=alert]').text()).toBe('Warden could not open it.');
+    status = 200;
+    await button.trigger('click');
+    await flushPromises();
+    expect(c.find('[role=alert]').exists()).toBe(false);
+  });
+});
+
 describe('NowCard with work items', () => {
   it("says a session's item under its own name, with its stage, and the line opens it", async () => {
     server(() => view());

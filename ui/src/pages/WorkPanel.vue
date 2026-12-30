@@ -18,7 +18,7 @@ import WorkHours from '../components/WorkHours.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { dayText } from '../format';
-import { sessionTree } from '../sessions';
+import { chatsOpen, sessionTree } from '../sessions';
 import { act, store } from '../store';
 import {
   eventText,
@@ -315,7 +315,15 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               }}</span>
             </h3>
             <ul class="now-list">
-              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" bare waits />
+              <SessionRow
+                v-for="r in chatRows"
+                :key="`${r.session.provider}:${r.session.id}`"
+                :row="r"
+                bare
+                waits
+                :opens="chatsOpen(chatRows, store.state)"
+                @refused="openError = $event"
+              />
             </ul>
           </section>
 

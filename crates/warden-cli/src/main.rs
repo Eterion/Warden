@@ -338,6 +338,10 @@ fn send_event(account: String, data_dir: &Path) {
             event.parent_session_id = std::env::var("WARDEN_PARENT_SESSION")
                 .ok()
                 .filter(|id| pipe::valid_session_id(id));
+            // The Claude app starts Claude Code with its own id of the chat.
+            event.app_session_id = std::env::var("CLAUDE_CODE_HOST_SESSION_ID")
+                .ok()
+                .filter(|id| pipe::valid_app_session_id(id));
             let _ = pipe::send(&dir, &pipe::Message { account, event });
         }
         let _ = tx.send(());

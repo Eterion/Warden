@@ -81,6 +81,18 @@ pub fn assert_only_reads_devops(method: &str, url: &str, has_body: bool) {
     );
 }
 
+/// Panics unless `link` opens one chat in the Claude app: the only link Warden opens that is no page. The id is the
+/// app's own, `local_` and a UUID, so nothing of anybody else's can be in it.
+pub fn assert_opens_one_chat(link: &str) {
+    let uuid = link.strip_prefix("claude://claude.ai/epitaxy/local_");
+    let parts: Vec<&str> = uuid.unwrap_or_default().split('-').collect();
+    let hex = |p: &&str| p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    assert!(
+        parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(hex),
+        "rule broken: {link} is not a chat's own link"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +103,26 @@ mod tests {
         all.extend(NEWS_HOSTS);
         all.push(USAGE_ENDPOINT_HOST);
         all
+    }
+
+    #[test]
+    fn only_a_chats_own_link_passes() {
+        let link = "claude://claude.ai/epitaxy/local_0a1b2c3d-0000-4000-8000-00000000000f";
+        assert_opens_one_chat(link);
+        for bad in [
+            &link[..link.len() - 1],
+            &format!("{link}?q=x"),
+            &format!("{link}/.."),
+            &link.replace("epitaxy", "new"),
+            &link.replace("local_", ""),
+            &link.replace("claude://", "https://"),
+            &link.replace("0a1b", "%41b"),
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| assert_opens_one_chat(bad)).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ import WTextField from '../components/WTextField.vue';
 import { useDevOps, useOpenItem } from '../devops';
 import { resetTime } from '../format';
 import { go, openSettings, route, WORK_TABS, workPath, type WorkTab } from '../route';
-import { sessionTree, stillShown } from '../sessions';
+import { chatsOpen, sessionTree, stillShown } from '../sessions';
 import { accountLabel, store } from '../store';
 import {
   groupsOf,
@@ -72,6 +72,8 @@ const chatRows = computed(() =>
     ),
   ),
 );
+/** Why a chat could not be opened. */
+const refused = ref<string | null>(null);
 const count = (t: WorkTab): number =>
   t === 'chats' ? sessionTree(apart.value).filter((r) => r.depth === 0).length : lists.value[t].length;
 
@@ -90,6 +92,7 @@ async function search(on: boolean): Promise<void> {
   page.value?.querySelector<HTMLElement>(on ? 'input[type=search]' : '[data-find]')?.focus();
 }
 watch(tab, () => {
+  refused.value = null;
   searching.value = false;
   query.value = '';
 });
@@ -331,8 +334,18 @@ const olderText = computed(() => {
             {{ none }}
           </p>
           <template v-else-if="tab === 'chats'">
+            <p v-if="refused" role="alert" class="border-b border-divider px-4 py-2.5 text-13 font-medium text-attn">
+              {{ refused }}
+            </p>
             <ul class="now-list divide-y divide-divider">
-              <SessionRow v-for="r in chatRows" :key="`${r.session.provider}:${r.session.id}`" :row="r" waits />
+              <SessionRow
+                v-for="r in chatRows"
+                :key="`${r.session.provider}:${r.session.id}`"
+                :row="r"
+                waits
+                :opens="chatsOpen(chatRows, store.state)"
+                @refused="refused = $event"
+              />
             </ul>
             <p class="border-t border-divider px-4 py-3 text-12 text-tertiary">
               A chat shows with its work item when its name, branch or folder has the item’s number, or the chat that

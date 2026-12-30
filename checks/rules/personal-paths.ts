@@ -39,6 +39,7 @@ export const ALLOWED_LINKS = [
   'https://www.conventionalcommits.org/', // the commit message rules (AGENTS.md)
   'https://api.openai.com/auth', // claim names inside Codex's login token, never called
   'https://api.openai.com/profile',
+  'claude://claude.ai/epitaxy/', // the Claude app's link to one of its chats, opened on "Open chat"
   'http://www.w3.org/2000/svg', // the SVG namespace, which every SVG file names (never fetched)
 ];
 

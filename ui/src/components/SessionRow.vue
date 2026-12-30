@@ -2,10 +2,11 @@
 // A session on one line: its name and project, what it does, on which account and for how long. In a narrow list what it
 // does goes under the name and the account is its mark alone. One started by another stands under it, on thin lines. The
 // work item it is for, when the caller gives one, stands under its name, and the whole line then opens it; of several
-// each is a link of its own. The list around it is the caller's, in a `now-list`.
-import { MessageSquare } from '@lucide/vue';
+// each is a link of its own. A chat of the Claude app has a button at the end that opens it there. The list around it is
+// the caller's, in a `now-list`.
+import { ExternalLink, MessageSquare } from '@lucide/vue';
 import { computed, nextTick, useTemplateRef, watch } from 'vue';
-import type { WorkItem } from '../api';
+import { api, type WorkItem } from '../api';
 import {
   isQuiet,
   runningFor,
@@ -16,7 +17,7 @@ import {
   waitingFor,
   type TreeRow,
 } from '../sessions';
-import { accountLabel, store } from '../store';
+import { accountLabel, act, store } from '../store';
 import { itemLine } from '../work';
 import AccountIcon from './AccountIcon.vue';
 import KindMark from './KindMark.vue';
@@ -24,11 +25,13 @@ import SessionTreeLines from './SessionTreeLines.vue';
 import StagePill from './StagePill.vue';
 import StateIcon from './StateIcon.vue';
 import SubagentsBadge from './SubagentsBadge.vue';
+import WIconButton from './WIconButton.vue';
 import WTooltip from './WTooltip.vue';
 
 /**
  * `bare`: without the inset of a card's rows. `waits`: while it waits for the user, for how long it has, in place of how
  * long it runs. `work`: the work items it is for, with where each opens. `stages`: the list has a column for their stage.
+ * `opens`: it has one for the button that opens a chat (`chatsOpen`); `refused` says why one could not be opened.
  */
 const props = defineProps<{
   row: TreeRow;
@@ -36,7 +39,9 @@ const props = defineProps<{
   waits?: boolean;
   work?: { item: WorkItem; href: string }[];
   stages?: boolean;
+  opens?: boolean;
 }>();
+const emit = defineEmits<{ refused: [why: string | null] }>();
 const s = computed(() => props.row.session);
 const waited = computed(() => (props.waits ? waitingFor(s.value, store.now) : null));
 
@@ -80,6 +85,10 @@ const whole = computed(() =>
     .filter(Boolean)
     .join('\n'),
 );
+
+async function open(): Promise<void> {
+  emit('refused', await act(() => api.openSession(s.value.id)));
+}
 </script>
 
 <template>
@@ -88,8 +97,11 @@ const whole = computed(() =>
     :class="[
       'group relative grid items-center gap-x-4 text-13',
       props.stages ? 'grid-cols-now-stages' : 'grid-cols-now',
+      props.opens && 'now-opens',
       work.length ? 'now-two-lines' : 'min-h-11',
-      only && 'hov:bg-row-hover press:bg-row-press',
+      // Not under the button's own pointer: it opens something else than the line does.
+      only &&
+        '[&:not(:has([data-open-chat]:hover))]:hov:bg-row-hover [&:not(:has([data-open-chat]:hover))]:press:bg-row-press',
       !props.bare && 'px-4',
       dim && 'icons-faded',
     ]"
@@ -202,5 +214,16 @@ const whole = computed(() =>
       data-how-long
       >{{ waited ?? runningFor(s, store.now) }}</span
     >
+
+    <span v-if="props.opens && s.inApp" class="now-open relative flex">
+      <WIconButton
+        size="row"
+        :icon="ExternalLink"
+        :label="`Open chat ${sessionName(s)}`"
+        tip="Open chat"
+        data-open-chat
+        @click="open"
+      />
+    </span>
   </li>
 </template>

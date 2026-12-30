@@ -315,6 +315,8 @@ function session(s: Partial<Session> & Pick<Session, 'id' | 'accountId' | 'state
     source: 'hook',
     waitingSince: null,
     workItems: [],
+    // Main's own Claude chats are the app's; the ones on the other accounts were started from them.
+    inApp: s.accountId === 'main' && s.provider !== 'codex' && s.source !== 'list',
     ...s,
   };
 }

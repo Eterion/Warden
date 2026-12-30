@@ -32,6 +32,13 @@ pub fn https_host(url: &str) -> Option<&str> {
     (!host.is_empty() && host.bytes().all(name) && rest.bytes().all(plain)).then_some(host)
 }
 
+/// The link that opens one chat in the Claude app: the only one Warden opens that is no page. It is the app's own, not
+/// in its documentation. `None` for anything but the app's own id of a chat.
+pub fn chat_link(app_session_id: &str) -> Option<String> {
+    crate::pipe::valid_app_session_id(app_session_id)
+        .then(|| format!("claude://claude.ai/epitaxy/{app_session_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

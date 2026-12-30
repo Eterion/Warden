@@ -1292,6 +1292,7 @@ fn prompts_and_tool_inputs_never_kept() {
         let mut kept = warden_core::pipe::HookEvent::from_hook_input(e.to_string().as_bytes())
             .expect("an event");
         kept.parent_session_id = Some("main-session".into());
+        kept.app_session_id = Some(APP_CHAT.into());
         let message = warden_core::pipe::Message {
             account: id.clone(),
             event: kept,
@@ -1305,6 +1306,11 @@ fn prompts_and_tool_inputs_never_kept() {
                 .as_deref(),
             Some("main-session")
         );
+        // The app's id is one of the fields; what else could stand in for it is dropped.
+        assert!(sent.contains(APP_CHAT));
+        let forged = sent.replace(APP_CHAT, &prompt);
+        let forged = warden_core::pipe::Message::read(forged.as_bytes()).expect("dropped");
+        assert_eq!(forged.event.app_session_id, None);
         answers.push(sent);
         assert!(warden_core::pipe::send(f.data.path(), &message).is_ok());
     }
@@ -1332,6 +1338,99 @@ fn prompts_and_tool_inputs_never_kept() {
             assert_not_kept(file, &saved, canary);
         }
     }
+}
+
+/// The app's own id of a chat.
+const APP_CHAT: &str = "local_0a1b2c3d-0000-4000-8000-00000000000f";
+
+/// Beside pages Warden opens one kind of link: a chat's own in the Claude app, only for a chat it shows, by the id the
+/// app gave it. That id stays in memory.
+#[test]
+fn only_a_shown_chats_own_link_is_opened_in_the_claude_app() {
+    let f = Fixture::new();
+    f.main_sign_in(
+        "main@example.com",
+        "own-access",
+        "own-refresh",
+        9_999_999_999_999,
+    );
+    let work = f.claude_folder(".claude-work", "work@example.com", "work-token");
+    let desktop = std::sync::Arc::new(common::FakeDesktop::default());
+    let server = f.start_with(Some(desktop.clone()));
+    let addr = server.addr;
+    let body = serde_json::json!({ "provider": "claude", "folder": work, "label": "Work" });
+    assert_eq!(
+        call(addr, "POST", "/api/accounts", Some(&body.to_string())).status,
+        200
+    );
+    let state = || call(addr, "GET", "/api/state", None);
+    let account = state().json()["accounts"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let hear = |account: &str, id: &str, app: Option<&str>| {
+        let event = warden_core::pipe::HookEvent {
+            session_id: Some(id.into()),
+            hook_event_name: Some("UserPromptSubmit".into()),
+            app_session_id: app.map(str::to_owned),
+            ..Default::default()
+        };
+        let account = account.to_owned();
+        let message = warden_core::pipe::Message { account, event };
+        warden_core::pipe::send(f.data.path(), &message).expect("sent");
+    };
+    let open = |id: &str| {
+        let body = serde_json::json!({ "id": id }).to_string();
+        call(addr, "POST", "/api/sessions/open", Some(&body))
+    };
+    hear("main", "chat", Some(APP_CHAT));
+    hear("main", "terminal", None);
+    hear(&account, "delegated", Some(APP_CHAT));
+    for (id, status) in [
+        ("chat", 200),
+        ("terminal", 404),
+        ("delegated", 404),
+        (APP_CHAT, 404),
+    ] {
+        assert_eq!(open(id).status, status, "{id}");
+        let sessions = state().json()["sessions"].clone();
+        let shown = sessions.as_array().expect("sessions").iter();
+        let in_app = shown.filter(|s| s["id"] == id).any(|s| s["inApp"] == true);
+        assert_eq!(in_app, status == 200, "{id}");
+    }
+    // It goes on in a terminal: no chat of the app any more.
+    hear("main", "chat", None);
+    assert_eq!(open("chat").status, 404);
+    hear("main", "chat", Some(APP_CHAT));
+    let shown = state().body;
+    server.stop();
+
+    let opened = desktop.opened.lock().expect("lock").clone();
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    hosts::assert_opens_one_chat(&opened[0]);
+    assert!(opened[0].ends_with(APP_CHAT));
+    assert_not_kept("the state", &shown, APP_CHAT);
+    for (path, bytes) in common::folder_bytes(f.data.path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        assert_not_kept(&path.to_string_lossy(), &text, APP_CHAT);
+    }
+
+    // Without the desktop app there is nothing to open it with.
+    let f = Fixture::new();
+    let server = f.start();
+    let event = warden_core::pipe::HookEvent {
+        session_id: Some("chat".into()),
+        hook_event_name: Some("UserPromptSubmit".into()),
+        app_session_id: Some(APP_CHAT.into()),
+        ..Default::default()
+    };
+    let account = "main".to_owned();
+    let message = warden_core::pipe::Message { account, event };
+    warden_core::pipe::send(f.data.path(), &message).expect("sent");
+    let body = Some(r#"{"id": "chat"}"#);
+    let reply = call(server.addr, "POST", "/api/sessions/open", body);
+    assert_eq!(reply.status, 400, "{}", reply.body);
+    server.stop();
 }
 
 /// The daily pick of News is given the changelogs' entries, versions and the skills' names and lines: nothing about a

@@ -42,6 +42,13 @@ pub struct HookEvent {
         deserialize_with = "parent_id"
     )]
     pub parent_session_id: Option<String>,
+    /// The Claude app's own id of the chat the session is ([`valid_app_session_id`]), to open it there.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "app_id"
+    )]
+    pub app_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_event_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,13 +78,32 @@ pub fn valid_session_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn parent_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+/// The Claude app's own id of a chat: `local_` and a UUID, nothing else. Only one of this form gets into a link.
+pub fn valid_app_session_id(id: &str) -> bool {
+    id.strip_prefix("local_").is_some_and(|uuid| {
+        uuid.len() == 36
+            && uuid.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+            })
+    })
+}
+
+/// An id of the form `valid` wants; anything else is dropped.
+fn only<'de, D: serde::Deserializer<'de>>(
+    d: D,
+    valid: fn(&str) -> bool,
+) -> Result<Option<String>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(d)?;
-    Ok(value.and_then(|v| {
-        v.as_str()
-            .filter(|s| valid_session_id(s))
-            .map(str::to_owned)
-    }))
+    Ok(value.and_then(|v| v.as_str().filter(|s| valid(s)).map(str::to_owned)))
+}
+
+fn parent_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    only(d, valid_session_id)
+}
+
+fn app_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    only(d, valid_app_session_id)
 }
 
 /// The same fields read from a hook's raw input, where every other field (the prompt, the tool input and output,
@@ -115,6 +141,7 @@ impl HookEvent {
         Some(HookEvent {
             // This field comes only from warden event's environment, never from the CLI's raw input.
             parent_session_id: None,
+            app_session_id: None,
             hook_event_name: text(raw.hook_event_name, MAX_NAME),
             session_id: text(raw.session_id, MAX_NAME),
             cwd: text(raw.cwd, MAX_PATH),
@@ -477,6 +504,35 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn only_the_apps_own_id_of_a_chat_is_accepted_and_raw_input_cannot_supply_it() {
+        let id = "local_0a1b2c3d-0000-4000-8000-00000000000f";
+        let read = |id: &str| {
+            let wire = serde_json::json!({"account":"main","event":{"app_session_id":id}});
+            let message = Message::read(wire.to_string().as_bytes()).expect("message");
+            message.event.app_session_id
+        };
+        assert_eq!(read(id).as_deref(), Some(id));
+        for bad in [
+            "",
+            "local_",
+            &id[6..],
+            &id[..id.len() - 1],
+            &format!("{id}0"),
+            &format!("{id}?q=x"),
+            &id.replace("0a", "0A"),
+            &id.replace("0a", "zz"),
+            &id.replacen('-', "0", 1),
+            &id.replace("0a", "/."),
+            "local_é1b2c3d-0000-4000-8000-0000000000f",
+        ] {
+            assert_eq!(read(bad), None, "{bad}");
+        }
+        let input = serde_json::json!({"app_session_id":id}).to_string();
+        let event = HookEvent::from_hook_input(input.as_bytes()).expect("input");
+        assert_eq!(event.app_session_id, None);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The fallbacks: the one place that starts outside programs (`claude`, `codex`, and for the desktop app Explorer
-//! for "Open log folder" and Windows' own `rundll32` to open a changelog in the user's browser), and the CLIs' own
+//! for "Open log folder" and Windows' own `rundll32` to open a changelog in the user's browser or a chat in the Claude app), and the CLIs' own
 //! session lists for accounts no status hook reports.
 //!
 //! Each CLI call starts a whole process, so it is a rare fallback, never called on a timer, but for one: the run that
@@ -84,16 +84,28 @@ pub fn open_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Opens a page Warden built the address of (a changelog entry, a work item) in the user's own browser, without waiting for it: only an
-/// `https://` address on one of the hosts Warden may call. Passed as one argument, never through a shell.
+/// `https://` address on one of the hosts Warden may call.
 pub fn open_link(url: &str) -> io::Result<()> {
     use crate::policy::{ALLOWED_OUTBOUND_HOSTS, https_host};
     if !https_host(url).is_some_and(|h| ALLOWED_OUTBOUND_HOSTS.contains(&h)) {
         return Err(io::Error::other("not an address Warden opens"));
     }
+    open_with_windows(url)
+}
+
+/// Opens a chat in the Claude app, by the app's own id of it, without waiting for it ([`crate::policy::chat_link`]).
+pub fn open_chat(app_session_id: &str) -> io::Result<()> {
+    let link = crate::policy::chat_link(app_session_id)
+        .ok_or_else(|| io::Error::other("not a chat of the Claude app"))?;
+    open_with_windows(&link)
+}
+
+/// Hands a link that was checked to Windows, as one argument, never through a shell.
+fn open_with_windows(link: &str) -> io::Result<()> {
     let root = std::env::var_os("SystemRoot")
         .ok_or_else(|| io::Error::other("Windows' own folder is not known"))?;
     Command::new(PathBuf::from(root).join("System32").join("rundll32.exe"))
-        .args(["url.dll,FileProtocolHandler", url])
+        .args(["url.dll,FileProtocolHandler", link])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -710,6 +722,14 @@ mod tests {
             "",
         ] {
             assert!(open_link(bad).is_err(), "{bad}");
+            assert!(open_chat(bad).is_err(), "{bad}");
+        }
+        // A chat's link is no page, and only the app's own id makes one.
+        let id = "local_00000000-0000-4000-8000-00000000000a";
+        let link = crate::policy::chat_link(id).expect("a link");
+        assert!(open_link(&link).is_err());
+        for bad in [link.as_str(), &id[6..], &format!("{id}?q=x")] {
+            assert!(open_chat(bad).is_err(), "{bad}");
         }
     }
 

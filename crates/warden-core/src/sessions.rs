@@ -139,6 +139,14 @@ pub struct Session {
     pub source: Source,
     /// The Azure DevOps items it is for ([`link_items`]).
     pub work_items: Vec<u32>,
+    /// It is a chat of the Claude app, which Warden can open there.
+    pub in_app: bool,
+    /// The app's own id of that chat: kept in memory only, never shown.
+    #[serde(skip)]
+    app_session: Option<String>,
+    /// Another main session started it (`claude -p` in its shell), so the app's id it came with is that one's.
+    #[serde(skip)]
+    nested: bool,
     /// The tool in use, for the "doing now" text only; never shown on its own.
     #[serde(skip)]
     tool: Option<String>,
@@ -151,6 +159,13 @@ pub struct Session {
     /// Whether Warden looked for the session's CLI process since the session (re)started.
     #[serde(skip)]
     process_looked: bool,
+}
+
+impl Session {
+    fn settle_in_app(&mut self) -> bool {
+        let in_app = self.app_session.is_some() && !self.nested;
+        std::mem::replace(&mut self.in_app, in_app) != in_app
+    }
 }
 
 /// What a hook event says, with everything else left out.
@@ -761,7 +776,9 @@ impl Sessions {
             return false;
         };
         if s.account_id == "main" {
-            return false;
+            // Not shown under it, but it is not the chat its environment names.
+            s.nested |= parent.is_some();
+            return s.settle_in_app();
         }
         if let Some(parent) = parent
             && s.parent_id.as_deref() != Some(parent)
@@ -771,6 +788,29 @@ impl Sessions {
             return true;
         }
         false
+    }
+
+    /// Takes the Claude app's own id of a session's chat from its last event: `None` once it goes on in a terminal. Only
+    /// main's Claude sessions are chats of the app; any other has the id from the chat that started it. Returns whether
+    /// anything shown changed.
+    pub fn set_app_session(&mut self, provider: Provider, id: &str, app: Option<&str>) -> bool {
+        self.list
+            .iter_mut()
+            .find(|s| s.provider == provider && s.id == id)
+            .is_some_and(|s| {
+                s.app_session = app
+                    .filter(|_| provider == Provider::Claude && s.account_id == "main")
+                    .map(str::to_owned);
+                s.settle_in_app()
+            })
+    }
+
+    /// The app's own id of a shown chat that Warden can open.
+    pub fn app_session(&self, id: &str, now: i64) -> Option<&str> {
+        self.shown(now)
+            .find(|s| s.in_app && s.id == id)?
+            .app_session
+            .as_deref()
     }
 
     /// Live main sessions with a known process, for the process-chain fallback (never finished parents).
@@ -883,6 +923,9 @@ impl Sessions {
                     subagents: Vec::new(),
                     source: Source::Hook,
                     work_items: Vec::new(),
+                    in_app: false,
+                    app_session: None,
+                    nested: false,
                     tool: None,
                     settled_at: None,
                     process: None,
@@ -921,6 +964,7 @@ impl Sessions {
                 // It may run in another process now (resumed): looked for again, so the process it runs in now is
                 // the one watched, and an earlier process's exit no longer ends it.
                 s.process_looked = false;
+                s.nested = false;
                 s.process = None;
                 if s.state == SessionState::Done {
                     s.state = SessionState::Idle;
@@ -1093,6 +1137,9 @@ impl Sessions {
                 subagents: Vec::new(),
                 source: Source::List,
                 work_items: Vec::new(),
+                in_app: false,
+                app_session: None,
+                nested: false,
                 tool: None,
                 settled_at: None,
                 process: None,
@@ -1713,6 +1760,41 @@ mod parent_tests {
         links.remember(Provider::Codex, "run-200", "other", 11);
         assert_eq!(links.links.len(), MAX_PARENT_LINKS);
         assert_eq!(links.get(Provider::Codex, "run-200", 11), Some("other"));
+    }
+
+    #[test]
+    fn only_a_chat_of_the_app_itself_can_be_opened_there() {
+        let app = Some("local_0a1b2c3d-0000-4000-8000-00000000000f");
+        let mut s = Sessions::default();
+        let start = |s: &mut Sessions, provider, account: &str, id: &str| {
+            s.apply(
+                provider,
+                account,
+                Place::default,
+                &event(id, EventKind::Start),
+                0,
+            );
+        };
+        start(&mut s, Provider::Claude, "main", "chat");
+        start(&mut s, Provider::Claude, "main", "inner");
+        start(&mut s, Provider::Claude, "a1", "run");
+        start(&mut s, Provider::Codex, "main", "codex");
+        assert!(s.set_app_session(Provider::Claude, "chat", app));
+        assert!(!s.set_app_session(Provider::Claude, "chat", app), "no news");
+        assert_eq!(s.app_session("chat", 1), app);
+        // A delegated run, and Codex, have the id from the chat that started them.
+        assert!(!s.set_app_session(Provider::Claude, "run", app));
+        assert!(!s.set_app_session(Provider::Codex, "codex", app));
+        // So has `claude -p` on main's own account, run in the chat's shell, whichever is heard first.
+        assert!(s.set_app_session(Provider::Claude, "inner", app));
+        assert!(s.set_parent(Provider::Claude, "inner", Some("chat"), 1));
+        assert!(!s.set_app_session(Provider::Claude, "inner", app));
+        for id in ["run", "codex", "inner", "unknown"] {
+            assert_eq!(s.app_session(id, 1), None, "{id}");
+        }
+        // The chat goes on in a terminal.
+        assert!(s.set_app_session(Provider::Claude, "chat", None));
+        assert_eq!(s.app_session("chat", 1), None);
     }
 
     #[test]

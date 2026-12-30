@@ -21,6 +21,7 @@ const session = (id: string, over: Partial<Session> = {}): Session => ({
   source: 'hook',
   waitingSince: null,
   workItems: [],
+  inApp: false,
   ...over,
 });
 const shape = (sessions: Session[]) =>

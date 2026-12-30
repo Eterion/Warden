@@ -139,6 +139,12 @@ struct OpenDevOpsBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct OpenSessionBody {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetupBody {
     accounts: Vec<AddBody>,
     #[serde(default)]
@@ -293,6 +299,10 @@ pub fn answer(app: &App, ui_dir: Option<&Path>, method: &str, url: &str, body: &
                         ));
                     }
                 }
+            }
+            ("POST", ["sessions", "open"]) => {
+                let b: OpenSessionBody = self::body(body)?;
+                app.open_session(&b.id)?;
             }
             ("POST", ["logs", "open"]) => app.open_log_folder()?,
             ("POST", ["update", "install"]) => app.install_update()?,

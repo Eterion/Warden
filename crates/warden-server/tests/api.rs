@@ -877,6 +877,14 @@ impl warden_server::app::Desktop for FakeDesktop {
         Ok(())
     }
 
+    fn open_chat(&self, app_session_id: &str) -> std::io::Result<()> {
+        self.links
+            .lock()
+            .expect("lock")
+            .push(app_session_id.to_owned());
+        Ok(())
+    }
+
     fn install_update(&self) -> std::io::Result<()> {
         self.installs
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

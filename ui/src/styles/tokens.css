@@ -385,24 +385,47 @@ body {
 @utility now-list {
   container: now-list / inline-size;
 }
+@utility now-opens {
+  /* The list has a last column for the button that opens a chat. In the narrowest (an item's chats) it stands on the
+     second line, at the end of what the chat does, and leaves the name its width. */
+  @container now-list (min-width: 400px) {
+    --now-open: 28px;
+  }
+  @container now-list (max-width: 399.9px) {
+    --now-open-under: 28px;
+  }
+}
+@utility now-open {
+  @container now-list (max-width: 759.9px) {
+    align-self: flex-start;
+    padding-top: 4px;
+  }
+  @container now-list (max-width: 399.9px) {
+    grid-column: -2 / -1;
+    grid-row: 2;
+    justify-self: end;
+    margin: -2px -6px 0 0;
+    padding-top: 0;
+  }
+}
 @utility grid-cols-now {
   /* What it is, what it does, on which account, for how long. In a narrow card, what it does goes under the name. */
-  grid-template-columns: minmax(0, 1fr) 20px 52px;
+  grid-template-columns: minmax(0, 1fr) 20px 52px var(--now-open,);
   @container now-list (min-width: 760px) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px 56px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px 56px var(--now-open,);
   }
   @container now-list (min-width: 960px) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 128px 56px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 128px 56px var(--now-open,);
   }
 }
 @utility grid-cols-now-stages {
   /* The same with how far its work item is, after what it does. */
-  grid-template-columns: minmax(0, 1fr) 72px 20px 52px;
+  grid-template-columns: minmax(0, 1fr) 72px 20px 52px var(--now-open,);
   @container now-list (min-width: 760px) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 72px 112px 56px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 72px 112px 56px var(--now-open,);
   }
   @container now-list (min-width: 960px) {
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 72px 128px 56px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 72px 128px 56px var(--now-open,);
   }
 }
 @utility now-two-lines {
@@ -416,7 +439,7 @@ body {
   @container now-list (max-width: 759.9px) {
     grid-column: 1 / -1;
     grid-row: 2;
-    padding: 2px 0 8px 26px;
+    padding: 2px var(--now-open-under, 0) 8px 26px;
   }
 }
 @utility now-tree {

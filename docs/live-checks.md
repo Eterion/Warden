@@ -74,6 +74,14 @@ cargo run -p warden-desktop -- --data-dir $env:TEMP\warden-live --no-hooks
 - **Expect:** "the window loaded its page" once for each opening, each followed once by its styles and its first API answer.
 - **Restore:** nothing.
 
+## 11. Open chat
+
+The app's link to a chat is not in its documentation, so only the app itself can show that it still works.
+
+- **Do:** with the installed Warden, send a message in two chats of the Claude app, stay on the second, and press "Open chat" on the first one's line on the Overview.
+- **Expect:** the Claude app comes to the front on the first chat, with no new or copied chat in its list.
+- **Restore:** nothing.
+
 ## Hook checks, on a test home
 
 The routing hook, Codex's hooks, the status hook, the sessions tree, a switch on and off, Repair and `warden unhook` run on a test home instead of your real one:

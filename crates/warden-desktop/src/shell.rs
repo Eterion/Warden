@@ -247,6 +247,13 @@ impl DesktopSide {
     }
 }
 
+/// Tells the updater that the window got the focus: it looks then, unless it just did.
+fn note_focus(handle: &AppHandle) {
+    if let Some(updates) = handle.try_state::<ReleaseUpdates>() {
+        updates.focused();
+    }
+}
+
 /// Tells the updater whether the window is in sight (open and not minimized): it looks more often then.
 fn note_in_sight(handle: &AppHandle, window: &WebviewWindow) {
     if let Some(updates) = handle.try_state::<ReleaseUpdates>() {
@@ -386,11 +393,7 @@ pub fn open_window(handle: &AppHandle) {
                 note_in_sight(&h, &w);
             }
         }
-        WindowEvent::Focused(true) => {
-            if let Some(updates) = h.try_state::<ReleaseUpdates>() {
-                updates.focused();
-            }
-        }
+        WindowEvent::Focused(true) => note_focus(&h),
         // On a screen with another scale, the taskbar button's icon at that scale.
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             if let Some(w) = h.get_webview_window(WINDOW) {
@@ -405,6 +408,10 @@ pub fn open_window(handle: &AppHandle) {
         }
         _ => {}
     });
+    // It took the focus as it opened, before anything listened: opened again from the tray, that counts too.
+    if !core.behind {
+        note_focus(handle);
+    }
 }
 
 /// The app icon's ICO layers the taskbar button can use, smallest first, each a square of RGBA pixels decoded from

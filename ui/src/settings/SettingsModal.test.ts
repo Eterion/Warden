@@ -85,6 +85,9 @@ describe('SettingsModal', () => {
     for (const label of ['Theme', 'Accent colour', 'Page transitions']) {
       expect((await findResult(label))?.children[1]?.textContent?.trim()).toBe('Appearance');
     }
+    expect(await findResult('Updates')).toBeUndefined();
+    store.state!.updateCheck = { checking: false, checkedAt: null, problem: null };
+    expect((await findResult('Updates'))?.children[1]?.textContent?.trim()).toBe('App');
     expect((await findResult('Azure DevOps'))?.children[1]?.textContent?.trim()).toBe('DevOps');
     expect((await findResult('Add account'))?.children[1]?.textContent?.trim()).toBe('Accounts');
     (await findResult('Theme'))!.click();

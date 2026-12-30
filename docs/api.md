@@ -456,7 +456,7 @@ interface Update {
 /** Warden looks as it starts, every 5 minutes while its window is in sight (open and not minimized), every 30 while it is
  * not, when the window gets the focus (not within a minute of the last look), and when asked. `checkedAt` is when a look
  * last got its answer. `problem` is the last look's: `look` when it failed (Warden tries again by itself), `download` when
- * what it found could not be downloaded (tried again when asked, or once another version is out). */
+ * what it found could not be downloaded (tried again when asked, when Warden starts again, or once another version is out). */
 interface UpdateCheck {
   checking: boolean;
   checkedAt: number | null;

@@ -91,6 +91,32 @@ describe('AppSection', () => {
     expect(action(page).element).toBe(button);
   });
 
+  it.each([
+    [{ version: '0.2.0', downloaded: 100, ready: true }, null, 'Warden 0.2.0 is ready.'],
+    [null, 'download', 'A newer version could not be downloaded'],
+  ] as const)('announces the download a check started, and how it ended', async (update, problem, said) => {
+    const { page } = setup({ desktop: { startWithWindows: false }, updateCheck: CHECKED }, () => ({
+      ...store.state!,
+      updateCheck: { ...CHECKED, checking: true },
+    }));
+    const status = () => page.get('[data-update-status]').text();
+    await action(page).trigger('click');
+    await flushPromises();
+    store.state = {
+      ...store.state!,
+      update: { version: '0.2.0', downloaded: null, ready: false },
+      updateCheck: CHECKED,
+    };
+    await flushPromises();
+    expect(status()).toBe('Downloading Warden 0.2.0.');
+    store.state = { ...store.state!, update: { version: '0.2.0', downloaded: 45, ready: false } };
+    await flushPromises();
+    expect(status()).toBe('Downloading Warden 0.2.0.');
+    store.state = { ...store.state!, update, updateCheck: { ...CHECKED, problem } };
+    await flushPromises();
+    expect(status()).toContain(said);
+  });
+
   it('shows the download, then installs from the same button after asking', async () => {
     const { page, calls } = setup({
       desktop: { startWithWindows: false },

@@ -56,14 +56,20 @@ async function run(f: () => ReturnType<typeof api.settings>): Promise<void> {
 const check = computed(() => store.state?.updateCheck ?? null);
 const update = computed(() => store.state?.update ?? null);
 const install = ref<InstanceType<typeof UpdateInstall> | null>(null);
-const busy = computed(() => !update.value?.ready && (!!update.value || !!check.value?.checking));
+const phase = computed(() => {
+  if (update.value) return update.value.ready ? 'ready' : 'downloading';
+  return check.value?.checking ? 'checking' : 'idle';
+});
+const busy = computed(() => phase.value === 'checking' || phase.value === 'downloading');
 const updateLine = computed(() =>
   check.value ? updateText(store.state?.version ?? '', update.value, check.value, store.now) : '',
 );
-const updateAction = computed(() => {
-  if (update.value) return update.value.ready ? 'Install and restart' : 'Downloading…';
-  return check.value?.checking ? 'Checking…' : 'Check for updates';
-});
+const ACTIONS = {
+  idle: 'Check for updates',
+  checking: 'Checking…',
+  downloading: 'Downloading…',
+  ready: 'Install and restart',
+};
 const announced = ref('');
 let asked = false;
 async function updateNow(): Promise<void> {
@@ -78,13 +84,14 @@ async function updateNow(): Promise<void> {
   if (error.value) asked = false;
   else await announce();
 }
+/** What the look found, then how its download ended; not each step of the way. */
 async function announce(): Promise<void> {
-  if (!asked || check.value?.checking) return;
-  asked = false;
+  if (!asked || phase.value === 'checking') return;
+  if (phase.value !== 'downloading') asked = false;
   await nextTick();
   announced.value = updateLine.value;
 }
-watch(() => check.value?.checking, announce);
+watch(phase, announce);
 
 async function runSetupAgain(): Promise<void> {
   error.value = await act(api.restartSetup);
@@ -153,7 +160,7 @@ async function runSetupAgain(): Promise<void> {
           :busy="busy"
           data-update-action
           @click="updateNow"
-          >{{ updateAction }}</WButton
+          >{{ ACTIONS[phase] }}</WButton
         >
         <span role="status" class="sr-only" data-update-status>{{ announced }}</span>
         <UpdateInstall v-if="update" ref="install" :version="update.version" stacked />

@@ -60,6 +60,8 @@ const INDEX: {
   keys: string;
   add?: boolean;
   desktop?: boolean;
+  /** Only where Warden updates itself. */
+  updates?: boolean;
 }[] = [
   {
     s: 'accounts',
@@ -144,6 +146,13 @@ const INDEX: {
   },
   {
     s: 'app',
+    label: 'Updates',
+    help: 'Look for a newer Warden now, or install the one that is ready.',
+    keys: 'update upgrade version release check install restart',
+    updates: true,
+  },
+  {
+    s: 'app',
     label: "Warden's data",
     help: 'Where Warden keeps its data; run setup again.',
     keys: 'first run setup account folders',
@@ -172,7 +181,11 @@ const INDEX: {
 const results = computed(() => {
   const q = query.value.trim().toLowerCase();
   const inApp = store.state?.desktop != null;
-  return INDEX.filter((i) => (inApp || !i.desktop) && `${i.label} ${i.help} ${i.keys}`.toLowerCase().includes(q));
+  const updates = store.state?.updateCheck != null;
+  return INDEX.filter(
+    (i) =>
+      (inApp || !i.desktop) && (updates || !i.updates) && `${i.label} ${i.help} ${i.keys}`.toLowerCase().includes(q),
+  );
 });
 
 const current = computed(() => sections[section.value]);

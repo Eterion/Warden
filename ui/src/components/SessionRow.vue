@@ -7,17 +7,9 @@
 import { ExternalLink, MessageSquare } from '@lucide/vue';
 import { computed, nextTick, useTemplateRef, watch } from 'vue';
 import { api, type WorkItem } from '../api';
-import {
-  isQuiet,
-  runningFor,
-  sessionName,
-  shownState,
-  STATE_LABEL,
-  subagentsLabel,
-  waitingFor,
-  type TreeRow,
-} from '../sessions';
+import { isQuiet, runningFor, sessionName, shownState, STATE_LABEL, waitingFor, type TreeRow } from '../sessions';
 import { accountLabel, act, store } from '../store';
+import { chatTip, inFull, nameTip } from '../tips';
 import { itemLine } from '../work';
 import AccountIcon from './AccountIcon.vue';
 import KindMark from './KindMark.vue';
@@ -72,7 +64,7 @@ const tone = computed(() =>
 );
 const label = computed(() => accountLabel(store.state, s.value.accountId));
 const signedIn = computed(() => (s.value.signedInAs ? `Signed in as ${s.value.signedInAs}` : null));
-/** The whole of the line, for its tooltip: the columns may cut its texts short. */
+/** The whole of the line, for screen readers. */
 const whole = computed(() =>
   [
     sessionName(s.value),
@@ -85,6 +77,22 @@ const whole = computed(() =>
     .filter(Boolean)
     .join('\n'),
 );
+
+/** What the columns cut short, for its tooltip. */
+function card() {
+  const seen = (what: string) => inFull(line.value?.querySelector(what));
+  return chatTip(
+    s.value,
+    work.value.map((w) => w.item),
+    { label: label.value, signedIn: signedIn.value },
+    {
+      name: inFull(nameElement()),
+      item: seen('[data-item-title]'),
+      doing: seen('[data-doing]'),
+      account: seen('[data-account]'),
+    },
+  );
+}
 
 async function open(): Promise<void> {
   emit('refused', await act(() => api.openSession(s.value.id)));
@@ -118,7 +126,7 @@ async function open(): Promise<void> {
         <span class="flex min-w-0 flex-col">
           <span class="flex min-w-0 items-center gap-2.5">
             <!-- The item can arrive later, and the button then becomes a link: a new tooltip for a new element. -->
-            <WTooltip :key="only ? 'link' : 'name'" :text="whole" as-child>
+            <WTooltip :key="only ? 'link' : 'name'" :text="whole" :card="card" as-child>
               <component
                 :is="only ? 'a' : 'button'"
                 :type="only ? undefined : 'button'"
@@ -151,13 +159,19 @@ async function open(): Promise<void> {
           >
             <KindMark :kind="only.item.kind" />
             <span v-if="!numbered" class="shrink-0 tabular-nums">{{ only.item.id }}</span>
-            <span class="truncate">{{ only.item.title }}</span>
+            <span class="truncate" data-item-title>{{ only.item.title }}</span>
           </span>
           <span
             v-else-if="work.length"
             :class="['flex min-w-0 items-center gap-3 text-12', dim ? 'text-tertiary' : 'text-secondary']"
           >
-            <WTooltip v-for="w in work.slice(0, LINKS)" :key="w.item.id" :text="itemLine(w.item)" as-child>
+            <WTooltip
+              v-for="w in work.slice(0, LINKS)"
+              :key="w.item.id"
+              :text="itemLine(w.item)"
+              :card="() => nameTip(w.item)"
+              as-child
+            >
               <a
                 :href="w.href"
                 class="-my-0.5 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm tabular-nums hov:text-text hov:underline press:text-text focus-visible:outline-2 focus-visible:outline-indicator"
@@ -183,12 +197,7 @@ async function open(): Promise<void> {
         ><StateIcon :state="shownState(s)"
       /></span>
       <span :class="['truncate', tone]" data-doing>{{ s.doing }}</span>
-      <SubagentsBadge
-        v-if="s.subagents.length"
-        class="relative shrink-0"
-        :label="subagentsLabel(s)"
-        :count="s.subagents.length"
-      />
+      <SubagentsBadge v-if="s.subagents.length" class="relative shrink-0" :session="s" />
     </span>
 
     <!-- Out of the pointer's way: the line's link lies under it. -->
@@ -201,6 +210,7 @@ async function open(): Promise<void> {
       <span
         :class="['now-account truncate', signedIn && !dim && 'font-medium text-attn']"
         :title="signedIn ?? undefined"
+        data-account
         >{{ signedIn ?? label }}</span
       >
     </span>

@@ -116,7 +116,7 @@ describe('Settings › Accounts wording', () => {
         fixes: ['retrySync'],
       },
     ]);
-    expect(sync('One.', 'Two.')[0]!.tooltip).toBe('One. Two.');
+    expect(sync('One.', 'Two.')[0]!.tooltip).toBe('One.\nTwo.');
     expect(sync(null, null)).toEqual([]);
     // Switched off, its copies could not be taken out: said as such, Retry tries again.
     expect(sync('Not whole.', null, true)).toEqual([

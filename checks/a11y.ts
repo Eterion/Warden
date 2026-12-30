@@ -482,12 +482,12 @@ export const PAGES: {
     ready: '[data-news-check][aria-busy=true]',
   },
   {
-    // Active as a tree, an item in full from the keyboard: what it is in, too.
+    // Active as a tree, an item's card from the keyboard: what goes on in it, since its row shows the rest.
     name: 'devops',
     path: '/?desktop#/devops',
     fixture: 'devops',
     ready: '[data-item]',
-    steps: [{ focus: '[data-item="4104"]' }, { waitFor: '[role=tooltip]:has-text("In Feature 4101")' }],
+    steps: [{ focus: '[data-item="4110"]' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 1600, height: 1160 },
   },
   {
@@ -601,7 +601,7 @@ export const PAGES: {
     path: '/?desktop',
     fixture: 'devopsOverview',
     ready: '[data-session-item]',
-    steps: [{ focus: '[data-now-row=d4] a' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ focus: '[data-now-row=d4] a' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 1600, height: 1320 },
   },
   {
@@ -626,7 +626,7 @@ export const PAGES: {
       { click: 'role=radio[name="Who"]' },
       { waitFor: '[data-group=no-one]' },
       { focus: '[data-item="4115"]' },
-      { waitFor: '[role=tooltip]' },
+      { waitFor: '[data-tip-card]' },
     ],
     viewport: { width: 800, height: 900 },
   },
@@ -647,6 +647,7 @@ export const PAGES: {
     path: '/?desktop#/devops/not-started',
     fixture: 'devops',
     ready: '[data-item]',
+    steps: [{ focus: '[data-find]' }, { waitFor: '[role=tooltip]:has-text("Ctrl+F")' }],
   },
   {
     name: 'devops-release',
@@ -660,7 +661,7 @@ export const PAGES: {
     path: '/?desktop#/devops/4120',
     fixture: 'devops',
     ready: '[data-activity]',
-    steps: [{ hover: '[data-step="41202"]' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ hover: '[data-step="41202"]' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 1600, height: 1000 },
   },
   {
@@ -669,7 +670,7 @@ export const PAGES: {
     path: '/?desktop#/devops/4120',
     fixture: 'devops',
     ready: '[data-activity]',
-    steps: [{ focus: '[data-pull="709"]' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ focus: '[data-pull="709"]' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 800, height: 700 },
   },
   {
@@ -837,12 +838,12 @@ export const PAGES: {
     steps: [{ click: '[data-devops-leave]' }, { waitFor: 'h2:text-is("Disconnect from DevOps?")' }],
   },
   {
-    // A skill's whole description, from the keyboard.
+    // What a skill does and when to use it, from the keyboard.
     name: 'overview-skills',
     path: '/',
     fixture: 'normal',
     ready: '[data-skill]',
-    steps: [{ focus: '[data-skill=standup]' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ focus: '[data-skill=standup]' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 1600, height: 900 },
   },
   {
@@ -870,7 +871,7 @@ export const PAGES: {
     path: '/',
     fixture: 'resetSuggested',
     ready: '[aria-labelledby=resets-heading] [data-suggested]',
-    steps: [{ focus: '[data-work]' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ focus: '[data-work]' }, { waitFor: '[data-tip-card]' }],
     viewport: { width: 1600, height: 900 },
   },
   {
@@ -886,13 +887,21 @@ export const PAGES: {
     ready: '[data-work]',
   },
   {
+    // Main's weekly bar with its hand-off mark, in its card.
+    name: 'overview-main-week',
+    path: '/',
+    fixture: 'normal',
+    ready: '[data-hand-off-mark]',
+    steps: [{ focus: '[data-hand-off-mark]' }, { waitFor: '[data-tip-card]' }],
+  },
+  {
     name: 'overview-login-idle',
     path: '/',
     fixture: 'normal',
     ready: '[aria-labelledby=accounts-heading] button[aria-label="Idle login"]',
     steps: [
       { focus: '[aria-labelledby=accounts-heading] button[aria-label="Idle login"]' },
-      { waitFor: '[role=tooltip]' },
+      { waitFor: '[data-tip-card]' },
     ],
   },
   {
@@ -940,12 +949,13 @@ export const PAGES: {
     steps: [{ click: '[data-account-card]:has(button[aria-label$="of Codex"])' }, { waitFor: 'text=Show all' }],
   },
   {
-    // A Doing now the column cuts short, focused from the keyboard: the whole text in the shared tooltip.
+    // A Doing now the column cuts short, focused from the keyboard: the whole text in its card.
     name: 'overview-sessions-doing-tooltip',
     path: '/',
     fixture: 'longDoing',
     ready: '[data-now-row=s2]',
-    steps: [{ focus: '[data-now-row=s2] [data-session-name]' }, { waitFor: '[role=tooltip]' }],
+    steps: [{ focus: '[data-now-row=s2] [data-session-name]' }, { waitFor: '[data-tip-card]' }],
+    viewport: { width: 1060, height: 900 },
   },
   {
     // Ended and not-known sessions folded away: Codex's ended session stays as the faded parent of a
@@ -1404,7 +1414,7 @@ export const PAGES: {
       { key: 'Control+b' },
       { waitFor: 'aside[data-collapsed]' },
       { focus: '[data-collapsed-account] >> nth=0' },
-      { waitFor: '[role=tooltip]' },
+      { waitFor: '[data-tip-card]' },
     ],
   },
   {

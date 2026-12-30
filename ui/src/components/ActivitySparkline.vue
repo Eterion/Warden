@@ -5,6 +5,7 @@
 // library.
 import { computed } from 'vue';
 import { SPARK, sparkPaths, type Point } from '../sessions';
+import { sparkTip } from '../tips';
 import WTooltip from './WTooltip.vue';
 
 const props = defineProps<{ points: Point[]; most: number; name: string }>();
@@ -12,7 +13,7 @@ const paths = computed(() => sparkPaths(props.points, props.most, props.name));
 </script>
 
 <template>
-  <WTooltip :text="paths.label" as-child>
+  <WTooltip :text="paths.label" :card="() => sparkTip(props.points)" as-child>
     <svg
       :viewBox="`0 0 ${SPARK.width} ${SPARK.height}`"
       preserveAspectRatio="none"

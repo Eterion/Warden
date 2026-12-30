@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// The Overview's Skills widget: the user's own skills, each with its slash name and one line of what it is, and its
-// whole description in the tooltip. Nothing while there are none.
+// The Overview's Skills widget: the user's own skills, each with its slash name and one line of what it is, and in the
+// tooltip what it does and when to use it. Nothing while there are none.
 import { computed } from 'vue';
 import WList from '../components/WList.vue';
 import WListItem from '../components/WListItem.vue';
 import WTooltip from '../components/WTooltip.vue';
 import WWidget from '../components/WWidget.vue';
 import { store } from '../store';
+import { skillTip } from '../tips';
 
 const skills = computed(() => store.state?.skills ?? []);
 </script>
@@ -18,7 +19,13 @@ const skills = computed(() => store.state?.skills ?? []);
     </template>
     <WList bare>
       <WListItem v-for="s in skills" :key="s.name" plain>
-        <WTooltip :text="s.description || s.line" :disabled="!s.description && !s.line" side="left" as-child>
+        <WTooltip
+          :text="s.description || s.line"
+          :card="() => skillTip(s.name, s.line, s.description)"
+          :disabled="!s.description && !s.line"
+          side="left"
+          as-child
+        >
           <button
             type="button"
             :data-skill="s.name"

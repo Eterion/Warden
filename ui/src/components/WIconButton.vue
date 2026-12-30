@@ -3,7 +3,7 @@
 // strip, row (a step smaller) on a table row, xs for a bare icon beside a small heading (the sidebar's Accounts),
 // which only changes its icon's colour on hover and press, and nav for a square at a NavItem's height and icon size
 // (the theme button beside Settings). `danger` turns the icon red on hover, for what removes something. `tip` says
-// what it does in the shared tooltip, on `side`.
+// what it does in the shared tooltip, on `side`, with its shortcut (`keys`).
 //
 // One that cannot be used now says why (`disabledReason`): it stays focusable with `aria-disabled`, shows the reason in
 // the shared tooltip on hover and focus, does nothing when activated, and has no hover or pressed state; only its icon
@@ -21,9 +21,10 @@ const props = withDefaults(
     disabledReason?: string | null;
     danger?: boolean;
     tip?: string;
+    keys?: string;
     side?: 'top' | 'right';
   }>(),
-  { size: 'md', disabledReason: undefined, danger: false, tip: undefined, side: 'top' },
+  { size: 'md', disabledReason: undefined, danger: false, tip: undefined, keys: undefined, side: 'top' },
 );
 
 /** What it passes on: everything but its click handler while it cannot be used, so activating it does nothing. */
@@ -59,6 +60,7 @@ const look = computed(() => (props.danger ? DANGER : LOOK[props.size]));
   <WTooltip
     v-if="props.disabledReason !== undefined || props.tip !== undefined"
     :text="props.disabledReason || props.tip || ''"
+    :keys="off ? undefined : props.keys"
     :disabled="!off && !props.tip"
     :side="props.side"
     as-child

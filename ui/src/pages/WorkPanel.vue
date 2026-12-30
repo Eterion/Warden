@@ -22,6 +22,7 @@ import WTooltip from '../components/WTooltip.vue';
 import { dayText } from '../format';
 import { workPath, type WorkTab } from '../route';
 import { chatsOpen, sessionTree } from '../sessions';
+import { actualTip, nameTip, pullCard, stepTip } from '../tips';
 import { act, store } from '../store';
 import {
   holderOf,
@@ -128,7 +129,11 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
   <section class="work-piece card flex min-w-0 flex-auto flex-col overflow-hidden" aria-label="Work item" data-panel>
     <header class="flex h-13 shrink-0 items-center gap-2.5 border-b border-divider pr-3 pl-6 text-13">
       <template v-if="props.parent">
-        <WTooltip :text="`${props.parent.typeName} ${props.parent.id}, ${props.parent.title}`" as-child>
+        <WTooltip
+          :text="`${props.parent.typeName} ${props.parent.id}, ${props.parent.title}`"
+          :card="() => nameTip(props.parent!)"
+          as-child
+        >
           <a
             :href="`#/${workPath(props.tab, props.parent.id)}`"
             class="-ml-2 flex h-7 min-w-0 items-center gap-2 rounded-lg px-2 text-secondary hov:bg-chip-off hov:text-text press:bg-press press:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator"
@@ -148,7 +153,15 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
         <WButton v-if="canOpen && about" size="sm" :icon="ExternalLink" data-open-item @click="open({ item: props.id })"
           >Open in DevOps</WButton
         >
-        <WIconButton size="sm" :icon="X" label="Close the item" tip="Close (Esc)" data-close @click="emit('close')" />
+        <WIconButton
+          size="sm"
+          :icon="X"
+          label="Close the item"
+          tip="Close"
+          keys="Esc"
+          data-close
+          @click="emit('close')"
+        />
       </span>
     </header>
 
@@ -213,7 +226,12 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
             </p>
             <div v-for="s in stages" :key="s.key" class="col-span-full grid grid-cols-subgrid" :data-stage="s.key">
               <!-- A stage that is one step of its own name is that step. -->
-              <WTooltip :text="s.one ? stepText(s.one, canOpen) : ''" :disabled="!opens(s)" as-child>
+              <WTooltip
+                :text="s.one ? stepText(s.one, canOpen) : ''"
+                :card="() => (s.one ? stepTip(s.one, canOpen) : null)"
+                :disabled="!opens(s)"
+                as-child
+              >
                 <component
                   :is="opens(s) ? 'button' : 'div'"
                   :type="opens(s) ? 'button' : undefined"
@@ -245,7 +263,12 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               </WTooltip>
               <ul v-if="s.steps.length && !s.one" class="col-span-full grid grid-cols-subgrid pt-1">
                 <li v-for="step in s.steps" :key="step.id" class="col-span-full grid grid-cols-subgrid">
-                  <WTooltip :text="stepText(step, canOpen)" :disabled="!canOpen" as-child>
+                  <WTooltip
+                    :text="stepText(step, canOpen)"
+                    :card="() => stepTip(step, canOpen)"
+                    :disabled="!canOpen"
+                    as-child
+                  >
                     <component
                       :is="canOpen ? 'button' : 'div'"
                       :type="canOpen ? 'button' : undefined"
@@ -308,7 +331,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               </template>
               <dt class="text-tertiary">Actual</dt>
               <dd>
-                <WTooltip :text="ACTUAL" class="font-medium" data-actual>{{
+                <WTooltip :text="ACTUAL" :card="actualTip" class="font-medium" data-actual>{{
                   total.worked === null ? 'None yet' : hours(total.worked)
                 }}</WTooltip>
                 <span v-if="total.itself !== null" class="block text-12 text-tertiary">{{
@@ -366,6 +389,7 @@ const opens = (s: StageView) => canOpen.value && !!s.one;
               <li v-for="p in item.pullRequests" :key="p.id">
                 <WTooltip
                   :text="pullTip(p, store.now) + (canOpen ? '\nOpens in Azure DevOps' : '')"
+                  :card="() => pullCard(p, store.now, canOpen)"
                   :disabled="!canOpen"
                   as-child
                 >

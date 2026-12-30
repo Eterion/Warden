@@ -2488,5 +2488,245 @@
     "bg": ["panel", "hours-estimate"],
     "min": 3,
     "use": "a step's hours beside what is left of its estimate"
+  },
+  {
+    "fg": "on-tip",
+    "bg": ["tip", "tip-key"],
+    "min": 4.5,
+    "use": "a shortcut's key in a tooltip"
+  },
+  {
+    "fg": "text",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "a tooltip card's title and values"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "a tooltip card's text"
+  },
+  {
+    "fg": "tertiary",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "a tooltip card's names, and what stands beside its title"
+  },
+  {
+    "fg": "attn",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "what waits for the user, in a tooltip card"
+  },
+  {
+    "fg": "ok",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "hours under the estimate, in a tooltip card"
+  },
+  {
+    "fg": "danger",
+    "bg": ["tip-card"],
+    "min": 4.5,
+    "use": "hours over the estimate, in a tooltip card"
+  },
+  {
+    "fg": "attn",
+    "bg": ["tip-card", "attn-soft"],
+    "min": 4.5,
+    "use": "a tooltip card's \"Use first\" tag"
+  },
+  {
+    "fg": "chip-off-text",
+    "bg": ["tip-card", "chip-off"],
+    "min": 4.5,
+    "use": "a tooltip card's \"Gets work\" tag, and a person's initial"
+  },
+  {
+    "fg": "icon",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "act-working",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "act-idle",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "icon-faded",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "control-press",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a tooltip card's icons"
+  },
+  {
+    "fg": "kind-bug",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
+    "fg": "kind-feature",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
+    "fg": "kind-story",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
+    "fg": "kind-task",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
+    "fg": "kind-release",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a stage's dot in a tooltip card"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a stage's dot in a tooltip card"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a stage's dot in a tooltip card"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a stage's dot in a tooltip card"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a pull request's icon in a tooltip card"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a pull request's icon in a tooltip card"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against the card"
+  },
+  {
+    "fg": "bar-mid",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against the card"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against the card"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "the usage bar in a tooltip card, against the card"
+  },
+  {
+    "fg": "bar-mark",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "main's hand-off mark in a tooltip card"
+  },
+  {
+    "fg": "chart-claude-1",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-claude-2",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-claude-3",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-codex-1",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-codex-2",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-codex-3",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-other-sign-in",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-left",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
+  },
+  {
+    "fg": "chart-warden",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a band's square in the Memory chart's guide"
   }
 ]

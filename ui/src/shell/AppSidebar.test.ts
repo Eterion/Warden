@@ -177,7 +177,7 @@ describe('AppSidebar', () => {
       accounts[0]!.element.focus();
       await flushPromises();
       expect(document.getElementById(accounts[0]!.attributes('aria-describedby') ?? '')?.textContent).toBe(
-        'Main\nWeek 85% used\nWorking',
+        'Main, Week 85% used, working',
       );
       bar.unmount();
     });

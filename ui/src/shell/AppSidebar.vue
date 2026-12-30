@@ -22,6 +22,7 @@ import { limitView, loginIdle } from '../format';
 import { openAddAccount, openSettings, route } from '../route';
 import { store, usedAccounts } from '../store';
 import { useThemeSwitch } from '../theme';
+import { accountTip } from '../tips';
 import { needYou } from '../work';
 import { collapsed } from './sidebar';
 import UpdateItem from './UpdateItem.vue';
@@ -163,7 +164,13 @@ async function toggleTheme(): Promise<void> {
     </div>
     <ul class="flex flex-col gap-0.5">
       <li v-for="{ account, week, busy, aria, level } in accounts" :key="account.id">
-        <WTooltip v-if="collapsed" :text="`${account.label}\n${aria}${busy ? '\nWorking' : ''}`" side="right" as-child>
+        <WTooltip
+          v-if="collapsed"
+          :text="`${account.label}, ${aria}${busy ? ', working' : ''}`"
+          :card="() => accountTip(account, week, level === 'idle', busy)"
+          side="right"
+          as-child
+        >
           <button
             type="button"
             :aria-label="`${account.label}, ${aria}${busy ? ', working' : ''}`"

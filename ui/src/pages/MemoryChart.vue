@@ -7,6 +7,7 @@ import { useElementSize } from '@vueuse/core';
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import { CHART, MISSING_TEXT, guideAt, guideText, timeAxis, size, type ChartModel } from '../memory';
 import MemoryPlot from './MemoryPlot.vue';
+import { SWATCH } from './bands';
 
 const props = defineProps<{
   model: ChartModel;
@@ -128,7 +129,7 @@ function onKey(e: KeyboardEvent): void {
       v-if="guide && guideX !== null && !dismissed"
       aria-hidden="true"
       :class="[
-        'pointer-events-none absolute top-0 z-10 w-max rounded-lg bg-tip px-2.5 py-1.5 text-12 text-on-tip shadow-tip',
+        'pointer-events-none absolute top-0 z-10 flex w-max flex-col gap-1 rounded-xl bg-tip-card p-3 text-12 text-text shadow-tip-card',
         tipLeft ? 'ml-3' : '-ml-3 -translate-x-full',
       ]"
       :style="{
@@ -138,19 +139,21 @@ function onKey(e: KeyboardEvent): void {
       }"
       data-guide-tip
     >
-      <p class="font-semibold">{{ guide.time }}</p>
+      <p class="text-13 font-semibold tabular-nums">{{ guide.time }}</p>
       <p v-if="guide.missing">{{ MISSING_TEXT[guide.missing] }}</p>
       <template v-else>
-        <div v-for="r in guide.rows" :key="r.key">
+        <div v-for="r in guide.rows" :key="r.key" class="flex flex-col gap-1">
           <p class="flex justify-between gap-4">
-            <span class="truncate">{{ r.label }}</span
+            <span class="flex min-w-0 items-center gap-2"
+              ><span :class="['size-2.5 shrink-0 rounded-xs', SWATCH[r.colour]]"></span
+              ><span class="truncate">{{ r.label }}</span></span
             ><span class="shrink-0 tabular-nums">{{ size(r.kib) }}</span>
           </p>
-          <p v-for="session in r.sessions" :key="session.key" class="flex justify-between gap-4 pl-3">
+          <p v-for="session in r.sessions" :key="session.key" class="flex justify-between gap-4 pl-4.5 text-secondary">
             <span class="truncate">{{ session.label }}</span
             ><span class="shrink-0 tabular-nums">{{ size(session.kib) }}</span>
           </p>
-          <p v-if="r.more" class="flex justify-between gap-4 pl-3">
+          <p v-if="r.more" class="flex justify-between gap-4 pl-4.5 text-secondary">
             <span>{{ r.more.count }} more</span
             ><span class="shrink-0 tabular-nums">{{ size(r.more.kib) }} in group total</span>
           </p>

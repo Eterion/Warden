@@ -40,6 +40,9 @@
   --color-overlay2: light-dark(rgba(23, 23, 23, 0.2), rgba(0, 0, 0, 0.5)); /* behind a second modal */
   --color-tip: light-dark(#252525, #2e2e2e); /* tooltips */
   --color-on-tip: light-dark(#ffffff, #ededed);
+  --color-tip-key: rgba(255, 255, 255, 0.13); /* a key of a shortcut in a tooltip */
+  --color-tip-card: light-dark(#ffffff, #202020); /* a tooltip's card, over anything */
+  --color-tip-track: light-dark(#eaeaea, #3c3c3c); /* the bar in it */
 
   /* Lines */
   --color-card-line: light-dark(rgba(23, 23, 23, 0.07), rgba(255, 255, 255, 0.07)); /* a card's edge */
@@ -230,6 +233,9 @@
   --shadow-thumb-off: 0 0 0 1px var(--color-control);
   --shadow-seg: 0 1px 2px light-dark(rgba(23, 23, 23, 0.12), rgba(0, 0, 0, 0.3)); /* the segmented control's thumb */
   --shadow-tip: 0 0 0 1px light-dark(transparent, rgba(255, 255, 255, 0.08)), 0 4px 16px rgba(0, 0, 0, 0.18);
+  --shadow-tip-card:
+    0 0 0 1px light-dark(rgba(23, 23, 23, 0.09), rgba(255, 255, 255, 0.13)),
+    0 8px 24px light-dark(rgba(23, 23, 23, 0.14), rgba(0, 0, 0, 0.5));
   --shadow-modal:
     0 0 0 1px light-dark(rgba(23, 23, 23, 0.05), rgba(255, 255, 255, 0.1)),
     0 24px 60px light-dark(rgba(23, 23, 23, 0.2), rgba(0, 0, 0, 0.55)),
@@ -557,6 +563,21 @@ body {
     mask-size: auto 116px;
   }
 }
+@utility grid-cols-tip-now {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+@utility grid-cols-tip-order {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@utility grid-cols-tip-rows {
+  /* A tooltip card's names, then their values. */
+  grid-template-columns: auto minmax(0, 1fr);
+}
+@utility tip-kept {
+  /* What main keeps of its week for the user, on the bar in its card. */
+  background: repeating-linear-gradient(135deg, var(--color-control) 0 1.5px, transparent 1.5px 4px);
+}
+
 @utility icons-faded {
   /* A faded sessions row (a parent shown only for the sessions under it, or a session that has ended or whose state is
      not known): its icons (state, subagents) a step dimmer. The working spinner's still ring keeps its own faint

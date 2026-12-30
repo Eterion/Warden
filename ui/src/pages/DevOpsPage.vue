@@ -399,7 +399,8 @@ const olderText = computed(() => {
             size="sm"
             :icon="X"
             label="Close search"
-            tip="Close search (Esc)"
+            tip="Close search"
+            keys="Esc"
             @click="search(false)"
           />
           <WIconButton
@@ -407,7 +408,8 @@ const olderText = computed(() => {
             size="sm"
             :icon="Search"
             label="Search"
-            tip="Search (Ctrl+F)"
+            tip="Search"
+            keys="Ctrl+F"
             aria-keyshortcuts="Control+F"
             data-find
             @click="search(true)"

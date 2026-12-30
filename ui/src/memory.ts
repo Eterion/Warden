@@ -700,6 +700,7 @@ export function endAxis(model: ChartModel, width: number): Axis {
 interface GuideReading {
   key: string;
   label: string;
+  colour: BandColour;
   kib: number;
 }
 
@@ -726,6 +727,7 @@ export function guideAt(model: ChartModel, m: number): Guide {
   const entry = (band: Band, reading: Reading): GuideReading => ({
     key: band.key,
     label: band.label,
+    colour: band.colour,
     kib: reading.values[index]!,
   });
   const largest = (a: GuideReading, b: GuideReading) => b.kib - a.kib;

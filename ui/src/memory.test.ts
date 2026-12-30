@@ -605,7 +605,7 @@ describe('the chart', () => {
     const g = guideAt(model, 601);
     expect(g).toEqual({
       time: '10:01',
-      rows: [{ key: 'account:main', label: 'Main', kib: GIB }],
+      rows: [{ key: 'account:main', label: 'Main', colour: 'claude-1', kib: GIB }],
       total: GIB,
       missing: null,
     });

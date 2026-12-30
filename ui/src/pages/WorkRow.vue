@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // A row of the DevOps page: what the item is, where it stands, who has it and for how long it has been so, or how long a
 // chat of it has waited for the user. The whole row is a link that opens the item beside the list, and its tooltip says
-// what the columns cut short and what the item is in. In a tree the row hangs from the one it is under, and one with
+// what goes on in it now, what the columns cut short and what the item is in. In a tree the row hangs from the one it is under, and one with
 // something under it has a button before it that folds that.
 import { ChevronDown, ChevronRight } from '@lucide/vue';
-import { computed } from 'vue';
+import { computed, useTemplateRef } from 'vue';
 import type { WorkItem } from '../api';
 import KindMark from '../components/KindMark.vue';
 import StagePill from '../components/StagePill.vue';
@@ -12,6 +12,7 @@ import WhoMark from '../components/WhoMark.vue';
 import WorkTreeLines from '../components/WorkTreeLines.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { store } from '../store';
+import { inFull, itemTip } from '../tips';
 import type { WorkLine } from '../tree';
 import { howLong, isLong, pullsText, tasksText, whole, type Holder } from '../work';
 
@@ -32,6 +33,21 @@ const firm = computed(() => props.has.waits !== null || (since.value !== null &&
 const quiet = computed(() => !!props.line?.quiet);
 /** Items are under it, or it says what it has elsewhere. */
 const heads = computed(() => !!props.line?.holds && !props.line.tasksOnly);
+/** What it does not say itself, for its tooltip. */
+const row = useTemplateRef<HTMLElement>('row');
+function card() {
+  const seen = (what: string) => inFull(row.value?.querySelector(what));
+  const more = seen('[data-open-tasks]');
+  return itemTip(props.item, store.now, props.has, props.parent, {
+    title: seen('[data-title]'),
+    state: seen('[data-state-name]'),
+    who: seen('[data-holder]'),
+    parent: !!props.line?.depth,
+    // In a tree they are rows of their own.
+    tasks: more || !!props.line?.holds,
+    pulls: more && !props.item.tasks,
+  });
+}
 /** A task in its item is lighter than an item. */
 const step = computed(() => !!props.line?.step);
 const NAME = { quiet: 'font-medium text-secondary', heads: 'font-semibold text-text', step: 'text-text' };
@@ -46,7 +62,7 @@ const fill = computed(() => {
 </script>
 
 <template>
-  <li class="work-tree relative">
+  <li ref="row" class="work-tree relative">
     <button
       v-if="props.line?.holds"
       type="button"
@@ -62,7 +78,7 @@ const fill = computed(() => {
     >
       <component :is="props.folded ? ChevronRight : ChevronDown" class="size-3.5" aria-hidden="true" />
     </button>
-    <WTooltip :text="whole(props.item, store.now, props.has, props.parent)" as-child>
+    <WTooltip :text="whole(props.item, store.now, props.has, props.parent)" :card="card" as-child>
       <a
         :href="props.href"
         :aria-current="props.open ? 'true' : undefined"
@@ -90,7 +106,7 @@ const fill = computed(() => {
             <span :class="['work-number shrink-0 tabular-nums', props.open ? 'text-secondary' : 'text-tertiary']">{{
               props.item.id
             }}</span>
-            <span :class="['truncate', name]">{{ props.item.title }}</span>
+            <span :class="['truncate', name]" data-title>{{ props.item.title }}</span>
             <span
               v-if="props.line?.under"
               :class="['shrink-0 tabular-nums', props.open ? 'text-secondary' : 'text-tertiary']"
@@ -100,6 +116,7 @@ const fill = computed(() => {
             <span
               v-else-if="!quiet && (props.item.tasks || props.item.pullsWaiting)"
               :class="['work-tasks shrink-0 text-12', props.open ? 'text-secondary' : 'text-tertiary']"
+              data-open-tasks
               >{{ props.item.tasks ? tasksText(props.item.tasks) : pullsText(props.item.pullsWaiting) }}</span
             >
           </span>
@@ -108,7 +125,9 @@ const fill = computed(() => {
           <StagePill :stage="props.item.stage" :state="props.item.state" />
           <span class="flex min-w-0 items-center gap-2">
             <WhoMark :name="props.item.assignee" :you="props.has.you" :works="props.has.works" />
-            <span :class="['work-who truncate', props.has.you && 'font-medium text-text']">{{ props.has.name }}</span>
+            <span :class="['work-who truncate', props.has.you && 'font-medium text-text']" data-holder>{{
+              props.has.name
+            }}</span>
           </span>
           <span
             :class="[

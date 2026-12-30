@@ -31,7 +31,6 @@ import {
   shareText,
   size,
   type Band,
-  type BandColour,
   type BandRow,
 } from '../memory';
 import { useMemoryDay } from '../memoryDay';
@@ -52,6 +51,7 @@ import MemoryChart from './MemoryChart.vue';
 import MemoryCellText from './MemoryCellText.vue';
 import MemoryDayStrip from './MemoryDayStrip.vue';
 import MemoryFigures from './MemoryFigures.vue';
+import { SWATCH } from './bands';
 
 const today = computed(() => isoDay(new Date(store.now)));
 /** The day shown: the address's, never one to come. */
@@ -256,17 +256,6 @@ const maxNow = computed(() => figs.value?.rows.reduce((max, r) => Math.max(max, 
 const hovered = ref<string | null>(null);
 const focused = ref<string | null>(null);
 const highlighted = computed(() => hovered.value ?? focused.value);
-const SWATCH: Record<BandColour, string> = {
-  'claude-1': 'bg-chart-claude-1',
-  'claude-2': 'bg-chart-claude-2',
-  'claude-3': 'bg-chart-claude-3',
-  'codex-1': 'bg-chart-codex-1',
-  'codex-2': 'bg-chart-codex-2',
-  'codex-3': 'bg-chart-codex-3',
-  'other-sign-in': 'bg-chart-other-sign-in',
-  left: 'bg-chart-left',
-  warden: 'bg-chart-warden',
-};
 
 function toggleDisclosure(key: string): void {
   if (!expanded.value.delete(key)) expanded.value.add(key);

@@ -7,6 +7,7 @@ import WTooltip from '../components/WTooltip.vue';
 import WWidget from '../components/WWidget.vue';
 import { memoryTrend, meterParts, shareText, size, type ChartModel, type Figures } from '../memory';
 import { clock } from '../format';
+import { shareTip } from '../tips';
 import MemoryTrend from './MemoryTrend.vue';
 
 const props = defineProps<{
@@ -47,6 +48,7 @@ const VALUE = 'flex flex-wrap items-baseline gap-x-2 tabular-nums';
             <WTooltip
               v-if="props.figures.nowShare && props.total"
               :text="SHARE_NOTE"
+              :card="shareTip"
               class="text-left text-13 text-secondary"
               data-share-note
             >

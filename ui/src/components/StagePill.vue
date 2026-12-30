@@ -27,7 +27,7 @@ const WORD: Record<WorkStage, string> = {
     :data-stage="props.stage"
   >
     <span aria-hidden="true" :class="['absolute inset-y-0 left-0', FILL[props.stage]]"></span>
-    <span :class="props.short ? 'sr-only' : 'work-state relative truncate'">{{ props.state }}</span>
+    <span :class="props.short ? 'sr-only' : 'work-state relative truncate'" data-state-name>{{ props.state }}</span>
     <span :class="['relative', !props.short && 'work-stage']" aria-hidden="true">{{ WORD[props.stage] }}</span>
   </span>
 </template>

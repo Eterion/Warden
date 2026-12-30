@@ -23,6 +23,7 @@ import UseResetModal from '../components/UseResetModal.vue';
 import WTag from '../components/WTag.vue';
 import WTooltip from '../components/WTooltip.vue';
 import { isGone, turnToDust, undoDust } from '../components/dust';
+import { idleTip, weekTip, workTip } from '../tips';
 import WButton from '../components/WButton.vue';
 import WTable from '../components/WTable.vue';
 import WTableRow from '../components/WTableRow.vue';
@@ -284,6 +285,7 @@ const nextId = computed(() => {
   return d.mainWorksItself ? 'main' : (d.delegated?.accountId ?? null);
 });
 const workReason = computed(() => (store.state ? (workGoesTo(store.state, store.now)?.tooltip ?? '') : ''));
+const workCard = () => store.state && workTip(store.state, store.now, false);
 
 /** What main's mark says: up to where it takes work, what it keeps and why. */
 function markLabel(a: Account, at: number): string {
@@ -333,27 +335,29 @@ const cards = computed(() =>
     const five = u?.fiveHour ? limitView(u.fiveHour, store.now) : null;
     const week = u?.weekly ? limitView(u.weekly, store.now) : null;
     const note = readingNote(a, store.state?.settings.usageIntervalMin ?? 5, store.now);
-    const idleTip = note?.idle ? `${note.age}. ${IDLE_LOGIN}` : null;
+    const idle = note?.idle ? `${note.age}. ${IDLE_LOGIN}` : null;
+    const idleCard = () => idleTip(note?.age ?? '');
     const visibleNote = note?.idle ? null : note;
     const inlineAge = five || visibleNote?.problem ? null : visibleNote?.age;
     const handOff = mark(a);
     return {
       a,
       row: {
-        five: { name: '5-hour', value: five, tip: idleTip, handOff: undefined, hoverOnly: false },
+        five: { name: '5-hour', value: five, tip: idle, card: idleCard, handOff: undefined, hoverOnly: false },
         week: {
           name: 'Week',
           value: week,
-          tip: idleTip ?? (handOff === undefined ? null : markLabel(a, handOff)),
+          tip: idle ?? (handOff === undefined ? null : markLabel(a, handOff)),
+          card: idle || !week || handOff === undefined ? idleCard : () => weekTip(a, week, handOff),
           handOff,
-          hoverOnly: !!idleTip && !!five,
+          hoverOnly: !!idle && !!five,
         },
         noFive: !!u && !u.fiveHour,
         extra: extraText(a.provider, u),
-        idleTip,
+        idle: !!idle,
         inlineAge,
         noteBelow: inlineAge ? null : visibleNote,
-        noteText: idleTip ?? (note ? `${[note.problem, note.age].filter(Boolean).join('. ')}.` : null),
+        noteText: idle ?? (note ? `${[note.problem, note.age].filter(Boolean).join('. ')}.` : null),
         signedIn: signedInAs(a, store.state?.accounts ?? []),
         // Sessions signed in as someone else are shown, but count for no account.
         now: tally(allSessions.value.filter((s) => s.accountId === a.id && !s.signedInAs)),
@@ -438,6 +442,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                     <WTooltip
                       v-if="a.id === nextId"
                       :text="workReason"
+                      :card="workCard"
                       class="-my-0.5 inline-flex h-6 items-center rounded-md"
                       data-next-in-line
                       @click="$event.detail === 0 && $event.stopPropagation()"
@@ -459,7 +464,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
               </div>
 
               <div
-                v-for="({ name, value: limit, tip, handOff, hoverOnly }, k) in [row.five, row.week]"
+                v-for="({ name, value: limit, tip, card, handOff, hoverOnly }, k) in [row.five, row.week]"
                 :key="name"
                 role="cell"
                 class="relative flex min-w-0 flex-col justify-center gap-1"
@@ -469,7 +474,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                 <template v-if="limit">
                   <span class="flex flex-wrap items-baseline justify-between gap-x-2">
                     <span
-                      :class="['text-14 font-semibold tabular-nums', row.idleTip && 'text-secondary']"
+                      :class="['text-14 font-semibold tabular-nums', row.idle && 'text-secondary']"
                       :aria-label="limit.used"
                       role="img"
                       data-used
@@ -478,12 +483,12 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                     <span :class="['text-12 first-letter:uppercase', faint(a.id)]">{{ limit.reset }}</span>
                   </span>
                   <!-- The row handles pointer clicks. Its own button handles the filter from the keyboard. -->
-                  <WTooltip v-if="tip" :text="tip" as-child>
+                  <WTooltip v-if="tip" :text="tip" :card="card" as-child>
                     <component
                       :is="hoverOnly ? 'span' : 'button'"
                       :type="hoverOnly ? undefined : 'button'"
                       :aria-hidden="hoverOnly || undefined"
-                      :aria-label="hoverOnly ? undefined : row.idleTip ? 'Idle login' : tip"
+                      :aria-label="hoverOnly ? undefined : row.idle ? 'Idle login' : tip"
                       class="-my-2 flex h-6 w-full cursor-pointer items-center"
                       :class="
                         !hoverOnly &&
@@ -495,7 +500,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                       <UsageBar
                         class="flex-auto"
                         :percent="limit.percent"
-                        :level="row.idleTip ? 'idle' : limit.level"
+                        :level="row.idle ? 'idle' : limit.level"
                         :mark="handOff"
                       />
                     </component>

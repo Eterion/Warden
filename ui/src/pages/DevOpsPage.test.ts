@@ -248,6 +248,43 @@ describe('DevOpsPage', () => {
     expect(shown(p)).toEqual(['10', '11']);
   });
 
+  it('gives the focus to the nearest row when the closed item has none', async () => {
+    const parent = workItem({ id: 20, kind: 'feature', typeName: 'Feature', title: 'Deposits', mine: false });
+    server(() =>
+      view({
+        items: [workItem({ id: 10, title: 'Split bills', tasks: 1 }), workItem({ id: 11, title: 'Tips', parent: 20 })],
+        parents: [parent],
+        tasks: [workItem({ id: 31, kind: 'task', typeName: 'Task', title: 'Card field', parent: 10 })],
+      }),
+    );
+    start({}, { sessions: [chat({ state: 'waiting', workItems: [11] })] });
+    const p = await page();
+    const closed = async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(p.find('[data-panel]').exists()).toBe(false);
+      return document.activeElement;
+    };
+    // Its only item here needs the user and stands above the trees, so the parent has no row.
+    go('devops/20');
+    await flushPromises();
+    expect(p.find('[data-item="20"]').exists()).toBe(false);
+    expect(await closed()).toBe(p.get('[data-item="11"]').element);
+    // A view picked while a task is open stays.
+    go('devops/31');
+    await flushPromises();
+    await by(p, 'Stage');
+    expect(await closed()).toBe(p.get('[data-item="10"]').element);
+    expect(p.find('[data-group=build]').exists()).toBe(true);
+    // Nothing of it is left in a search: its field.
+    go('devops/10');
+    await flushPromises();
+    await p.get('[data-find]').trigger('click');
+    await flushPromises();
+    await p.get('input[type=search]').setValue('nothing like it');
+    expect(await closed()).toBe(p.get('input[type=search]').element);
+  });
+
   it('keeps an item that needs the user out of the task it is in', async () => {
     server(() =>
       view({

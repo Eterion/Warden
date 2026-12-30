@@ -151,13 +151,13 @@ function uncover(): void {
   if (covers()) go(workPath(tab.value));
 }
 async function close(): Promise<void> {
-  const id = opened.value;
+  const id = opened.value === null ? null : nearest(opened.value);
   go(workPath(tab.value));
   // It may have been folded away since.
   if (id !== null) unfold(id);
   await nextTick();
   const back = page.value?.querySelector<HTMLElement>(`[data-item="${id}"]`);
-  (back ?? page.value?.querySelector<HTMLElement>('nav [aria-current=page]'))?.focus();
+  (back ?? page.value?.querySelector<HTMLElement>('nav [aria-current=page], input[type=search]'))?.focus();
 }
 
 // ---- The list ----
@@ -257,6 +257,14 @@ const stands = (id: number): boolean =>
   asTree.value
     ? [needs.value, ...trees.value.map((t) => t.lines)].some((lines) => pathTo(lines, id))
     : groups.value.some((g) => g.items.some((i) => i.id === id));
+/** The row to go back to from an item: its own, else that of what it is in, else of an item in it. A task has none by
+ *  stage, kind or who, and neither has a parent with nothing else here than what needs the user. */
+function nearest(id: number): number | null {
+  const item = byId.value.get(id);
+  if (!item) return null;
+  const under = known.value.items.filter((i) => above(known.value, i).includes(item));
+  return [item, ...above(known.value, item), ...under].find((i) => stands(i.id))?.id ?? null;
+}
 /** Opened from elsewhere, an item can be one that the search left out, or a task or a parent, which no group has. */
 function makeRoom(id: number): void {
   if (stands(id) || !byId.value.has(id)) return;

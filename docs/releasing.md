@@ -1,7 +1,7 @@
 # Making a release
 
 Releases are made only when the user asks. Each one is built, signed and published by GitHub Actions
-(`.github/workflows/release.yml`) when a version tag is pushed; the installed app finds it within the hour, downloads it
+(`.github/workflows/release.yml`) when a version tag is pushed; the installed app finds it on its own, downloads it
 and offers "Install and restart".
 
 ## Versions

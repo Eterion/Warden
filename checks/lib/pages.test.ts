@@ -24,7 +24,16 @@ describe('render only affected states, with conservative shared fallbacks', () =
   it('keeps every state of each settings section, in the browser and desktop', () => {
     assert.deepEqual(
       affectedPages(PAGES, ['ui/src/settings/AppSection.vue']).map((p) => p.name),
-      ['settings-app', 'settings-search', 'desktop-settings-quit', 'desktop-settings-app'],
+      [
+        'settings-app',
+        'settings-search',
+        'desktop-settings-quit',
+        'desktop-settings-app',
+        'desktop-settings-update-checking',
+        'desktop-settings-update-failed',
+        'desktop-settings-update-downloading',
+        'desktop-settings-update-confirm',
+      ],
     );
     assert.deepEqual(
       affectedPages(PAGES, ['ui/src/settings/AppearanceSection.vue']).map((p) => p.name),

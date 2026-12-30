@@ -2,6 +2,21 @@
 
 What changed in each Warden release, newest first.
 
+## 0.8.1
+
+### New
+
+- The DevOps lists are trees: each item stands under what it is in, a bug under its release or a story under its feature, as deep as DevOps has it. Every branch folds, and a line under an item leads to what it has in the other lists. Active can still be shown by stage, kind or who.
+- Ctrl+K finds anything from any page: work items, chats, pages and actions such as switching the theme. Enter opens it, and Ctrl+Enter opens a work item in Azure DevOps.
+- "Open chat" at the end of a chat's line shows it in the Claude app.
+
+### Fixes and improvements
+
+- Drag the line between the DevOps list and an open item to give either more room. A double-click puts it back.
+- An item's activity shows the last four things that happened, with a mark for each, and the rest on "Show more". The item also says what it is in, with a link there.
+- Releases, support items and tasks have their own icons and colours.
+- News no longer says that the Codex changelog could not be read when it holds only previews.
+
 ## 0.8.0
 
 ### New

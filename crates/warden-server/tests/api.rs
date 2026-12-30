@@ -2395,6 +2395,8 @@ fn a_changelog_with_only_previews_was_read() {
     // Not a list of releases at all.
     f.news
         .page(cli.url, "<html><title>0.181.0-alpha.34</title></html>");
+    let file = f.data.path().join("news.json");
+    common::write(&file, r#"{"newest":{"codex-cli":"0.180.0"}}"#);
     let server = news_server(&f, None);
     let addr = server.addr;
     let failed = "could not read the codex-cli changelog: it is not in the expected form";
@@ -2426,6 +2428,10 @@ fn a_changelog_with_only_previews_was_read() {
     assert_eq!(last.1.as_deref(), Some("same"));
     drop(asked);
     server.stop();
+    // The newest release known from before still is.
+    let kept: Value =
+        serde_json::from_slice(&std::fs::read(&file).expect("news.json")).expect("json");
+    assert_eq!(kept["newest"]["codex-cli"], "0.180.0");
 }
 
 #[test]

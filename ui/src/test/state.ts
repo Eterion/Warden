@@ -12,6 +12,7 @@ export function account(a: Partial<Account> & Pick<Account, 'id' | 'label'>): Ac
     usage: null,
     usageError: null,
     resets: [],
+    earlierWeeks: [],
     hooks: 'installed',
     syncProblem: null,
     ...a,

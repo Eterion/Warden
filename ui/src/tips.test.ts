@@ -171,10 +171,24 @@ describe('who gets the work', () => {
 describe('the other cards', () => {
   const week = limitView({ usedPercent: 34, resetsAt: null }, NOW);
 
-  it("draws main's week with what it keeps, and an account's in the collapsed sidebar", () => {
-    const main = weekTip({ label: 'Main' }, week, 89);
-    expect(main.bar).toEqual({ used: 34, level: 'low', mark: 89, ends: ['34% used', '11% kept for you'] });
+  it("draws an account's week with where it is heading, the earlier ones and what main keeps", () => {
+    const pace = { end: 60, full: null };
+    const main = weekTip({ label: 'Main', earlierWeeks: [72, 91] }, week, pace, 89, NOW);
+    expect(main.text).toBe("At this week's pace it ends at about 60%.");
+    expect(main.bar).toEqual({ used: 34, pace: 60, level: 'low', mark: 89, ends: ['34% used', '11% kept for you'] });
+    expect(main.weeks).toEqual([72, 91]);
     expect(main.foot).toBe('Takes delegated work up to 89%');
+    const second = weekTip({ label: 'Second', earlierWeeks: [] }, week, null, undefined, NOW);
+    expect([second.text, second.bar!.pace, second.bar!.ends, second.foot]).toEqual([
+      undefined,
+      undefined,
+      ['34% used', ''],
+      undefined,
+    ]);
+    expect(idleTip('Read 3 h ago', [72]).weeks).toEqual([72]);
+  });
+
+  it("draws an account's week in the collapsed sidebar", () => {
     const idle = accountTip({ label: 'Second' }, week, true, true);
     expect([idle.title, idle.beside, idle.bar!.level]).toEqual(['Second', 'Working', 'idle']);
     expect(accountTip({ label: 'Second' }, null, false, false).text).toBe('Weekly limit not read yet');

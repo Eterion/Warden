@@ -14,6 +14,7 @@ import type {
   WorkStep,
 } from './api';
 import { distance, whenText, workGoesTo, type Level, type LimitView } from './format';
+import { paceText, type Pace } from './pace';
 import { sessionName, shownState, type Point, type Shown } from './sessions';
 import {
   PULL_STATE,
@@ -67,7 +68,10 @@ export interface Tip {
   /** What goes on in it now. */
   now?: { state: Shown; text: string; since: string };
   text?: string;
-  bar?: { used: number; level: Level | 'idle'; mark?: number; ends: [string, string] };
+  /** `pace`: up to where it is heading, drawn pale. */
+  bar?: { used: number; pace?: number; level: Level | 'idle'; mark?: number; ends: [string, string] };
+  /** How full the earlier weeks were, oldest first. */
+  weeks?: number[];
   order?: TipLine[];
   rows?: TipRow[];
   foot?: string;
@@ -128,18 +132,27 @@ export function workTip(
   };
 }
 
-/** Main's week on its bar, with what it keeps for the user. */
-export function weekTip(a: Pick<Account, 'label'>, week: LimitView, handOffAt: number): Tip {
+/** An account's week: where it is heading, how full the earlier ones were, and what main keeps of its for the user. */
+export function weekTip(
+  a: Pick<Account, 'label' | 'earlierWeeks'>,
+  week: LimitView,
+  pace: Pace | null,
+  handOffAt: number | undefined,
+  now: number,
+): Tip {
   return {
     title: `${a.label}'s week`,
     beside: cap(week.reset),
+    text: pace ? paceText(pace, 'week', now) : undefined,
     bar: {
       used: week.percent,
+      pace: pace?.end,
       level: week.level,
       mark: handOffAt,
-      ends: [week.used, `${100 - handOffAt}% kept for you`],
+      ends: [week.used, handOffAt === undefined ? '' : `${100 - handOffAt}% kept for you`],
     },
-    foot: `Takes delegated work up to ${handOffAt}%`,
+    weeks: a.earlierWeeks,
+    foot: handOffAt === undefined ? undefined : `Takes delegated work up to ${handOffAt}%`,
   };
 }
 
@@ -155,11 +168,12 @@ export function accountTip(a: Pick<Account, 'label'>, week: LimitView | null, id
   };
 }
 
-/** A login that has expired, with its last reading's age. */
-export const idleTip = (age: string): Tip => ({
+/** A login that has expired, with its last reading's age; on its weekly bar, how full the earlier weeks were too. */
+export const idleTip = (age: string, weeks?: number[]): Tip => ({
   title: 'Login is idle',
   beside: age,
   text: 'The reading still counts. The login renews by itself when the account next works.',
+  weeks,
 });
 
 /** An item by its type, number, title and state. */

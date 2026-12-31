@@ -64,6 +64,8 @@ export interface Account {
   usageError: UsageError | null;
   /** Soonest to expire first; empty while signed in as someone else. */
   resets: Reset[];
+  /** How full its last weeks were when their limit started over (0 to 100), oldest first, six at most. */
+  earlierWeeks: number[];
   hooks: HookSetup;
   /** Why the account could not be brought in step with main's instructions or skills; null while it is (always for main). */
   syncProblem: SyncProblem | null;

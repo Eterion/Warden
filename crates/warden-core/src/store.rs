@@ -2,7 +2,7 @@
 //! usage reading per account, for the Overview and for `warden route`). Neither ever holds a token.
 
 use crate::identity::{self, Check};
-use crate::model::{Identity, IdentityChange, Provider, Usage, UsageError};
+use crate::model::{Identity, IdentityChange, Limit, Provider, Usage, UsageError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -428,6 +428,42 @@ pub struct AccountReading {
     /// resets), soonest to expire first; only their ids (what using one needs), short names and expiries.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub resets: Vec<crate::codex_resets::Reset>,
+    /// How full the account's earlier weeks were (0 to 100) when last read before their limit started over, by itself
+    /// or with a limit reset: the last `EARLIER_WEEKS`, oldest first. Only the numbers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier_weeks: Vec<u8>,
+}
+
+/// How many earlier weeks are kept for each account: what its card on the Overview shows.
+pub const EARLIER_WEEKS: usize = 6;
+const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// Codex's logs and Claude's answers give one week's reset a little differently from one reading to the next.
+const SAME_RESET_MS: i64 = 60 * 60 * 1000;
+/// A week's usage only grows: one that falls by this many percent was started over before its time. Less is a figure
+/// corrected by the provider, or a limit reset spent on a week hardly used.
+const REFILLED: f64 = 10.0;
+
+impl AccountReading {
+    /// Keeps how full the week was, for a weekly limit that starts over.
+    fn end_week(&mut self, used_percent: f64) {
+        self.earlier_weeks
+            .push(used_percent.clamp(0.0, 100.0).round() as u8);
+        let over = self.earlier_weeks.len().saturating_sub(EARLIER_WEEKS);
+        self.earlier_weeks.drain(..over);
+    }
+}
+
+/// Whether the week `old` was read in is over by the reading `new`: a new one began once its reset had passed (or that
+/// reset passed and the new reading has none yet, or no weekly limit at all), or its usage was started over before its
+/// time.
+fn week_ended(old: &Limit, new: Option<&Limit>, read_at: i64) -> bool {
+    let passed = old
+        .resets_at
+        .is_some_and(|old| match new.and_then(|l| l.resets_at) {
+            Some(new) => new - WEEK_MS >= old - SAME_RESET_MS,
+            None => old <= read_at,
+        });
+    passed || new.is_some_and(|new| old.used_percent - new.used_percent >= REFILLED)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -511,7 +547,14 @@ impl Readings {
     /// then on. A reset of an unknown kind changes nothing.
     pub fn refill_after_reset(&mut self, id: &str, title: Option<&str>, now: i64) {
         let (five, week) = crate::routing::refills(title);
-        let Some(u) = self.accounts.get_mut(id).and_then(|r| r.usage.as_mut()) else {
+        let Some(reading) = self.accounts.get_mut(id) else {
+            return;
+        };
+        let used = reading.usage.as_ref().and_then(|u| u.weekly.as_ref());
+        if let Some(used) = used.filter(|_| week).map(|l| l.used_percent) {
+            reading.end_week(used);
+        }
+        let Some(u) = reading.usage.as_mut() else {
             return;
         };
         for (refilled, limit) in [(five, u.five_hour.as_mut()), (week, u.weekly.as_mut())] {
@@ -553,6 +596,12 @@ impl Readings {
                             ..u.clone()
                         }
                     });
+                let old = reading.usage.as_ref().and_then(|old| old.weekly.clone());
+                if let Some(old) = old
+                    && week_ended(&old, u.weekly.as_ref(), u.read_at)
+                {
+                    reading.end_week(old.used_percent);
+                }
                 reading.usage = Some(u);
                 reading.error = None;
                 // A Claude answer without a readable list of limit resets keeps the last one.
@@ -1217,6 +1266,109 @@ mod tests {
             UsageUpdate::Read { changed: true }
         );
         assert_eq!(readings.accounts[id].error, None);
+    }
+
+    #[test]
+    fn a_week_that_starts_over_is_kept_with_how_full_it_was() {
+        const HOUR: i64 = 60 * 60 * 1000;
+        const DAY: i64 = 24 * HOUR;
+        let usage = |read_at, used_percent, resets_at| Usage {
+            read_at,
+            five_hour: None,
+            weekly: Some(Limit {
+                used_percent,
+                resets_at,
+            }),
+            per_model_weekly: Vec::new(),
+            extra: None,
+            resets: None,
+        };
+        let mut r = Readings::default();
+        let read = |r: &mut Readings, at: i64, used: f64, resets: Option<i64>| {
+            r.apply_usage("a", Ok(usage(at, used, resets)));
+            r.accounts["a"].earlier_weeks.clone()
+        };
+        // The same week: more used, its reset given a few seconds apart, a figure corrected a little.
+        let first = 7 * DAY;
+        assert!(read(&mut r, DAY, 20.0, Some(first)).is_empty());
+        assert!(read(&mut r, 2 * DAY, 61.0, Some(first + 5_000)).is_empty());
+        assert!(read(&mut r, 6 * DAY, 71.6, Some(first)).is_empty());
+        assert!(read(&mut r, 6 * DAY + 1, 70.6, Some(first)).is_empty());
+        // Its reset has passed, but the answer still has the old one: not over yet.
+        assert!(read(&mut r, first + 1, 71.6, Some(first)).is_empty());
+        // The next week, first with nothing used and so without a reset.
+        assert_eq!(read(&mut r, first + HOUR, 0.0, None), [72]);
+        assert_eq!(read(&mut r, first + DAY, 3.0, Some(2 * first)), [72]);
+        // The one after that, read again only long after its reset.
+        assert_eq!(read(&mut r, 5 * first, 1.0, Some(6 * first)), [72, 3]);
+        // Started over before its time (a limit reset), with a new reset or the same one.
+        assert_eq!(
+            read(&mut r, 5 * first + DAY, 90.0, Some(6 * first)),
+            [72, 3]
+        );
+        let early = 5 * first + 2 * DAY;
+        assert_eq!(read(&mut r, early, 2.0, Some(early + first)), [72, 3, 90]);
+        assert_eq!(
+            read(&mut r, early + DAY, 50.0, Some(early + first)),
+            [72, 3, 90]
+        );
+        assert_eq!(
+            read(&mut r, early + 2 * DAY, 0.0, Some(early + first)),
+            [72, 3, 90, 50]
+        );
+        // An answer without a weekly limit, a failed read and an older reading end no week.
+        let mut none = usage(early + 3 * DAY, 0.0, None);
+        none.weekly = None;
+        r.apply_usage("a", Ok(none));
+        r.apply_usage("a", Err(UsageError::LoginExpired { status: Some(401) }));
+        assert_eq!(read(&mut r, 1, 0.0, None), [72, 3, 90, 50]);
+        // One that comes once the week's reset has passed ends it, once.
+        let mut r2 = Readings::default();
+        read(&mut r2, DAY, 40.0, Some(first));
+        let mut none = usage(first + 1, 0.0, None);
+        none.weekly = None;
+        r2.apply_usage("a", Ok(none));
+        assert_eq!(read(&mut r2, first + DAY, 2.0, Some(2 * first)), [40]);
+        // Only the last six are kept.
+        let from = 20 * first;
+        for k in 0..6 {
+            read(
+                &mut r,
+                from + k * first,
+                k as f64,
+                Some(from + (k + 1) * first),
+            );
+        }
+        assert_eq!(r.accounts["a"].earlier_weeks, [50, 0, 1, 2, 3, 4]);
+        assert_eq!(
+            read(&mut r, from + 6 * first, 9.0, Some(from + 7 * first)),
+            [0, 1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn a_used_codex_reset_ends_its_week_once() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let usage = |read_at, used_percent, resets_at| Usage {
+            read_at,
+            five_hour: None,
+            weekly: Some(Limit {
+                used_percent,
+                resets_at: Some(resets_at),
+            }),
+            per_model_weekly: Vec::new(),
+            extra: None,
+            resets: None,
+        };
+        let mut r = Readings::default();
+        r.apply_usage("a", Ok(usage(DAY, 97.0, 7 * DAY)));
+        r.refill_after_reset("a", Some("5-hour reset"), 2 * DAY);
+        assert!(r.accounts["a"].earlier_weeks.is_empty());
+        r.refill_after_reset("a", Some("Full reset (Weekly + 5 hr)"), 2 * DAY);
+        assert_eq!(r.accounts["a"].earlier_weeks, [97]);
+        // Its next run, in the week that began with the reset: before or after the old one would have ended.
+        r.apply_usage("a", Ok(usage(8 * DAY, 4.0, 9 * DAY)));
+        assert_eq!(r.accounts["a"].earlier_weeks, [97]);
     }
 
     #[test]

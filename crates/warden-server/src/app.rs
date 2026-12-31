@@ -402,6 +402,8 @@ pub struct AccountView {
     usage_error: Option<UsageError>,
     /// The account's limit resets (Claude's, or Codex's banked resets), soonest to expire first.
     resets: Vec<Reset>,
+    /// How full the account's earlier weeks were when their limit started over, oldest first.
+    earlier_weeks: Vec<u8>,
     hooks: Setup,
     same_as_main: bool,
     /// Why the account could not be brought in step with main's instructions or skills; `None` while it is (and for
@@ -916,6 +918,7 @@ impl App {
                 .filter(|r| r.identity_change.is_none())
                 .map(|r| r.resets.clone())
                 .unwrap_or_default(),
+            earlier_weeks: r.map(|r| r.earlier_weeks.clone()).unwrap_or_default(),
             same_as_main: !main && routing::same_as_main(&inner.settings, a),
             sync_problem: {
                 let problem = inner.sync_problems.get(&a.id).cloned();

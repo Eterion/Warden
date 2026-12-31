@@ -68,6 +68,8 @@ interface Account {
   usageError: UsageError | null;
   /** The account's limit resets (a Claude account's, read with its usage; a Codex account's banked resets), one per reset, soonest to expire first (never-expiring last); empty while signed in as someone else. Read every 3 hours with a usage reading on its interval (and on its first reading since Warden started; a failed read is asked again on the next one) and whenever usage is refreshed by hand; between reads, and after an answer without them, the last list stays. */
   resets: Reset[];
+  /** How full the account's earlier weeks were (0 to 100, whole numbers), oldest first, the last six at most: each as last read before its weekly limit started over, by itself or with a limit reset. Kept from the readings as they come, so a week Warden never read is not among them; empty for a new account, and emptied when a changed sign-in is accepted. */
+  earlierWeeks: number[];
   hooks: HookSetup;
   /** Why the account could not be brought in step with main's instructions or skills at its last sync (see Keeping accounts in step with main); null while it is, and always for main. */
   syncProblem: SyncProblem | null;

@@ -31,6 +31,7 @@ function account(a: Partial<Account> & Pick<Account, 'id' | 'label' | 'provider'
     usage: null,
     usageError: null,
     resets: [],
+    earlierWeeks: [],
     hooks: 'installed',
     syncProblem: null,
     ...a,
@@ -52,6 +53,7 @@ export function normalState(now: number): State {
         perModelWeekly: [],
         extra: { enabled: true, usedCredits: 1240, monthlyLimit: 5000, usedPercent: 24.8 },
       },
+      earlierWeeks: [72, 91, 64, 100, 83, 58],
     }),
     account({
       id: 'a2',
@@ -67,6 +69,7 @@ export function normalState(now: number): State {
         extra: { enabled: false, usedCredits: null, monthlyLimit: null, usedPercent: null },
       },
       usageError: { kind: 'loginExpired' },
+      earlierWeeks: [100, 94, 0],
     }),
     account({
       id: 'a3',

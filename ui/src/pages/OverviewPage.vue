@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The Overview: the accounts in use as a list, then what goes on now (NowCard: the sessions). An account's row shows
-// its limits (main's hand-off point marked on its weekly bar), the last 2 hours as a small chart, its sessions now and
+// its limits (each bar drawn on, pale, to where the limit is heading, and main's hand-off point marked on its weekly
+// one), the last 2 hours as a small chart, its sessions now and
 // its extra usage while there is some; the one that gets the work now is tagged "Next in line". Clicking a row shows
 // only its sessions below. Beside them (under them in a narrow window) are the user's skills, today's memory
 // (MemoryCard, a link to the Memory page), then the limit resets the accounts can use, while there are any; one
@@ -46,6 +47,7 @@ import {
   workGoesTo,
   type ResetRow,
 } from '../format';
+import { paceOf, paceText, weeksText } from '../pace';
 import { go } from '../route';
 import { sparkPoints, tally, type Point } from '../sessions';
 import { apply, store, usedAccounts } from '../store';
@@ -336,21 +338,50 @@ const cards = computed(() =>
     const week = u?.weekly ? limitView(u.weekly, store.now) : null;
     const note = readingNote(a, store.state?.settings.usageIntervalMin ?? 5, store.now);
     const idle = note?.idle ? `${note.age}. ${IDLE_LOGIN}` : null;
-    const idleCard = () => idleTip(note?.age ?? '');
+    const weeks = weeksText(a.earlierWeeks);
     const visibleNote = note?.idle ? null : note;
     const inlineAge = five || visibleNote?.problem ? null : visibleNote?.age;
     const handOff = mark(a);
+    // Without a login of its own to read with, the last reading is an old one and says nothing about the pace now.
+    const unread = ['loginExpired', 'signedOut', 'identityChanged'].includes(a.usageError?.kind ?? '');
+    const pace = {
+      five: unread ? null : paceOf(u?.fiveHour, 'five', store.now),
+      week: unread ? null : paceOf(u?.weekly, 'week', store.now),
+    };
+    const weekSays = [
+      pace.week && paceText(pace.week, 'week', store.now),
+      weeks,
+      handOff !== undefined && markLabel(a, handOff),
+    ].filter(Boolean);
     return {
       a,
       row: {
-        five: { name: '5-hour', value: five, tip: idle, card: idleCard, handOff: undefined, hoverOnly: false },
+        five: {
+          name: '5-hour',
+          value: five,
+          pace: pace.five?.end,
+          tip: idle ?? (pace.five && paceText(pace.five, 'five', store.now)),
+          card: idle ? () => idleTip(note?.age ?? '') : undefined,
+          label: idle ? 'Idle login' : undefined,
+          handOff: undefined,
+          hoverOnly: false,
+        },
         week: {
           name: 'Week',
           value: week,
-          tip: idle ?? (handOff === undefined ? null : markLabel(a, handOff)),
-          card: idle || !week || handOff === undefined ? idleCard : () => weekTip(a, week, handOff),
+          pace: pace.week?.end,
+          tip: idle
+            ? [idle, weeks].filter(Boolean).join(' ')
+            : weekSays.length
+              ? `${a.label}'s week. ${weekSays.join(' ')}`
+              : null,
+          card: idle
+            ? () => idleTip(note?.age ?? '', a.earlierWeeks)
+            : () => week && weekTip(a, week, pace.week, handOff, store.now),
+          label: idle ? (weeks ? 'Idle login and earlier weeks' : 'Idle login') : undefined,
           handOff,
-          hoverOnly: !!idle && !!five,
+          // The 5-hour bar has said it all, but for the earlier weeks.
+          hoverOnly: !!idle && !!five && !weeks,
         },
         noFive: !!u && !u.fiveHour,
         extra: extraText(a.provider, u),
@@ -464,7 +495,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
               </div>
 
               <div
-                v-for="({ name, value: limit, tip, card, handOff, hoverOnly }, k) in [row.five, row.week]"
+                v-for="({ name, value: limit, pace, tip, card, label, handOff, hoverOnly }, k) in [row.five, row.week]"
                 :key="name"
                 role="cell"
                 class="relative flex min-w-0 flex-col justify-center gap-1"
@@ -482,13 +513,14 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                     >
                     <span :class="['text-12 first-letter:uppercase', faint(a.id)]">{{ limit.reset }}</span>
                   </span>
-                  <!-- The row handles pointer clicks. Its own button handles the filter from the keyboard. -->
-                  <WTooltip v-if="tip" :text="tip" :card="card" as-child>
+                  <!-- The row handles pointer clicks. Its own button handles the filter from the keyboard. What the bar
+                       says opens under it: the figures over it stay in sight. -->
+                  <WTooltip v-if="tip" :text="tip" :card="card" side="bottom" as-child>
                     <component
                       :is="hoverOnly ? 'span' : 'button'"
                       :type="hoverOnly ? undefined : 'button'"
                       :aria-hidden="hoverOnly || undefined"
-                      :aria-label="hoverOnly ? undefined : row.idle ? 'Idle login' : tip"
+                      :aria-label="hoverOnly ? undefined : (label ?? tip)"
                       class="-my-2 flex h-6 w-full cursor-pointer items-center"
                       :class="
                         !hoverOnly &&
@@ -502,6 +534,7 @@ const showExtra = computed(() => cards.value.some((c) => c.row.extra));
                         :percent="limit.percent"
                         :level="row.idle ? 'idle' : limit.level"
                         :mark="handOff"
+                        :pace="pace"
                       />
                     </component>
                   </WTooltip>

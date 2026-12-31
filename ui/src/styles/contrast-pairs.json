@@ -2736,6 +2736,12 @@
     "use": "a band's square in the Memory chart's guide"
   },
   {
+    "fg": "control",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "an account's earlier weeks, in its card"
+  },
+  {
     "fg": "bar-low",
     "bg": ["tip-card", "tip-track"],
     "min": 3,

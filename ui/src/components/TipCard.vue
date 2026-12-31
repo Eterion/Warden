@@ -50,7 +50,18 @@ const LEVEL = { low: 'bg-bar-low', mid: 'bg-bar-mid', high: 'bg-bar-high', idle:
     <div v-if="tip.bar" class="flex w-64 max-w-full flex-col gap-1.5">
       <span aria-hidden="true" class="relative flex h-3 items-center">
         <span class="flex h-2 w-full overflow-hidden rounded-full bg-tip-track">
-          <span :class="['h-full rounded-full', LEVEL[tip.bar.level]]" :style="{ width: `${tip.bar.used}%` }"></span>
+          <span
+            :class="['h-full shrink-0 rounded-full', LEVEL[tip.bar.level]]"
+            :style="{ width: `${tip.bar.used}%` }"
+          ></span>
+          <span
+            v-if="tip.bar.pace !== undefined"
+            :class="[
+              'absolute h-2 rounded-r-full border-l-2 border-tip-track bg-clip-padding opacity-35',
+              LEVEL[tip.bar.level],
+            ]"
+            :style="{ left: `${tip.bar.used}%`, width: `${Math.max(0, tip.bar.pace - tip.bar.used)}%` }"
+          ></span>
           <span
             v-if="tip.bar.mark !== undefined"
             class="tip-kept ml-auto h-full"
@@ -66,6 +77,18 @@ const LEVEL = { low: 'bg-bar-low', mid: 'bg-bar-mid', high: 'bg-bar-high', idle:
       <span class="flex justify-between gap-4 font-medium tabular-nums">
         <span>{{ tip.bar.ends[0] }}</span>
         <span>{{ tip.bar.ends[1] }}</span>
+      </span>
+    </div>
+
+    <div v-if="tip.weeks?.length" class="flex w-64 max-w-full flex-col gap-1.5">
+      <span class="text-tertiary">Earlier weeks</span>
+      <span class="grid grid-cols-6 gap-2">
+        <span v-for="(week, k) in tip.weeks" :key="k" class="flex flex-col items-center gap-1" data-week>
+          <span aria-hidden="true" class="flex h-9 w-full items-end">
+            <span class="min-h-0.5 w-full rounded-t-xs bg-control" :style="{ height: `${week}%` }"></span>
+          </span>
+          <span class="text-tertiary tabular-nums">{{ week }}%</span>
+        </span>
       </span>
     </div>
 

@@ -905,12 +905,20 @@ export const PAGES: {
     ready: '[data-work]',
   },
   {
-    // Main's weekly bar with its hand-off mark, in its card.
+    // Main's weekly bar with its hand-off mark and where it is heading, in its card with the earlier weeks.
     name: 'overview-main-week',
     path: '/',
     fixture: 'normal',
     ready: '[data-hand-off-mark]',
     steps: [{ focus: '[data-hand-off-mark]' }, { waitFor: '[data-tip-card]' }],
+  },
+  {
+    // Where a 5-hour limit is heading, in words.
+    name: 'overview-five-hour-pace',
+    path: '/',
+    fixture: 'normal',
+    ready: '[data-limit=five] [data-pace]',
+    steps: [{ focus: '[data-limit=five] button >> nth=0' }, { waitFor: '[role=tooltip]:has-text("At this pace")' }],
   },
   {
     // An account's last two hours in words, from the keyboard.
@@ -929,6 +937,14 @@ export const PAGES: {
       { focus: '[aria-labelledby=accounts-heading] button[aria-label="Idle login"]' },
       { waitFor: '[data-tip-card]' },
     ],
+  },
+  {
+    // Its weekly bar: the earlier weeks too, though the login is idle.
+    name: 'overview-login-idle-weeks',
+    path: '/',
+    fixture: 'normal',
+    ready: 'button[aria-label="Idle login and earlier weeks"]',
+    steps: [{ focus: 'button[aria-label="Idle login and earlier weeks"]' }, { waitFor: '[data-tip-card] [data-week]' }],
   },
   {
     name: 'overview-codex-weekly-reset',

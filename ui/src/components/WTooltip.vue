@@ -27,7 +27,7 @@ const props = defineProps<{
   card?: () => Tip | null;
   asChild?: boolean;
   disabled?: boolean;
-  side?: 'top' | 'left' | 'right';
+  side?: 'top' | 'bottom' | 'left' | 'right';
 }>();
 const LABEL_WAIT = 300;
 const CARD_WAIT = 500;

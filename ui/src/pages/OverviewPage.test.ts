@@ -180,7 +180,7 @@ describe('OverviewPage', () => {
     const rows = cards(page);
     // The Next in line tag explains itself too, so only the triggers around a bar count here; the chart has its own.
     const barsByRow = rows.map((row) => row.findAll('[data-limit] [data-grace-area-trigger]'));
-    expect(barsByRow.map((bars) => bars.length)).toEqual([1, 2]);
+    expect(barsByRow.map((bars) => bars.length)).toEqual([2, 2]);
     for (const [index, row] of rows.entries()) {
       const button = row.get('button[aria-pressed]');
       for (const bar of barsByRow[index]!) {
@@ -302,12 +302,80 @@ describe('OverviewPage', () => {
     const explained = page.get('[data-hand-off-mark]');
     expect(explained.element.tagName).toBe('BUTTON');
     const said = `Main takes delegated work only up to 98% now: it keeps 2% for you, shrinking with the 4 of 45 work hours left before ${resetTime(fri, NOW)}.`;
-    expect(explained.attributes('aria-label')).toBe(said);
-    expect(page.findAllComponents({ name: 'WTooltip' }).some((w) => w.props('text') === said)).toBe(true);
+    expect(explained.attributes('aria-label')).toMatch(/^Main's week\. /);
+    expect(explained.attributes('aria-label')).toContain(said);
+    expect(page.findAllComponents({ name: 'WTooltip' }).some((w) => (w.props('text') as string).endsWith(said))).toBe(
+      true,
+    );
     expect(rows[1]!.findAll('[data-mark]')).toHaveLength(0);
     // At 100% there is nothing to mark.
     store.state.delegation.handOffAt = 100;
     expect(mount(OverviewPage).findAll('[data-mark]')).toHaveLength(0);
+  });
+
+  it('draws each bar on to where its limit is heading, in words in its tooltip, and none for an idle login', () => {
+    store.now = NOW;
+    const usage = {
+      readAt: NOW - 60_000,
+      fiveHour: { usedPercent: 62, resetsAt: NOW + 2 * HOUR },
+      weekly: { usedPercent: 34, resetsAt: NOW + 72 * HOUR },
+      perModelWeekly: [],
+      extra: null,
+    };
+    store.state = state([
+      account({ id: 'main', label: 'Main', usage }),
+      account({ id: 's', label: 'Second', usage, earlierWeeks: [72, 91] }),
+      account({ id: 'i', label: 'Idle', usage, usageError: { kind: 'loginExpired' }, earlierWeeks: [40] }),
+      account({ id: 'o', label: 'Other', usage, usageError: { kind: 'identityChanged' } }),
+    ]);
+    store.state.delegation.handOffAt = 100;
+    const rows = cards(mount(OverviewPage));
+    const paces = rows.map((r) => r.findAll('[data-pace]').map((p) => p.attributes('style')));
+    expect(paces.map((p) => p.length)).toEqual([2, 2, 0, 0]);
+    expect(paces[1]![0]).toContain('width: 38%');
+    expect(paces[1]![1]).toMatch(/width: 25\.5/);
+    // Nothing is written beside the bars.
+    expect(rows.map((r) => r.text()).join(' ')).not.toContain('pace');
+    const says = rows.map((r) => r.findAll('[data-limit] button').map((b) => b.attributes('aria-label')));
+    const week = "At this week's pace it ends at about 60%.";
+    expect(says).toEqual([
+      ["At this pace it's full by 11:50.", `Main's week. ${week}`],
+      ["At this pace it's full by 11:50.", `Second's week. ${week} Earlier weeks, oldest first: 72%, 91%.`],
+      ['Idle login', 'Idle login and earlier weeks'],
+      [],
+    ]);
+  });
+
+  it('opens a card with the earlier weeks on the weekly bar', async () => {
+    store.now = NOW;
+    store.state = state([
+      account({
+        id: 's',
+        label: 'Second',
+        usage: {
+          readAt: NOW - 60_000,
+          fiveHour: null,
+          weekly: { usedPercent: 34, resetsAt: NOW + 72 * HOUR },
+          perModelWeekly: [],
+          extra: null,
+        },
+        earlierWeeks: [72, 0, 100],
+      }),
+    ]);
+    const page = mount(OverviewPage, { attachTo: document.body });
+    try {
+      page.get<HTMLButtonElement>('[data-limit=week] button').element.focus();
+      await flushPromises();
+      const card = document.querySelector('[data-tip-card]')!;
+      expect(card.textContent).toContain("At this week's pace it ends at about 60%.");
+      expect([...card.querySelectorAll('[data-week]')].map((w) => w.textContent!.trim())).toEqual([
+        '72%',
+        '0%',
+        '100%',
+      ]);
+    } finally {
+      page.unmount();
+    }
   });
 
   it('tags main quietly under a name of its own, and as the Claude app where its name says Main', () => {

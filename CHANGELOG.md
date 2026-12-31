@@ -2,6 +2,13 @@
 
 What changed in each Warden release, newest first.
 
+## 0.8.4
+
+### Fixes and improvements
+
+- The usage bars on the Overview go on, pale, up to where each limit is heading by its reset. Their tooltips say it in words.
+- The weekly limit's tooltip has a larger bar and how full the account's last six weeks were. It fills up from your next weekly reset.
+
 ## 0.8.3
 
 ### Fixes and improvements

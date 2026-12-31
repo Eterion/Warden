@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A pull request's state as its icon: open in blue, a draft dashed and grey, merged in green. Decoration: the tag beside
-// it says the same.
+// A pull request's state as its icon: open in blue, a draft dashed and grey, merged in green. Decoration: the words
+// beside it say the same.
 import { GitMerge, GitPullRequest, GitPullRequestDraft } from '@lucide/vue';
 import type { WorkPull } from '../api';
 

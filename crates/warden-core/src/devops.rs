@@ -774,6 +774,8 @@ fn stage_in(type_name: &str, state: &str, types: &Types) -> Stage {
 #[serde(rename_all = "camelCase")]
 pub enum ItemKind {
     Bug,
+    /// A defect in work that is not released yet, where a team has a type of its own for it.
+    Glitch,
     Feature,
     Story,
     Task,
@@ -786,7 +788,9 @@ pub enum ItemKind {
 fn kind_of(name: &str, types: &Types) -> ItemKind {
     let lower = name.to_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-    if says(&["bug", "glitch", "defect"]) || lower == "fix" {
+    if says(&["glitch"]) {
+        ItemKind::Glitch
+    } else if says(&["bug", "defect"]) || lower == "fix" {
         ItemKind::Bug
     } else if says(&["feature", "epic"]) {
         ItemKind::Feature
@@ -1726,6 +1730,27 @@ mod tests {
             read(200, None, &"x".repeat(1001)),
             Err(Refused::Failed(_))
         ));
+    }
+
+    #[test]
+    fn kinds_follow_the_type_s_name() {
+        let types = Types {
+            tasks: HashSet::from(["chore".to_owned()]),
+            ..Types::default()
+        };
+        for (name, expected) in [
+            ("Bug", ItemKind::Bug),
+            ("Fix", ItemKind::Bug),
+            ("Glitch", ItemKind::Glitch),
+            ("Epic", ItemKind::Feature),
+            ("Product Backlog Item", ItemKind::Story),
+            ("Chore", ItemKind::Task),
+            ("Release", ItemKind::Release),
+            ("Support", ItemKind::Support),
+            ("Decision", ItemKind::Other),
+        ] {
+            assert_eq!(kind_of(name, &types), expected, "{name}");
+        }
     }
 
     #[test]

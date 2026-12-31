@@ -24,6 +24,7 @@ import {
   devopsChats,
   devopsItemState,
   devopsState,
+  manyChats,
   fiveCandidates,
   healthyState,
   localDay,
@@ -97,6 +98,7 @@ type Fixture =
   | 'newsChecking'
   | 'devops'
   | 'devopsOverview'
+  | 'devopsManyChats'
   | 'devopsRefused'
   | 'devopsNone'
   | 'devopsOlder'
@@ -548,7 +550,7 @@ export const PAGES: {
     viewport: { width: 1600, height: 1000 },
   },
   {
-    // Everything that happened to it, one time in full.
+    // Everything that happened to it, one line in full.
     name: 'devops-item-activity',
     path: '/?desktop#/devops/4120',
     fixture: 'devops',
@@ -670,7 +672,7 @@ export const PAGES: {
     viewport: { width: 1600, height: 1000 },
   },
   {
-    // At the window's smallest the item takes the list's place; its pull requests and activity are below its steps.
+    // At the window's smallest the item takes the list's place, in one column; a pull request in full.
     name: 'devops-item-narrow',
     path: '/?desktop#/devops/4120',
     fixture: 'devops',
@@ -679,12 +681,13 @@ export const PAGES: {
     viewport: { width: 800, height: 700 },
   },
   {
-    // Between the two: the list at its narrowest, and one column in the panel. Every step has an estimate, so the
-    // whole is compared.
+    // Between the two: the list at its narrowest, and one column in the panel, the step under way under the pointer.
+    // Every step has an estimate, so the whole is compared.
     name: 'devops-item-beside',
     path: '/?desktop#/devops/4110',
     fixture: 'devops',
     ready: '[data-time]',
+    steps: [{ hover: '[data-step="41104"]' }],
     viewport: { width: 1280, height: 1160 },
   },
   {
@@ -694,6 +697,15 @@ export const PAGES: {
     fixture: 'devops',
     ready: '[data-activity]',
     viewport: { width: 1280, height: 560 },
+  },
+  {
+    // More chats than a few: what waits and works, then the quiet ones unfolded.
+    name: 'devops-item-chats',
+    path: '/?desktop#/devops/4120',
+    fixture: 'devopsManyChats',
+    ready: '[data-quiet-chats]',
+    steps: [{ click: '[data-quiet-chats]' }, { waitFor: '[data-item-chat=e6]' }],
+    viewport: { width: 1600, height: 1160 },
   },
   {
     name: 'devops-item-no-steps',
@@ -722,6 +734,7 @@ export const PAGES: {
     path: '/?desktop#/devops/release/4140',
     fixture: 'devops',
     ready: '[data-time] [data-off]',
+    steps: [{ press: '[data-pull="708"]' }],
     viewport: { width: 1600, height: 900 },
   },
   {
@@ -1704,8 +1717,10 @@ function fakeApi(current: () => Fixture): Plugin {
             project: 'Example',
             problem: devopsState(now, fixture === 'devopsRefused' ? 'refused' : 'read').problem,
           };
-          state.sessions =
-            fixture === 'devopsNone' ? [] : fixture === 'devopsOverview' ? overviewChats(now) : devopsChats(now);
+          if (fixture === 'devopsNone') state.sessions = [];
+          else if (fixture === 'devopsOverview') state.sessions = overviewChats(now);
+          else if (fixture === 'devopsManyChats') state.sessions = manyChats(now);
+          else state.sessions = devopsChats(now);
         }
         if (fixture === 'newsNone') state.news = { unseen: 0, checking: false, checkedAt: null, pickedAt: null };
         if (fixture === 'newsChecking') state.news.checking = true;

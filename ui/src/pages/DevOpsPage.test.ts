@@ -46,7 +46,11 @@ const opened = (id: number, over: Partial<OpenedItem> = {}): DevOpsItem => ({
       step({ id: 21, name: 'Fix', progress: 'done' }),
       step({ id: 22, name: 'Test', stage: 'test', mine: false }),
     ],
-    pullRequests: [pull({ id: 702, state: 'draft' }), pull({ id: 701 }), pull({ id: 700, state: 'merged' })],
+    pullRequests: [
+      pull({ id: 702, state: 'draft', title: 'Split the bill (Production)', target: 'Production' }),
+      pull({ id: 701, title: 'Split the bill (Staging)', target: 'Staging' }),
+      pull({ id: 700, state: 'merged' }),
+    ],
     activity: [event({ state: 'Ready for test', handedTo: { name: 'Tess Lund', mine: false } })],
     ...over,
   }),
@@ -421,8 +425,10 @@ describe('DevOpsPage', () => {
     for (const text of ['You', 'for 12 min', '“11 hours” asks to run a command. Assigned to Tess Lund.'])
       expect(who).toContain(text);
     const chats = p.get('[data-chats]');
-    expect(chats.get('h3').text()).toMatch(/^Chats\s*1$/);
-    expect(chats.findAll('[data-now-row]').map((r) => r.attributes('data-now-row'))).toEqual(['c1', 'c2']);
+    expect(chats.get('h3').text()).toBe('Chats');
+    expect(chats.get('[data-note]').text()).toBe('1 needs you, 1 working');
+    expect(chats.findAll('[data-item-chat]').map((r) => r.attributes('data-item-chat'))).toEqual(['c1', 'c2']);
+    expect(chats.get('[data-item-chat=c2]').text()).toContain('Check the calendar. Started by 11 hours');
     // How long the one has waited, how long the other runs.
     expect(chats.findAll('[data-how-long]').map((r) => r.text())).toEqual(['12m', '30m']);
     go('devops/10');
@@ -485,14 +491,14 @@ describe('DevOpsPage', () => {
         ],
       },
     );
-    for (const [where, id] of [
-      ['devops/chats', 'c2'],
-      ['devops/11', 'c1'],
+    for (const [where, row, id] of [
+      ['devops/chats', '[data-now-row="c2"]', 'c2'],
+      ['devops/11', '[data-item-chat="c1"]', 'c1'],
     ] as const) {
       go(where);
       const p = await page();
       expect(p.find('[role=alert]').exists()).toBe(false);
-      await p.get(`[data-now-row="${id}"] [data-open-chat]`).trigger('click');
+      await p.get(`${row} [data-open-chat]`).trigger('click');
       await flushPromises();
       expect(calls.at(-1)).toEqual({ method: 'POST', path: '/api/sessions/open', body: { id } });
       expect(p.get('[role=alert]').text()).toBe('The Claude app has no such chat.');
@@ -525,6 +531,30 @@ describe('DevOpsPage', () => {
     expect(document.activeElement).toBe(p.get('[data-find]').element);
   });
 
+  it('folds the quiet chats of an item once it has more than a few', async () => {
+    server(() => view());
+    const some = [
+      chat({ id: 'c1', workItems: [11] }),
+      chat({ id: 'c2', state: 'idle', workItems: [11] }),
+      chat({ id: 'c3', state: 'done', workItems: [11] }),
+    ];
+    start({}, { sessions: some });
+    go('devops/11');
+    const p = await page();
+    const ids = () => p.findAll('[data-item-chat]').map((r) => r.attributes('data-item-chat'));
+    expect(ids()).toEqual(['c1', 'c2', 'c3']);
+    expect(p.find('[data-quiet-chats]').exists()).toBe(false);
+    start({}, { sessions: [...some, chat({ id: 'c4', state: 'waiting', workItems: [11] })] });
+    await flushPromises();
+    expect(ids()).toEqual(['c4', 'c1']);
+    const fold = p.get('[data-quiet-chats]');
+    expect(fold.text()).toBe('1 idle, 1 ended');
+    expect(fold.attributes('aria-expanded')).toBe('false');
+    await fold.trigger('click');
+    expect(ids()).toEqual(['c4', 'c1', 'c2', 'c3']);
+    expect(fold.attributes('aria-expanded')).toBe('true');
+  });
+
   it('opens an item beside the list at its own address, with its steps, pull requests and activity', async () => {
     const calls = server(() => view());
     start();
@@ -538,14 +568,25 @@ describe('DevOpsPage', () => {
     const panel = p.get('[data-panel]');
     expect(panel.get('h2').text()).toBe('Opening hours');
     expect(panel.get('[data-who]').text()).toContain('Tess Lund');
-    expect(panel.findAll('[data-stage] [data-step]').map((s) => s.attributes('data-step'))).toEqual(['20', '21', '22']);
-    expect(panel.get('[data-step="21"]').text()).toContain('Done: Fix');
-    expect(panel.findAll('[data-pull]').map((x) => x.text())).toEqual([
-      expect.stringContaining('Draft'),
-      expect.stringContaining('In review'),
-      expect.stringContaining('Merged'),
+    expect(panel.findAll('[data-steps-of] [data-step]').map((s) => s.attributes('data-step'))).toEqual([
+      '20',
+      '21',
+      '22',
     ]);
-    expect(panel.get('[data-activity]').text()).toContain('Ready for testHanded to Tess Lund');
+    // A stage of one step is one line; what is ahead shares the last.
+    expect(panel.get('[data-step="21"]').text()).toMatch(/^Done: Build\s*Fix$/);
+    expect(panel.get('[data-step="22"]').text()).toMatch(/^Now: Test\s*Tess Lund$/);
+    expect(panel.get('[data-stages-ahead]').text()).toMatch(/^Release\s*Nothing planned yet$/);
+    expect(panel.get('#steps-heading + [data-note]').text()).toBe('2 of 3 done');
+    // One change, with each branch it goes into.
+    expect(panel.findAll('[data-change] > p').map((x) => x.text())).toEqual(['Split the bill']);
+    expect(panel.findAll('[data-pull]').map((x) => x.text())).toEqual([
+      expect.stringMatching(/^main\s*Merged/),
+      expect.stringMatching(/^Staging\s*In review/),
+      expect.stringMatching(/^Production\s*Draft/),
+    ]);
+    expect(panel.get('#pulls-heading + [data-note]').text()).toBe('2 open');
+    expect(panel.get('[data-activity]').text()).toContain('Ready for test, to Tess Lund');
     // The same item under another list.
     go('devops/quiet/11');
     await flushPromises();
@@ -574,12 +615,25 @@ describe('DevOpsPage', () => {
       'actual',
       'under',
     ]);
-    expect(p.get('[data-hours-legend]').text()).toBe('ActualUnderOverEstimate');
+    // The two tests in a line of their own, with what they took together.
+    expect(p.get('[data-steps-of=test]').text()).toMatch(/^Now: Test\s*0 of 2/);
+    expect(p.findAll('[data-steps-of=test] [data-figure]').map((x) => x.text())).toEqual([
+      '0.1 h',
+      '0.1 of 1 h',
+      '– of 0.5 h',
+    ]);
     const box = p.get('[data-time]').text();
     // 42 + 171 + 6 minutes on its steps and 9 on itself, of 4.5 h.
     expect(box).toContain('4.5 h');
     expect(p.get('[data-actual]').text()).toBe('3.8 h');
-    expect(box).toContain('0.2 h outside its steps');
+    expect(p.findAll('[data-meter] [data-part]').map((x) => x.attributes('data-part'))).toEqual([
+      'plan',
+      'build',
+      'test',
+      'itself',
+      'left',
+    ]);
+    expect(p.get('[data-time-parts]').text()).toMatch(/Outside its steps\s*0.2 h$/);
     expect(p.get('[data-left]').text()).toBe('0.7 h');
     expect(box).not.toContain('Counted since');
   });
@@ -596,12 +650,11 @@ describe('DevOpsPage', () => {
     await flushPromises();
     expect(p.get('[data-time]').text()).toContain('1.4 h');
     expect(p.get('[data-since]').text()).toMatch(/^Counted since \d+ \w+/);
-    expect(p.find('[data-time] [data-hours-bar]').exists()).toBe(false);
+    expect(p.find('[data-meter]').exists()).toBe(false);
     over = {};
     go('devops/12');
     await flushPromises();
     expect(p.find('[data-time]').exists()).toBe(false);
-    expect(p.find('[data-hours-legend]').exists()).toBe(false);
   });
 
   it('opens the item, a step and a pull request in the browser from the desktop app only', async () => {
@@ -621,7 +674,7 @@ describe('DevOpsPage', () => {
     start({}, { desktop: null });
     await flushPromises();
     expect(p.find('[data-open-item]').exists()).toBe(false);
-    // Its close button is left, and the times in its activity, whose tooltips say them in full.
+    // Its close button is left, and the lines of its activity, whose tooltips say them in full.
     const buttons = p.findAll('[data-panel] button').filter((b) => !b.element.closest('[data-activity]'));
     expect(buttons).toHaveLength(1);
   });

@@ -21,13 +21,12 @@ import WIconButton from './WIconButton.vue';
 import WTooltip from './WTooltip.vue';
 
 /**
- * `bare`: without the inset of a card's rows. `waits`: while it waits for the user, for how long it has, in place of how
+ * `waits`: while it waits for the user, for how long it has, in place of how
  * long it runs. `work`: the work items it is for, with where each opens. `stages`: the list has a column for their stage.
  * `opens`: it has one for the button that opens a chat (`chatsOpen`); `refused` says why one could not be opened.
  */
 const props = defineProps<{
   row: TreeRow;
-  bare?: boolean;
   waits?: boolean;
   work?: { item: WorkItem; href: string }[];
   stages?: boolean;
@@ -103,14 +102,13 @@ async function open(): Promise<void> {
   <li
     ref="line"
     :class="[
-      'group relative grid items-center gap-x-4 text-13',
+      'group relative grid items-center gap-x-4 px-4 text-13',
       props.stages ? 'grid-cols-now-stages' : 'grid-cols-now',
       props.opens && 'now-opens',
       work.length ? 'now-two-lines' : 'min-h-11',
       // Not under the button's own pointer: it opens something else than the line does.
       only &&
         '[&:not(:has([data-open-chat]:hover))]:hov:bg-row-hover [&:not(:has([data-open-chat]:hover))]:press:bg-row-press',
-      !props.bare && 'px-4',
       dim && 'icons-faded',
     ]"
     :data-now-row="s.id"

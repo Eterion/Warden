@@ -14,9 +14,9 @@ import type {
   WorkTime,
   WorkWho,
 } from './api';
-import { dayText, resetTime } from './format';
+import { dayText, exactTime, resetTime } from './format';
 import type { WorkTab } from './route';
-import { sessionName, shownState, waitsSince } from './sessions';
+import { sessionName, shownState, waitsSince, type Shown } from './sessions';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -106,6 +106,20 @@ export function holds(has: Holder): string {
 export const needYou = (sessions: Session[]): number =>
   new Set(sessions.filter((s) => shownState(s) === 'waiting').flatMap((s) => s.workItems)).size;
 
+const CHATS: [Shown, (n: number) => string][] = [
+  ['waiting', (n) => (n === 1 ? 'needs you' : 'need you')],
+  ['working', () => 'working'],
+  ['idle', () => 'idle'],
+  ['done', () => 'ended'],
+  ['unknown', () => 'not known'],
+];
+
+/** So many chats of each state: "1 needs you, 2 working". */
+export const chatsText = (chats: Session[]): string =>
+  CHATS.map(([state, word]) => [chats.filter((s) => shownState(s) === state).length, word] as const)
+    .flatMap(([n, word]) => (n ? `${n} ${word(n)}` : []))
+    .join(', ');
+
 // ---- Groups ----
 
 export type GroupBy = 'stage' | 'kind' | 'who';
@@ -120,6 +134,7 @@ const STAGES: [WorkStage, string][] = [
 ];
 const KINDS: [WorkKind, string][] = [
   ['bug', 'Bugs'],
+  ['glitch', 'Glitches'],
   ['feature', 'Features'],
   ['story', 'Stories'],
   ['task', 'Tasks'],
@@ -340,6 +355,24 @@ export function itemHours(item: OpenedItem): ItemHours {
   };
 }
 
+export interface TotalPart {
+  /** A stage, the item itself, or what is left of the estimate. */
+  key: WorkStage | 'itself' | 'left';
+  name: string;
+  hours: number;
+}
+
+/** An item's whole time as the lengths of a meter: what each stage took, what its own work did, and what is left. */
+export function totalParts(total: ItemHours, stages: StageView[]): TotalPart[] {
+  const parts: TotalPart[] = stages.map((s) => ({ key: s.key, name: s.name, hours: stageHours(s).worked ?? 0 }));
+  const worked = total.worked ?? 0;
+  const some = parts.some((p) => p.hours > 0);
+  const itself = total.itself ?? (some ? 0 : worked);
+  parts.push({ key: 'itself', name: some ? 'Outside its steps' : '', hours: tenth(itself) });
+  parts.push({ key: 'left', name: '', hours: tenth((total.estimate ?? 0) - worked) });
+  return parts.filter((p) => p.hours > 0);
+}
+
 export interface HoursPart {
   kind: 'actual' | 'under' | 'over' | 'estimate';
   hours: number;
@@ -390,45 +423,95 @@ export function pullTip(p: WorkPull, now: number): string {
   return `${p.title}\n${p.repository}, into ${p.target}${when}`;
 }
 
-export const PULL_STATE: Record<WorkPull['state'], { name: string; look: 'quiet' | 'open' | 'done' }> = {
-  draft: { name: 'Draft', look: 'quiet' },
-  review: { name: 'In review', look: 'open' },
-  approved: { name: 'Approved', look: 'open' },
-  changes: { name: 'Changes asked', look: 'open' },
-  merged: { name: 'Merged', look: 'done' },
+export const PULL_STATE: Record<WorkPull['state'], { name: string; tone: 'draft' | 'open' | 'merged' }> = {
+  draft: { name: 'Draft', tone: 'draft' },
+  review: { name: 'In review', tone: 'open' },
+  approved: { name: 'Approved', tone: 'open' },
+  changes: { name: 'Changes asked', tone: 'open' },
+  merged: { name: 'Merged', tone: 'merged' },
 };
+
+/** A change and its pull requests, one for each branch it goes into. */
+export interface Change {
+  name: string;
+  pulls: WorkPull[];
+}
+
+const letters = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** A pull request that carries a change on often has that branch in brackets behind the change's name: "(Staging)". */
+function changeName(p: WorkPull): string {
+  const name = pullName(p);
+  const behind = /\s*[([]([^)\]]+)[)\]]$/.exec(name);
+  const branch = behind ? letters(behind[1]!) : '';
+  return behind?.index && branch.length > 2 && letters(p.target).includes(branch) ? name.slice(0, behind.index) : name;
+}
+
+/** The way a change goes: a test environment, the branch it is made for, a release, staging, production. */
+const WAY = [/^env\//i, /^(?!release|stag|prod)/i, /^release/i, /^stag/i, /^prod/i];
+const wayOf = (p: WorkPull): number => WAY.findIndex((w) => w.test(p.target));
+
+/** The pull requests by the change they carry, those with one still open first. */
+export function changesOf(pulls: WorkPull[]): Change[] {
+  const by = new Map<string, Change>();
+  for (const p of pulls) {
+    const name = changeName(p);
+    const key = `${p.repository}\n${name}`;
+    const change = by.get(key) ?? { name, pulls: [] };
+    change.pulls.push(p);
+    by.set(key, change);
+  }
+  const open = (c: Change) => Number(c.pulls.some((p) => p.state !== 'merged'));
+  return [...by.values()]
+    .map((c) => ({ ...c, pulls: c.pulls.sort((a, b) => wayOf(a) - wayOf(b)) }))
+    .sort((a, b) => open(b) - open(a));
+}
 
 /** When something happened: "10:42" today, else "28 Dec", with the year when it is not this one. */
 export const stamp = (at: number, now: number): string =>
   daysSince(at, now) === 0 ? resetTime(at, now) : dayText(at, now);
 
-/** What happened: what it is about, what became of it, and more on a line of its own. */
+/** The same with only the month of another year: "24 Nov 2025" is "Nov 2025". */
+export const monthStamp = (at: number, now: number): string => stamp(at, now).replace(/^\d+ (?=\w+ \d{4}$)/, '');
+
+/** What happened, in a line: the state the item moved to, which stands out, and the words after it. */
 export interface EventWords {
-  what: string;
-  how: string;
-  more: string;
+  state: string | null;
+  text: string;
 }
 
-export function eventWords(e: WorkEvent): EventWords {
-  const name = (who: WorkWho) => (who.mine ? 'you' : (who.name ?? 'no one'));
-  const by = e.by ? `by ${name(e.by)}` : '';
-  const said = (what: string, how = '', more = ''): EventWords => ({ what, how, more });
+const eventName = (who: WorkWho): string => (who.mine ? 'you' : (who.name ?? 'no one'));
+
+/** `pull`: the pull request it is about, while the item lists it. */
+export function eventWords(e: WorkEvent, pull: WorkPull | null): EventWords {
+  const said = (text: string, state: string | null = null): EventWords => ({ state, text });
   switch (e.kind) {
     case 'created':
-      return said('Created', by);
+      return said(e.by ? `Created by ${eventName(e.by)}` : 'Created');
     case 'step':
-      return said(e.step ?? '', (e.state ?? '').toLowerCase());
+      return said(`${e.step ?? ''} ${(e.state ?? '').toLowerCase()}`.trim());
     case 'pullOpened':
-      return said(`Pull request ${e.pullRequest}`, 'opened');
+      return said(pull ? `Pull request to ${pull.target}` : `Pull request ${e.pullRequest} opened`);
     case 'pullMerged':
-      return said(`Pull request ${e.pullRequest}`, 'merged');
+      return said(pull ? `Merged into ${pull.target}` : `Pull request ${e.pullRequest} merged`);
     case 'changed': {
-      const handed = !e.handedTo
-        ? ''
-        : e.handedTo.name || e.handedTo.mine
-          ? `Handed to ${name(e.handedTo)}`
-          : 'No one has it';
-      return e.state ? said(e.state, '', handed || by.replace(/^b/, 'B')) : said(handed);
+      const to = e.handedTo && eventName(e.handedTo);
+      if (e.state) return said(to ? `, to ${to}` : '', e.state);
+      return said(to && to !== 'no one' ? `Handed to ${to}` : 'No one has it');
     }
   }
+}
+
+/** The rest of it: the pull request's own name, who did it and when. */
+export const eventMore = (e: WorkEvent, pull: WorkPull | null, now: number) => ({
+  name: pull && pullName(pull),
+  by: e.by && e.kind !== 'created' ? eventName(e.by) : null,
+  when: exactTime(e.at, now),
+});
+
+/** All of it, for screen readers. */
+export function eventText(e: WorkEvent, pull: WorkPull | null, now: number): string {
+  const { state, text } = eventWords(e, pull);
+  const { name, by, when } = eventMore(e, pull, now);
+  return [(state ?? '') + text, name, by && `By ${by}`, when].filter(Boolean).join('\n');
 }

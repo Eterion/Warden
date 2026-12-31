@@ -270,7 +270,7 @@ interface DevOpsView {
 
 interface WorkItem {
   id: number;
-  kind: 'bug' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
+  kind: 'bug' | 'glitch' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
   /** The type's own name in DevOps. */
   typeName: string;
   title: string;
@@ -319,7 +319,7 @@ interface WorkTime {
 
 interface OpenedItem {
   id: number;
-  kind: 'bug' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
+  kind: 'bug' | 'glitch' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
   typeName: string;
   title: string;
   state: string;
@@ -342,7 +342,7 @@ interface OpenedItem {
 
 interface WorkStep {
   id: number;
-  kind: 'bug' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
+  kind: 'bug' | 'glitch' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
   typeName: string;
   /** What it is called under its stage: without the stage's word and what repeats the item's own title. */
   name: string;

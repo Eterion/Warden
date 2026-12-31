@@ -1956,13 +1956,31 @@
     "use": "a work item's kind before its title"
   },
   {
+    "fg": "kind-glitch",
+    "bg": ["panel"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
     "fg": "kind-bug",
     "bg": ["panel", "row-hover"],
     "min": 3,
     "use": "a work item's kind before its title"
   },
   {
+    "fg": "kind-glitch",
+    "bg": ["panel", "row-hover"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
     "fg": "kind-bug",
+    "bg": ["panel", "row-press"],
+    "min": 3,
+    "use": "a work item's kind before its title"
+  },
+  {
+    "fg": "kind-glitch",
     "bg": ["panel", "row-press"],
     "min": 3,
     "use": "a work item's kind before its title"
@@ -2053,33 +2071,15 @@
   },
   {
     "fg": "state-open",
-    "bg": ["panel", "state-open-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is open"
-  },
-  {
-    "fg": "state-open",
     "bg": ["panel"],
     "min": 3,
     "use": "icon of a pull request that is open"
   },
   {
     "fg": "state-open",
-    "bg": ["panel", "row-hover", "state-open-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is open"
-  },
-  {
-    "fg": "state-open",
     "bg": ["panel", "row-hover"],
     "min": 3,
     "use": "icon of a pull request that is open"
-  },
-  {
-    "fg": "state-open",
-    "bg": ["panel", "row-press", "state-open-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is open"
   },
   {
     "fg": "state-open",
@@ -2089,33 +2089,15 @@
   },
   {
     "fg": "state-done",
-    "bg": ["panel", "state-done-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is merged"
-  },
-  {
-    "fg": "state-done",
     "bg": ["panel"],
     "min": 3,
     "use": "icon of a pull request that is merged"
   },
   {
     "fg": "state-done",
-    "bg": ["panel", "row-hover", "state-done-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is merged"
-  },
-  {
-    "fg": "state-done",
     "bg": ["panel", "row-hover"],
     "min": 3,
     "use": "icon of a pull request that is merged"
-  },
-  {
-    "fg": "state-done",
-    "bg": ["panel", "row-press", "state-done-soft"],
-    "min": 4.5,
-    "use": "tag of a pull request that is merged"
   },
   {
     "fg": "state-done",
@@ -2221,6 +2203,12 @@
   },
   {
     "fg": "kind-bug",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-glitch",
     "bg": ["panel", "chip-off"],
     "min": 3,
     "use": "the open item's row"
@@ -2263,6 +2251,12 @@
   },
   {
     "fg": "kind-bug",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-glitch",
     "bg": ["panel", "press"],
     "min": 3,
     "use": "the open item's row"
@@ -2311,6 +2305,12 @@
   },
   {
     "fg": "kind-bug",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the open item's row"
+  },
+  {
+    "fg": "kind-glitch",
     "bg": ["panel", "press-strong"],
     "min": 3,
     "use": "the open item's row"
@@ -2586,6 +2586,12 @@
     "use": "a work item's kind in a tooltip card"
   },
   {
+    "fg": "kind-glitch",
+    "bg": ["tip-card"],
+    "min": 3,
+    "use": "a work item's kind in a tooltip card"
+  },
+  {
     "fg": "kind-feature",
     "bg": ["tip-card"],
     "min": 3,
@@ -2758,5 +2764,281 @@
     "bg": ["tip-card", "tip-track"],
     "min": 3,
     "use": "main's hand-off mark on the bar in a tooltip card"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["win"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "state-open",
+    "bg": ["win", "row-press"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["win"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["win", "row-hover"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "state-done",
+    "bg": ["win", "row-press"],
+    "min": 4.5,
+    "use": "a pull request's mark and state in the open item's grey column"
+  },
+  {
+    "fg": "icon",
+    "bg": ["win", "row-hover"],
+    "min": 3,
+    "use": "a draft's mark, and the small dots of the activity, in the open item's grey column"
+  },
+  {
+    "fg": "icon",
+    "bg": ["win", "row-press"],
+    "min": 3,
+    "use": "a draft's mark, and the small dots of the activity, in the open item's grey column"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["win"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["win", "row-hover"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["win", "row-press"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["win"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["win", "row-hover"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["win", "row-press"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["win"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["win", "row-hover"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["win", "row-press"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["win"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["win", "row-hover"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["win", "row-press"],
+    "min": 3,
+    "use": "the activity's dots and the time by stage in the open item's grey column"
+  },
+  {
+    "fg": "danger",
+    "bg": ["win"],
+    "min": 4.5,
+    "use": "how far the item's time is from its estimate"
+  },
+  {
+    "fg": "ok",
+    "bg": ["win"],
+    "min": 4.5,
+    "use": "how far the item's time is from its estimate"
+  },
+  {
+    "fg": "bar-mark",
+    "bg": ["win"],
+    "min": 3,
+    "use": "where the estimate ends on the item's time"
+  },
+  {
+    "fg": "text",
+    "bg": ["panel", "attn-soft"],
+    "min": 4.5,
+    "use": "a chat that waits for you"
+  },
+  {
+    "fg": "secondary",
+    "bg": ["panel", "attn-soft"],
+    "min": 4.5,
+    "use": "a chat that waits for you"
+  },
+  {
+    "fg": "attn",
+    "bg": ["panel", "attn-soft"],
+    "min": 4.5,
+    "use": "a chat that waits for you"
+  },
+  {
+    "fg": "attn-icon",
+    "bg": ["panel", "attn-soft"],
+    "min": 3,
+    "use": "a chat that waits for you"
+  },
+  {
+    "fg": "icon",
+    "bg": ["panel", "attn-soft"],
+    "min": 3,
+    "use": "a chat that waits for you"
+  },
+  {
+    "fg": "danger",
+    "bg": ["panel", "press-strong"],
+    "min": 4.5,
+    "use": "the step under way"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-plan",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-build",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-test",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "stage-release",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-idle",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-low",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "chip-off"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "press"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
+  },
+  {
+    "fg": "bar-high",
+    "bg": ["panel", "press-strong"],
+    "min": 3,
+    "use": "the step under way: its mark and its bar"
   }
 ]

@@ -1,11 +1,24 @@
 // What the tooltips' cards say, as parts for TipCard.vue to lay out. A card says only what is not in sight where it
 // opens, what goes on first; null says there is nothing to add, and nothing is drawn. Screen readers hear the tooltip's
 // whole text instead (WTooltip.vue).
-import type { Account, Provider, Session, State, WorkItem, WorkKind, WorkPull, WorkStage, WorkStep } from './api';
+import type {
+  Account,
+  Provider,
+  Session,
+  State,
+  WorkEvent,
+  WorkItem,
+  WorkKind,
+  WorkPull,
+  WorkStage,
+  WorkStep,
+} from './api';
 import { distance, whenText, workGoesTo, type Level, type LimitView } from './format';
 import { sessionName, shownState, type Point, type Shown } from './sessions';
 import {
   PULL_STATE,
+  eventMore,
+  eventWords,
   hours,
   howLong,
   offWords,
@@ -273,6 +286,18 @@ export function pullCard(p: WorkPull, now: number, opens: boolean): Tip {
       { label: 'Into', value: p.target },
       { label: 'Repository', value: p.repository },
     ],
+    opens,
+  };
+}
+
+/** Something that happened to an item: its line in full, the pull request's own name, who did it and when. */
+export function eventTip(e: WorkEvent, pull: WorkPull | null, now: number, opens: boolean): Tip {
+  const { state, text } = eventWords(e, pull);
+  const { name, by, when } = eventMore(e, pull, now);
+  return {
+    title: (state ?? '') + text,
+    text: name ?? undefined,
+    rows: [...(by ? [{ label: 'By', value: by === 'you' ? 'You' : by }] : []), { label: 'When', value: when }],
     opens,
   };
 }

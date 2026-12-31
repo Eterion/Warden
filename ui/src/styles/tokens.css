@@ -144,13 +144,12 @@
   --color-stage-build-fill: light-dark(#c3d9fb, #24457c);
   --color-stage-test-fill: light-dark(#b4e3ea, #0f5263);
   --color-stage-release-fill: light-dark(#bfe5cd, #22513a);
-  /* A pull request: open in blue, merged in green, a draft grey. Its icon and the text of its tag, and the tag's fill. */
+  /* A pull request: open in blue, merged in green, a draft grey: its icon and its state's words. */
   --color-state-open: light-dark(#1b55b8, #9cc2ff);
-  --color-state-open-soft: light-dark(rgba(47, 111, 220, 0.11), rgba(110, 162, 255, 0.16));
   --color-state-done: light-dark(#1a6a3b, #7fd6a1);
-  --color-state-done-soft: light-dark(rgba(26, 143, 74, 0.14), rgba(62, 207, 122, 0.16));
   /* The kinds of work items: an icon in Azure DevOps' own colours. */
   --color-kind-bug: light-dark(#cc293d, #ff7b88);
+  --color-kind-glitch: light-dark(#e0301e, #ff6a55);
   --color-kind-feature: light-dark(#71338d, #d3a0ec);
   --color-kind-story: light-dark(#007acc, #6cc0fa);
   --color-kind-task: light-dark(#a87500, #f7cf45); /* support too */
@@ -424,26 +423,13 @@ body {
   container: now-list / inline-size;
 }
 @utility now-opens {
-  /* The list has a last column for the button that opens a chat. In the narrowest (an item's chats) it stands on the
-     second line, at the end of what the chat does, and leaves the name its width. */
-  @container now-list (min-width: 400px) {
-    --now-open: 28px;
-  }
-  @container now-list (max-width: 399.9px) {
-    --now-open-under: 28px;
-  }
+  /* The list has a last column for the button that opens a chat. */
+  --now-open: 28px;
 }
 @utility now-open {
   @container now-list (max-width: 759.9px) {
     align-self: flex-start;
     padding-top: 4px;
-  }
-  @container now-list (max-width: 399.9px) {
-    grid-column: -2 / -1;
-    grid-row: 2;
-    justify-self: end;
-    margin: -2px -6px 0 0;
-    padding-top: 0;
   }
 }
 @utility grid-cols-now {
@@ -477,7 +463,7 @@ body {
   @container now-list (max-width: 759.9px) {
     grid-column: 1 / -1;
     grid-row: 2;
-    padding: 2px var(--now-open-under, 0) 8px 26px;
+    padding: 2px 0 8px 26px;
   }
 }
 @utility now-tree {
@@ -747,48 +733,72 @@ body {
 @utility work-piece {
   container: work-piece / inline-size;
 }
-@utility grid-cols-work-piece {
-  /* The open item: what it is and its steps, then its state, pull requests and activity in a column of their own once
-     there is room; below them in a narrow panel. */
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  @container work-piece (min-width: 760px) {
-    grid-template-columns: minmax(0, 1fr) clamp(296px, 36cqi, 420px);
-    grid-template-rows: none;
+@utility work-body {
+  /* The open item: what it is, its chats and its steps, then its state, its time, its pull requests and its activity in
+     a grey column of their own once there is room; one after another in a narrow panel. */
+  display: flex;
+  flex-direction: column;
+  @container work-piece (min-width: 720px) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(308px, 38cqi, 440px);
   }
 }
-@utility work-side {
+@utility work-column {
+  /* In one column what is in it stands in the body itself, in the order it says there. */
+  min-width: 0;
+  @container work-piece (max-width: 719.9px) {
+    display: contents;
+  }
+}
+@utility work-column-side {
+  min-width: 0;
+  padding-block: 14px 12px;
+  background: var(--color-win);
+  @container work-piece (max-width: 719.9px) {
+    display: contents;
+  }
+}
+@utility work-section {
+  padding: 18px 24px 24px;
   border-top: 1px solid var(--color-divider);
-  @container work-piece (min-width: 760px) {
+}
+@utility work-section-side {
+  padding: 18px 24px 24px;
+  border-top: 1px solid var(--color-divider);
+  @container work-piece (min-width: 720px) {
+    padding-top: 6px;
     border-top: 0;
-    border-left: 1px solid var(--color-divider);
+  }
+}
+@utility work-chat-account {
+  /* Where a chat's line has little room the mark stands alone. */
+  width: 72px;
+  @container work-piece (max-width: 789.9px) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 }
 @utility grid-cols-work-steps {
-  /* Its steps' columns, as wide as what is in them: mark, name, number, who, and the hours: their bar, how far from
-     the estimate, and the figure. An empty one takes no room. */
-  grid-template-columns: 36px minmax(0, 1fr) repeat(5, auto);
+  /* A step, its bar, its hours. */
+  grid-template-columns: minmax(0, 1fr) 64px minmax(104px, auto);
 }
-@utility work-cell {
-  padding-left: 12px;
-  white-space: nowrap;
+@utility grid-cols-work-pulls {
+  /* A pull request's mark (and the inset before it), the branch it goes into, how far it is and for how long. */
+  grid-template-columns: 32px minmax(0, auto) minmax(min-content, 1fr) auto;
 }
-@utility work-number {
-  /* A step's number, where the steps have little room: its tooltip says it. */
-  @container work-piece (max-width: 519.9px) or (760px <= width < 920px) {
-    display: none;
-  }
-}
-@utility work-hours-bar {
-  /* As long as the bars get; shorter in a narrow panel. */
-  width: 72px;
-  margin-left: 12px;
-  @container work-piece (max-width: 519.9px) {
-    width: 48px;
-  }
+@utility grid-cols-work-log {
+  /* The dot on the line, what happened, when. */
+  grid-template-columns: 10px minmax(0, 1fr) auto;
 }
 @utility grid-cols-work-facts {
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+@utility work-hatch {
+  /* Time worked on an item outside its steps: no stage's colour. */
+  background: repeating-linear-gradient(135deg, var(--color-bar-idle) 0 2px, transparent 2px 4px);
 }
 @utility work-tasks {
   @container work-list (max-width: 879.9px) {

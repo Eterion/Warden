@@ -812,6 +812,16 @@ const DEMO_ITEMS: &[DemoItem] = &[
     ),
     (4125, "Task", "Closed", "Test", "Tess Lund", 4120, 40, 40),
     (
+        4128,
+        "Glitch",
+        "Active",
+        "The allergy icon is missing on a split order",
+        "Ada Berg",
+        4115,
+        28,
+        28,
+    ),
+    (
         4126,
         "Task",
         "Active",
@@ -1011,20 +1021,20 @@ const DEMO_PULLS: &[DemoPull] = &[
     (
         708,
         4120,
-        "Opening hours: take the holiday of the restaurant, not of the country",
+        "Opening hours: take the holiday of the restaurant, not of the country (Staging)",
         "review",
-        "main",
-        30,
+        "Staging",
+        20,
         0,
     ),
     (
         707,
         4120,
-        "Opening hours for the release",
-        "approved",
-        "release/12.4",
+        "Opening hours: take the holiday of the restaurant, not of the country",
+        "merged",
+        "main",
         31,
-        0,
+        21,
     ),
     (
         706,
@@ -1056,7 +1066,7 @@ const DEMO_PULLS: &[DemoPull] = &[
     (
         712,
         4160,
-        "Login page: load the font first, for the release",
+        "Login page: load the font first (release/12.4)",
         "review",
         "release/12.4",
         11,
@@ -1110,7 +1120,16 @@ impl warden_core::devops::DevOpsEndpoint for DemoDevOps {
                 .map(|(name, category)| serde_json::json!({ "name": name, "category": category }))
                 .collect()
         };
-        let types = ["Bug", "Feature", "User Story", "Support", "Task", "Release"].map(|name| {
+        let types = [
+            "Bug",
+            "Glitch",
+            "Feature",
+            "User Story",
+            "Support",
+            "Task",
+            "Release",
+        ]
+        .map(|name| {
             serde_json::json!({ "name": name, "states": states(&[
                 ("New", "Proposed"),
                 ("Postponed", "Proposed"),

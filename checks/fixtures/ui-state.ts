@@ -951,6 +951,57 @@ export function devopsChats(now: number): Session[] {
   ];
 }
 
+/** More of them on one item: a second one waits for you, two more work, one of them Codex's, and three are quiet. */
+export function manyChats(now: number): Session[] {
+  const MIN = 60_000;
+  const chat = (s: Partial<Session> & Pick<Session, 'id' | 'state' | 'doing' | 'name'>, minutes: number) =>
+    session({
+      accountId: 'main',
+      project: 'shop-front',
+      startedAt: now - minutes * MIN,
+      lastEventAt: now,
+      workItems: [4120],
+      ...s,
+    });
+  return [
+    ...devopsChats(now),
+    chat(
+      {
+        id: 'e1',
+        state: 'waiting',
+        doing: 'Asks you a question',
+        name: '4120 which holidays count',
+        waitingSince: now - 4 * MIN,
+      },
+      18,
+    ),
+    chat(
+      {
+        id: 'e2',
+        state: 'working',
+        doing: 'Editing files',
+        name: '4120 fix the printed menu',
+        subagents: [{ type: 'Explore' }],
+      },
+      52,
+    ),
+    chat(
+      {
+        id: 'e3',
+        provider: 'codex',
+        accountId: 'a3',
+        state: 'working',
+        doing: 'Running a command',
+        name: '4120 review',
+      },
+      17,
+    ),
+    chat({ id: 'e4', state: 'idle', doing: 'Waiting for your next message', name: '4120 plan' }, 240),
+    chat({ id: 'e5', state: 'done', doing: 'Ended', name: '4120 analysis', endedAt: now - 9 * MIN }, 300),
+    chat({ id: 'e6', state: 'done', doing: 'Ended', name: '4120 first try', endedAt: now - 7 * MIN }, 410),
+  ];
+}
+
 /** On the Overview, with those: one started by another on an item of its own, one for two items, one that has ended. */
 export function overviewChats(now: number): Session[] {
   const MIN = 60_000;
@@ -1006,6 +1057,7 @@ const PARENT: Record<number, number> = {
   4118: 4090,
   4120: 4090,
   4121: 4090,
+  4124: 4115,
   4131: 4095,
   4140: 4091,
   4143: 4091,
@@ -1040,6 +1092,7 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
     kind,
     typeName: {
       bug: 'Bug',
+      glitch: 'Glitch',
       feature: 'Feature',
       story: 'User Story',
       task: 'Task',
@@ -1116,6 +1169,7 @@ export function devopsState(now: number, kind: 'read' | 'refused' | 'none'): Dev
       250,
       7,
     ),
+    item(4124, 'glitch', 'build', 'Active', 'The allergy icon is missing on a split order', 'Ada Berg', 28),
     item(4116, 'bug', 'build', 'Implemented', 'The menu forgets its language after a restart', 'Ada Berg', 22),
     item(4117, 'task', 'build', 'Active', 'Update the packages of the booking page', 'Ada Berg', 30),
     item(4120, 'bug', 'test', 'Ready for test', 'Opening hours on holidays show the day before', 'Tess Lund', 270, 100),
@@ -1232,12 +1286,20 @@ export function devopsItemState(now: number, id: number, kind: 'read' | 'refused
     target,
     at: now - hours * HOUR,
   });
+  // Four changes: one on its way to production, one that asks for changes, a draft, and one that is there already.
+  const holiday = 'Opening hours: take the holiday of the restaurant, not of the country';
+  const shown = 'Opening hours: read them for the day shown';
   const pullRequests = [
-    pull(9, 'draft', 'Opening hours: say why a day is closed', 'main', 2),
-    pull(8, 'review', 'Opening hours: take the holiday of the restaurant, not of the country', 'main', 30),
-    pull(7, 'approved', 'Opening hours for the release', 'release/12.4', 31),
-    pull(6, 'changes', 'Opening hours in the booking emails', 'main', 52),
-    pull(5, 'merged', 'Opening hours: read them for the day shown', 'main', 75),
+    pull(9, 'review', `${holiday} (Production)`, 'Production', 2),
+    pull(6, 'draft', 'Opening hours: say why a day is closed', 'main', 5),
+    pull(8, 'approved', `${holiday} (Staging)`, 'Staging', 26),
+    pull(11, 'merged', 'Opening hours in the booking emails', 'env/time', 50),
+    pull(7, 'changes', 'Opening hours in the booking emails', 'main', 52),
+    pull(4, 'merged', `${shown} (Production)`, 'Production', 60),
+    pull(5, 'merged', holiday, 'main', 75),
+    pull(3, 'merged', `${shown} (release/12.4)`, 'release/12.4', 80),
+    pull(10, 'merged', holiday, 'env/time', 98),
+    pull(2, 'merged', shown, 'main', 100),
   ];
   const event = (hours: number, kind: WorkEvent['kind'], over: Partial<WorkEvent> = {}): WorkEvent => ({
     at: now - hours * HOUR,

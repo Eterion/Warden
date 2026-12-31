@@ -3,6 +3,9 @@ import type { Session, WorkEvent, WorkItem, WorkStage } from './api';
 import { NOW } from './test/state';
 import { chat, event, openedItem, pull, step, time, workItem as item } from './test/work';
 import {
+  changesOf,
+  chatsText,
+  eventText,
   eventWords,
   groupsOf,
   holderOf,
@@ -13,6 +16,7 @@ import {
   isLong,
   itemHours,
   matches,
+  monthStamp,
   needYou,
   pullName,
   pullTip,
@@ -24,6 +28,7 @@ import {
   stepHours,
   stepText,
   tabOf,
+  totalParts,
   whole,
 } from './work';
 
@@ -272,19 +277,86 @@ describe('work', () => {
     const you = { name: 'Ada Berg', mine: true };
     const tess = { name: 'Tess Lund', mine: false };
     const no = { name: null, mine: false };
-    const said: [Partial<WorkEvent>, string, string, string][] = [
-      [{ kind: 'created', by: tess }, 'Created', 'by Tess Lund', ''],
-      [{ kind: 'created' }, 'Created', '', ''],
-      [{ state: 'Ready for test', handedTo: tess, by: you }, 'Ready for test', '', 'Handed to Tess Lund'],
-      [{ state: 'Active', by: you }, 'Active', '', 'By you'],
-      [{ state: 'Active' }, 'Active', '', ''],
-      [{ handedTo: you, by: tess }, 'Handed to you', '', ''],
-      [{ handedTo: no }, 'No one has it', '', ''],
-      [{ kind: 'step', step: 'Fix', state: 'Implemented' }, 'Fix', 'implemented', ''],
-      [{ kind: 'pullOpened', pullRequest: 709 }, 'Pull request 709', 'opened', ''],
-      [{ kind: 'pullMerged', pullRequest: 705 }, 'Pull request 705', 'merged', ''],
+    const said: [Partial<WorkEvent>, string | null, string][] = [
+      [{ kind: 'created', by: tess }, null, 'Created by Tess Lund'],
+      [{ kind: 'created' }, null, 'Created'],
+      [{ state: 'Ready for test', handedTo: tess, by: you }, 'Ready for test', ', to Tess Lund'],
+      [{ state: 'Active', by: you }, 'Active', ''],
+      [{ state: 'New', handedTo: no }, 'New', ', to no one'],
+      [{ handedTo: you, by: tess }, null, 'Handed to you'],
+      [{ handedTo: no }, null, 'No one has it'],
+      [{ kind: 'step', step: 'Fix', state: 'Implemented' }, null, 'Fix implemented'],
+      [{ kind: 'pullOpened', pullRequest: 709 }, null, 'Pull request 709 opened'],
+      [{ kind: 'pullMerged', pullRequest: 705 }, null, 'Pull request 705 merged'],
     ];
-    for (const [e, what, how, more] of said) expect(eventWords(event(e))).toEqual({ what, how, more });
+    for (const [e, state, text] of said) expect(eventWords(event(e), null)).toEqual({ state, text });
+    // While the item lists it, by the branch it goes into.
+    const p = pull({ target: 'env/time' });
+    expect(eventWords(event({ kind: 'pullOpened', pullRequest: 700 }), p).text).toBe('Pull request to env/time');
+    expect(eventWords(event({ kind: 'pullMerged', pullRequest: 700 }), p).text).toBe('Merged into env/time');
+    expect(eventText(event({ state: 'Active', handedTo: tess, by: you }), null, NOW)).toMatch(
+      /^Active, to Tess Lund\nBy you\n\d+ \w+ at \d\d:\d\d$/,
+    );
+    expect(eventText(event({ kind: 'created', by: tess }), null, NOW)).toMatch(/^Created by Tess Lund\n\d/);
+  });
+
+  it('puts the pull requests that carry one change together, on their way to production', () => {
+    const p = (id: number, title: string, target: string, state: 'review' | 'merged' = 'merged', repository = 'Shop') =>
+      pull({ id, title, target, state, repository });
+    const said = (...pulls: ReturnType<typeof p>[]) =>
+      changesOf(pulls).map((c) => [c.name, ...c.pulls.map((x) => x.target)]);
+    expect(
+      said(
+        p(9, '#11 Round the tip', 'main'),
+        p(8, 'Fix the hours (Production)', 'Production', 'review'),
+        p(7, 'Fix the hours [release 1.2]', 'release/1.2'),
+        p(6, '#11 Fix the hours (Staging)', 'Staging'),
+        p(5, '#11 Fix the hours', 'main'),
+        p(4, 'Fix the hours', 'env/time'),
+      ),
+    ).toEqual([
+      ['Fix the hours', 'env/time', 'main', 'release/1.2', 'Staging', 'Production'],
+      ['Round the tip', 'main'],
+    ]);
+    // Words in brackets that are not its branch are the change's own, and another repository's is another change.
+    expect(said(p(3, 'Fix the hours (print)', 'main'), p(2, 'Fix the hours', 'main'))).toHaveLength(2);
+    expect(said(p(3, 'Fix the hours', 'main'), p(2, 'Fix the hours', 'main', 'merged', 'Kitchen'))).toHaveLength(2);
+    expect(said(p(1, '(Staging)', 'Staging'))).toEqual([['(Staging)', 'Staging']]);
+  });
+
+  it('counts chats by what they do', () => {
+    const chats = [
+      chat({ state: 'waiting' }),
+      chat(),
+      chat(),
+      chat({ state: 'idle' }),
+      chat({ state: 'done' }),
+      chat({ source: 'list' }),
+    ];
+    expect(chatsText(chats)).toBe('1 needs you, 2 working, 1 idle, 1 ended, 1 not known');
+    expect(chatsText([chats[0]!, chats[0]!])).toBe('2 need you');
+    expect(chatsText([])).toBe('');
+  });
+
+  it("measures an item's time by stage, with its own work and what is left", () => {
+    const steps = [
+      step({ id: 2, name: 'Analysis', stage: 'plan', progress: 'done', time: time(60, 42) }),
+      step({ id: 3, time: time(120, 60) }),
+      step({ id: 4, name: 'Test', stage: 'test', progress: 'todo', time: time(60) }),
+    ];
+    const of = (over: Parameters<typeof openedItem>[0]) => {
+      const it = openedItem(over);
+      return totalParts(itemHours(it), stagesOf(it, 0)).map((p) => [p.key, p.name, p.hours]);
+    };
+    expect(of({ steps, time: time(null, 12) })).toEqual([
+      ['plan', 'Plan', 0.7],
+      ['build', 'Build', 1],
+      ['itself', 'Outside its steps', 0.2],
+      ['left', '', 2.1],
+    ]);
+    // Without steps it is all the item's own, which needs no name; over its estimate nothing is left.
+    expect(of({ time: time(60, 90) })).toEqual([['itself', '', 1.5]]);
+    expect(of({})).toEqual([]);
   });
 
   it("drops the number a pull request's title starts with", () => {
@@ -309,5 +381,7 @@ describe('work', () => {
     expect(stamp(new Date(2026, 11, 29, 8, 5).getTime(), noon)).toBe('08:05');
     expect(stamp(new Date(2026, 11, 28, 23, 50).getTime(), noon)).toBe('28 Dec');
     expect(stamp(new Date(2025, 10, 24, 9).getTime(), noon)).toBe('24 Nov 2025');
+    expect(monthStamp(new Date(2025, 10, 24, 9).getTime(), noon)).toBe('Nov 2025');
+    expect(monthStamp(new Date(2026, 10, 24, 9).getTime(), noon)).toBe('24 Nov');
   });
 });

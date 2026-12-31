@@ -236,7 +236,7 @@ export interface DevOpsSummary {
 
 /** Where a work item stands, from its state in DevOps. */
 export type WorkStage = 'notStarted' | 'plan' | 'build' | 'test' | 'release';
-export type WorkKind = 'bug' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
+export type WorkKind = 'bug' | 'glitch' | 'feature' | 'story' | 'task' | 'release' | 'support' | 'other';
 
 /** One of the user's open work items. */
 export interface WorkItem {

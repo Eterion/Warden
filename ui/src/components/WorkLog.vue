@@ -1,65 +1,81 @@
 <script setup lang="ts">
-// What happened to a work item, the newest first: each with its mark, what it is about in firm text and when, on a line
-// that runs from one to the next. Only the last few show, and a button under them shows the rest.
-import { CirclePlus, UserRound } from '@lucide/vue';
+// What happened to a work item, the newest first, a line each on a timeline of dots. What moved the item on stands out:
+// a larger dot in its stage's colour and firm words; the rest is small and grey. Who did it, the change's name and the
+// exact time are in the line's card. Only the last few show, and a button under them shows the rest.
 import { computed, ref } from 'vue';
-import type { WorkEvent } from '../api';
-import { exactTime } from '../format';
+import type { WorkEvent, WorkPull } from '../api';
 import { store } from '../store';
-import { eventWords, stamp } from '../work';
-import PullMark from './PullMark.vue';
+import { eventTip } from '../tips';
+import { eventText, eventWords, monthStamp } from '../work';
 import StageDot from './StageDot.vue';
-import StepMark from './StepMark.vue';
 import WButton from './WButton.vue';
 import WTooltip from './WTooltip.vue';
 
-const props = defineProps<{ events: WorkEvent[] }>();
-const FEW = 4;
+/** `pulls`: the item's, for the branch of those in what happened. `opens`: a pull request's line opens it. */
+const props = defineProps<{ events: WorkEvent[]; pulls: WorkPull[]; opens: boolean }>();
+const emit = defineEmits<{ open: [pullRequest: number] }>();
+const FEW = 6;
 const all = ref(false);
 /** A single one more is shown: the button would take its room. */
 const more = computed(() => (props.events.length > FEW + 1 ? props.events.length - FEW : 0));
 const shown = computed(() =>
-  (all.value || !more.value ? props.events : props.events.slice(0, FEW)).map((e) => ({ e, words: eventWords(e) })),
+  (all.value || !more.value ? props.events : props.events.slice(0, FEW)).map((e) => {
+    const pull = props.pulls.find((p) => p.id === e.pullRequest) ?? null;
+    return { e, pull, words: eventWords(e, pull), acts: props.opens && !!pull };
+  }),
 );
 </script>
 
 <template>
   <div>
-    <ul data-activity>
-      <li v-for="({ e, words }, n) in shown" :key="n" class="relative flex gap-2.5 pb-3">
+    <ul class="-mx-2" data-activity>
+      <li v-for="({ e, pull, words, acts }, n) in shown" :key="n" class="relative">
         <span
-          v-if="n < shown.length - 1"
+          v-if="shown.length > 1"
           aria-hidden="true"
-          class="absolute top-5 bottom-0 left-2 w-px -translate-x-1/2 bg-divider-strong"
+          :class="[
+            'absolute left-3 w-0.5 bg-divider-strong',
+            n === 0 ? 'top-1/2' : 'top-0',
+            n === shown.length - 1 ? 'bottom-1/2' : 'bottom-0',
+          ]"
         ></span>
-        <span class="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
-          <PullMark v-if="e.pullRequest !== null" :state="e.kind === 'pullMerged' ? 'merged' : 'review'" />
-          <StepMark
-            v-else-if="e.kind === 'step'"
-            :stage="e.stage ?? 'build'"
-            :state="e.progress ?? 'now'"
-            size="step"
-          />
-          <CirclePlus v-else-if="e.kind === 'created'" class="size-4 text-icon" />
-          <StageDot v-else-if="e.stage" :stage="e.stage" />
-          <UserRound v-else class="size-4 text-icon" />
-        </span>
-        <span class="min-w-0 flex-auto text-secondary">
-          <span class="text-pretty wrap-break-word"
-            ><span class="font-medium text-text">{{ words.what }}</span
-            >{{ words.how && ` ${words.how}` }}</span
-          >
-          <span v-if="words.more" class="block text-12 text-tertiary">{{ words.more }}</span>
-        </span>
         <WTooltip
-          :text="exactTime(e.at, store.now)"
-          class="shrink-0 self-start whitespace-nowrap text-tertiary tabular-nums"
-          >{{ stamp(e.at, store.now) }}</WTooltip
+          :text="eventText(e, pull, store.now) + (acts ? '\nOpens in Azure DevOps' : '')"
+          :card="() => eventTip(e, pull, store.now, acts)"
+          as-child
         >
+          <button
+            type="button"
+            :class="[
+              'group relative grid h-6.5 w-full grid-cols-work-log items-center rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indicator',
+              acts ? 'cursor-pointer hov:bg-row-hover press:bg-row-press' : 'cursor-default',
+            ]"
+            @click="acts && emit('open', pull!.id)"
+          >
+            <span aria-hidden="true" class="flex size-2.5 items-center justify-center">
+              <StageDot v-if="words.state && e.stage" :stage="e.stage" />
+              <span v-else class="size-1.5 rounded-full bg-icon"></span>
+            </span>
+            <span class="truncate pr-2 pl-3 text-secondary"
+              ><span v-if="words.state" class="font-semibold text-text">{{ words.state }}</span
+              >{{ words.text }}</span
+            >
+            <span class="text-12 whitespace-nowrap text-tertiary tabular-nums group-press:text-secondary">{{
+              monthStamp(e.at, store.now)
+            }}</span>
+          </button>
+        </WTooltip>
       </li>
     </ul>
-    <WButton v-if="more" variant="quiet" size="sm" class="-ml-2" :aria-expanded="all" data-more @click="all = !all">{{
-      all ? 'Show less' : `Show ${more} more`
-    }}</WButton>
+    <WButton
+      v-if="more"
+      variant="quiet"
+      size="sm"
+      class="mt-1 ml-3.5"
+      :aria-expanded="all"
+      data-more
+      @click="all = !all"
+      >{{ all ? 'Show less' : `Show ${more} more` }}</WButton
+    >
   </div>
 </template>

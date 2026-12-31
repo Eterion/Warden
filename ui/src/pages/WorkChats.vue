@@ -40,6 +40,7 @@ const quiet = computed(() =>
 );
 function line(row: TreeRow) {
   const s = row.session;
+  const waits = waitingFor(s, store.now);
   const signedIn = s.signedInAs ? `Signed in as ${s.signedInAs}` : null;
   return {
     ...row,
@@ -48,6 +49,10 @@ function line(row: TreeRow) {
     dim: isQuiet(s),
     account: signedIn ?? accountLabel(store.state, s.accountId),
     signedIn,
+    time:
+      waits === null
+        ? { label: 'Running for', value: runningFor(s, store.now) }
+        : { label: 'Waits for you for', value: waits },
   };
 }
 type Row = ReturnType<typeof line>;
@@ -60,7 +65,7 @@ const rows = computed(() => {
 const shown = computed(() => rows.value.filter((r) => r !== null));
 
 const opens = computed(() => chatsOpen(shown.value, store.state));
-/** The column of the button is as wide as its words once one waits. */
+/** The column of the button is as wide as its words once one waits, where the other lines have the room. */
 const words = computed(() => shown.value.some((r) => r.waits && r.s.inApp));
 
 /** All of a line, for screen readers. */
@@ -70,11 +75,12 @@ const whole = (r: Row) =>
     r.s.project && `In ${r.s.project}`,
     r.s.doing,
     r.signedIn ?? `On ${r.account}`,
+    `${r.time.label} ${r.time.value}`,
     `ID ${r.s.id.slice(-8)}`,
   ]
     .filter(Boolean)
     .join('\n');
-/** A line cuts nothing short but the account, which is its mark alone where there is little room. */
+/** What the line's time counts, and the account where there is room for its mark alone: the line has the rest. */
 const card = (r: Row) =>
   chatTip(
     r.s,
@@ -86,6 +92,7 @@ const card = (r: Row) =>
       doing: true,
       account: inFull(list.value?.querySelector(`[data-item-chat="${CSS.escape(r.s.id)}"] [data-account]`)),
     },
+    r.time,
   );
 
 async function open(id: string): Promise<void> {
@@ -143,11 +150,14 @@ async function open(id: string): Promise<void> {
             'w-14 shrink-0 text-right whitespace-nowrap tabular-nums',
             r.waits ? 'font-medium' : 'text-tertiary',
           ]"
-          :title="r.waits ? 'Waiting for you for' : 'Running for'"
           data-how-long
-          >{{ (r.waits && waitingFor(r.s, store.now)) || runningFor(r.s, store.now) }}</span
+          ><span class="sr-only">{{ `${r.time.label} ` }}</span
+          >{{ r.time.value }}</span
         >
-        <span v-if="opens" :class="['flex shrink-0 justify-end', words ? 'w-26' : 'w-7']">
+        <span
+          v-if="opens"
+          :class="['flex shrink-0 justify-end', r.waits && r.s.inApp ? 'w-26' : words ? 'work-chat-open' : 'w-7']"
+        >
           <WButton
             v-if="r.waits && r.s.inApp"
             size="sm"

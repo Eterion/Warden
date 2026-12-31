@@ -79,14 +79,14 @@ const FILL = {
                 /></span>
                 <span class="min-w-0 pr-3 wrap-break-word">
                   <span class="sr-only">{{ SAID[step.progress] }}</span
-                  ><span v-if="single" class="font-semibold">{{ stage.name }}</span>
+                  ><span v-if="single" class="mr-1.5 font-semibold">{{ stage.name }}</span>
                   <span
                     v-if="!stage.one"
-                    :class="[single && 'ml-1.5', step.progress === 'now' ? 'font-medium text-text' : 'text-secondary']"
+                    :class="['mr-1.5', step.progress === 'now' ? 'font-medium text-text' : 'text-secondary']"
                     data-step-name
                     >{{ step.name }}</span
                   >
-                  <span v-if="whoOf(step)" class="ml-1.5 text-12 whitespace-nowrap text-secondary">{{
+                  <span v-if="whoOf(step)" class="inline-block max-w-full text-12 text-secondary" data-step-who>{{
                     whoOf(step)
                   }}</span>
                 </span>

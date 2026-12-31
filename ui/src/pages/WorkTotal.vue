@@ -19,8 +19,10 @@ const ACTUAL =
 
 const parts = computed(() => totalParts(props.total, props.stages));
 const named = computed(() => parts.value.filter((p) => p.name));
-/** Nothing to measure with neither an estimate nor two parts. */
-const meter = computed(() => props.total.estimate !== null || parts.value.length > 1);
+/** Nothing to measure with neither an estimate of the whole nor two parts. */
+const meter = computed(() => (props.total.estimate !== null && !props.total.part) || parts.value.length > 1);
+/** In percent: parts that add up to less than one would leave some of the meter empty. */
+const sum = computed(() => parts.value.reduce((all, p) => all + p.hours, 0));
 const FILL = {
   notStarted: 'bg-control',
   plan: 'bg-stage-plan',
@@ -71,7 +73,7 @@ const end = computed(() => {
             v-for="p in parts"
             :key="p.key"
             :class="['min-w-0.5', FILL[p.key]]"
-            :style="{ flex: `${p.hours} 1 0%` }"
+            :style="{ flex: `${(p.hours / sum) * 100} 1 0%` }"
             :data-part="p.key"
           ></span>
         </span>

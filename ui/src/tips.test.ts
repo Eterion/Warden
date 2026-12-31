@@ -82,6 +82,9 @@ describe("a session's card", () => {
     expect(chatTip(chat(), [], on, LINE)).toBeNull();
     expect(chatTip(chat(), [], on, { ...LINE, item: false })).toBeNull();
     expect(chatTip(chat(), [item()], on, LINE)).toBeNull();
+    // What its time counts is not in sight.
+    const time = { label: 'Running for', value: '8m' };
+    expect(chatTip(chat(), [], on, LINE, time)!.rows).toEqual([time]);
   });
 
   it('has its item, what the line cuts short, then where it runs and the end of its ID', () => {

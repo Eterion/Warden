@@ -220,16 +220,17 @@ export interface ChatSeen {
   account: boolean;
 }
 
-/** A session in a list: the item it is for, what its line cuts short, and the end of its ID. */
+/** A session in a list: the item it is for, what its line cuts short, and the end of its ID. `time`: what its time says. */
 export function chatTip(
   s: Session,
   items: WorkItem[],
   account: { label: string; signedIn: string | null },
   seen: ChatSeen,
+  time: { label: string; value: string } | null = null,
 ): Tip | null {
   const one = items.length === 1 ? items[0]! : null;
   const doing = seen.doing || !s.doing;
-  if (items.length < 2 && seen.name && doing && seen.account && (!one || seen.item)) return null;
+  if (items.length < 2 && seen.name && doing && seen.account && (!one || seen.item) && !time) return null;
   const rows: TipRow[] = [];
   if (one && !seen.name) rows.push({ label: 'Chat', value: sessionName(s) });
   if (!doing) rows.push({ label: 'Now', state: shownState(s), value: cap(s.doing) });
@@ -241,6 +242,7 @@ export function chatTip(
       value: account.signedIn ?? account.label,
       tone: account.signedIn ? 'attn' : undefined,
     });
+  if (time) rows.push(time);
   return {
     ...(one ? nameTip(one) : { title: sessionName(s) }),
     rows,

@@ -319,6 +319,8 @@ describe('work', () => {
       ['Round the tip', 'main'],
     ]);
     // Words in brackets that are not its branch are the change's own, and another repository's is another change.
+    expect(said(p(3, 'Fix the hours (API)', 'env/capital'), p(2, 'Fix the hours', 'main'))).toHaveLength(2);
+    expect(said(p(3, 'Fix the hours (time)', 'env/time'), p(2, 'Fix the hours', 'main'))).toHaveLength(1);
     expect(said(p(3, 'Fix the hours (print)', 'main'), p(2, 'Fix the hours', 'main'))).toHaveLength(2);
     expect(said(p(3, 'Fix the hours', 'main'), p(2, 'Fix the hours', 'main', 'merged', 'Kitchen'))).toHaveLength(2);
     expect(said(p(1, '(Staging)', 'Staging'))).toEqual([['(Staging)', 'Staging']]);
@@ -353,6 +355,11 @@ describe('work', () => {
       ['build', 'Build', 1],
       ['itself', 'Outside its steps', 0.2],
       ['left', '', 2.1],
+    ]);
+    // An estimate for only some of the steps leaves nothing to say of the rest.
+    expect(of({ steps: [...steps, step({ id: 5, name: 'Try it', stage: 'test', progress: 'todo' })] })).toEqual([
+      ['plan', 'Plan', 0.7],
+      ['build', 'Build', 1],
     ]);
     // Without steps it is all the item's own, which needs no name; over its estimate nothing is left.
     expect(of({ time: time(60, 90) })).toEqual([['itself', '', 1.5]]);

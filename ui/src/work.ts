@@ -196,7 +196,7 @@ function daysSince(at: number, now: number): number {
 export function howLong(at: number, now: number): string {
   const days = daysSince(at, now);
   if (days > 0) return days === 1 ? '1 day' : `${days} days`;
-  const minutes = Math.max(1, Math.round((now - at) / MINUTE));
+  const minutes = Math.max(1, Math.floor((now - at) / MINUTE));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
 }
 
@@ -369,7 +369,8 @@ export function totalParts(total: ItemHours, stages: StageView[]): TotalPart[] {
   const some = parts.some((p) => p.hours > 0);
   const itself = total.itself ?? (some ? 0 : worked);
   parts.push({ key: 'itself', name: some ? 'Outside its steps' : '', hours: tenth(itself) });
-  parts.push({ key: 'left', name: '', hours: tenth((total.estimate ?? 0) - worked) });
+  // An estimate for only some of the steps says nothing of what is left of the whole.
+  parts.push({ key: 'left', name: '', hours: total.part ? 0 : tenth((total.estimate ?? 0) - worked) });
   return parts.filter((p) => p.hours > 0);
 }
 
@@ -439,12 +440,16 @@ export interface Change {
 
 const letters = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** A pull request that carries a change on often has that branch in brackets behind the change's name: "(Staging)". */
+/**
+ * A pull request that carries a change on often has that branch in brackets behind the change's name: "(Staging)". Only
+ * the branch's own name, or a whole part of it, counts: "(API)" is no branch "env/capital".
+ */
 function changeName(p: WorkPull): string {
   const name = pullName(p);
   const behind = /\s*[([]([^)\]]+)[)\]]$/.exec(name);
   const branch = behind ? letters(behind[1]!) : '';
-  return behind?.index && branch.length > 2 && letters(p.target).includes(branch) ? name.slice(0, behind.index) : name;
+  const its = [p.target, ...p.target.split('/')].map(letters);
+  return behind?.index && branch && its.includes(branch) ? name.slice(0, behind.index) : name;
 }
 
 /** The way a change goes: a test environment, the branch it is made for, a release, staging, production. */

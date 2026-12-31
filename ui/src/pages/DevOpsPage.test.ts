@@ -430,7 +430,7 @@ describe('DevOpsPage', () => {
     expect(chats.findAll('[data-item-chat]').map((r) => r.attributes('data-item-chat'))).toEqual(['c1', 'c2']);
     expect(chats.get('[data-item-chat=c2]').text()).toContain('Check the calendar. Started by 11 hours');
     // How long the one has waited, how long the other runs.
-    expect(chats.findAll('[data-how-long]').map((r) => r.text())).toEqual(['12m', '30m']);
+    expect(chats.findAll('[data-how-long]').map((r) => r.text())).toEqual(['Waits for you for 12m', 'Running for 30m']);
     go('devops/10');
     await flushPromises();
     expect(p.get('[data-who]').text()).toContain('Works on it in “10 the bill”. Assigned to Tess Lund.');
@@ -529,6 +529,17 @@ describe('DevOpsPage', () => {
     // Folded again, as before the search.
     expect(shown(p)).toEqual(['10']);
     expect(document.activeElement).toBe(p.get('[data-find]').element);
+  });
+
+  it('fills the meter of a time under an hour, and marks where its estimate ended', async () => {
+    server(() => view(), { stage: 'release', time: time(15, 30) });
+    start();
+    const p = await page();
+    go('devops/11');
+    await flushPromises();
+    const grow = p.findAll('[data-meter] [data-part]').map((x) => Number(x.attributes('style')!.match(/[\d.]+/)![0]));
+    expect(grow).toEqual([100]);
+    expect(p.get('[data-end]').attributes('style')).toContain('left: 50%');
   });
 
   it('folds the quiet chats of an item once it has more than a few', async () => {

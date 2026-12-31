@@ -781,6 +781,13 @@ body {
     clip-path: inset(50%);
   }
 }
+@utility work-chat-open {
+  /* A line without words on its button keeps their room only where its name has enough. */
+  width: 104px;
+  @container work-piece (max-width: 789.9px) {
+    width: 28px;
+  }
+}
 @utility grid-cols-work-steps {
   /* A step, its bar, its hours. */
   grid-template-columns: minmax(0, 1fr) 64px minmax(104px, auto);

@@ -2,6 +2,17 @@
 
 What changed in each Warden release, newest first.
 
+## 0.8.3
+
+### Fixes and improvements
+
+- An open work item in DevOps is easier to read: its chats and steps on the left, its state, time, pull requests and activity beside them.
+- Pull requests stand by the change they carry, with every branch it goes into and how far each is, merged ones too.
+- The total time shows how much each stage took.
+- Activity is a timeline with a line for each thing that happened.
+- An item with many chats shows those that need you or work first, and folds the rest.
+- Glitches have their own icon, a red fire.
+
 ## 0.8.2
 
 ### New
